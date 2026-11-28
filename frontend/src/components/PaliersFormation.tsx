@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import type { PalierFormation } from '../api/tableau'
 
@@ -61,6 +62,8 @@ function cumulImpose(palier: PalierFormation, dernier: boolean): boolean {
 
 export default function PaliersFormation({ paliers, heuresMin, modifiable, onChange }: PaliersFormationProps) {
   const tries = [...paliers].sort((a, b) => a.anciennete - b.anciennete)
+  // Ligne dont on vient de choisir « autre total » sans encore taper d'heures.
+  const [autreOuvert, setAutreOuvert] = useState<number | null>(null)
   const modifier = (index: number, modif: Partial<PalierFormation>) => {
     onChange(tries.map((palier, i) => {
       if (i !== index) return palier
@@ -99,6 +102,8 @@ export default function PaliersFormation({ paliers, heuresMin, modifiable, onCha
               const dernier = index === tries.length - 1
               const annees = palier.colonnes.length
               const impose = cumulImpose(palier, dernier)
+              const autreActif = autreOuvert === index || (!palier.cumul && palier.total_min != null
+                && !PAR_AN_PROPOSES.some(par => par * annees === palier.total_min))
               return (
                 <tr key={index}>
                   <td style={cellule}>
@@ -146,17 +151,29 @@ export default function PaliersFormation({ paliers, heuresMin, modifiable, onCha
                                 modif: { cumul: true, total_min: null } },
                             ] as Array<{ cle: string; libelle: string; actif: boolean; modif: Partial<PalierFormation> }>).map(choix => (
                               <label key={choix.cle} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                <input type="radio" name={`total-palier-${index}`} checked={choix.actif} disabled={!modifiable}
-                                  onChange={() => modifier(index, choix.modif)} />
+                                <input type="radio" name={`total-palier-${index}`} checked={choix.actif && !autreActif} disabled={!modifiable}
+                                  onChange={() => {
+                                    setAutreOuvert(null)
+                                    modifier(index, choix.modif)
+                                  }} />
                                 {choix.libelle}
                               </label>
                             ))}
                             <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              autre
+                              <input type="radio" name={`total-palier-${index}`} checked={autreActif} disabled={!modifiable}
+                                onChange={() => {
+                                  setAutreOuvert(index)
+                                  // Rien d'exigé tant que le nombre n'est pas tapé.
+                                  modifier(index, { cumul: false, total_min: null })
+                                  window.setTimeout(() => document.getElementById(`autre-total-${index}`)?.focus(), 0)
+                                }} />
+                              autre total :
                               <input
+                                id={`autre-total-${index}`}
                                 type="number" min={0} disabled={!modifiable} aria-label="Autre total, en heures"
-                                value={!palier.cumul && palier.total_min != null && !PAR_AN_PROPOSES.some(par => par * annees === palier.total_min)
-                                  ? palier.total_min : ''}
+                                placeholder="—"
+                                onFocus={() => setAutreOuvert(index)}
+                                value={autreActif && palier.total_min != null ? palier.total_min : ''}
                                 onChange={e => modifier(index, e.target.value === ''
                                   ? { cumul: false, total_min: null }
                                   : { cumul: false, total_min: Number(e.target.value) })}
