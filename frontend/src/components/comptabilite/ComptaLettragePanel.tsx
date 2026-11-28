@@ -258,7 +258,7 @@ export default function ComptaLettragePanel({ canLettrer }: Props) {
             )}
           </div>
 
-          <div className={styles.searchField}>
+          <div className={styles.searchField} data-zone-filtres>
             <Search size={16} aria-hidden="true" />
             <input
               type="search"

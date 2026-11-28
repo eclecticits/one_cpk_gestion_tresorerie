@@ -1535,7 +1535,7 @@ export default function ServicePortal() {
             <div className={styles.panelState}>Chargement…</div>
           ) : (
             <div className={styles.rubriquesList}>
-              <label className={styles.budgetSearch}>
+              <label className={styles.budgetSearch} data-zone-filtres>
                 <FileSearch size={15} aria-hidden="true" />
                 <input
                   type="search"

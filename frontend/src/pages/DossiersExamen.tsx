@@ -1119,7 +1119,7 @@ export default function DossiersExamen() {
 
       <div className={styles.controlPanel}>
         <div className={styles.panelRow}>
-          <div className={styles.searchWrap}>
+          <div className={styles.searchWrap} data-zone-filtres>
             <Search size={16} className={styles.searchIcon} />
             <input
               type="text"

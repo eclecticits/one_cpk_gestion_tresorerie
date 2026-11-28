@@ -545,6 +545,15 @@
   background: linear-gradient(180deg, #ffffff, #fbfcfd);
 }
 
+/* Le nom contient « filt » : `utils/filtresActifs.ts` y reconnaît une zone de
+   filtres et colore les champs sortis de leur valeur par défaut. */
+.baseFiltres {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  padding: 0 14px;
+}
+
 .managerWorkspace table {
   border: 1px solid #e0e4e9;
 }

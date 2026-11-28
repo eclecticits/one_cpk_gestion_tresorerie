@@ -1713,7 +1713,7 @@ export default function TableauModulePage() {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '10px', padding: '0 14px' }}>
+            <div className={styles.baseFiltres}>
               <label style={{ display: 'grid', gap: '4px', fontSize: '12px' }}>
                 Recherche
                 <span style={{ position: 'relative' }}>

@@ -36,10 +36,13 @@ function valeur(champ: Champ): string {
   return champ.value
 }
 
+// Le champ lui-même compte (`filterSelect`), ainsi qu'une zone qui se déclare
+// avec `data-zone-filtres` quand sa classe ne le dit pas (`searchBox`…).
 function dansZoneFiltres(champ: Element): boolean {
-  let noeud: Element | null = champ.parentElement
-  for (let niveau = 0; noeud && niveau < PROFONDEUR_MAX; niveau += 1, noeud = noeud.parentElement) {
+  let noeud: Element | null = champ
+  for (let niveau = 0; noeud && niveau <= PROFONDEUR_MAX; niveau += 1, noeud = noeud.parentElement) {
     if (noeud.getAttribute('role') === 'dialog') return false
+    if (noeud.hasAttribute('data-zone-filtres')) return true
     const classe = noeud.getAttribute('class')
     if (classe && ZONE_FILTRES.test(classe)) return true
   }

@@ -446,7 +446,7 @@ export default function HRModule() {
         </div>
 
         {view !== 'dashboard' && view !== 'placeholder' && view !== 'settings' && (
-          <div className={styles.searchRow}>
+          <div className={styles.searchRow} data-zone-filtres>
             <div className={styles.searchGroup}>
               <Search size={16} />
               <input

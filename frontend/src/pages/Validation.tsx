@@ -834,7 +834,7 @@ export default function Validation() {
           réquisitions « En attente » y étaient visibles. */}
       <div className={styles.searchSticky}>
         <div className={styles.searchStickyRow}>
-          <div className={styles.searchBox}>
+          <div className={styles.searchBox} data-zone-filtres>
             <span className={styles.searchIcon}><Search size={16} /></span>
             <input
               type="text"

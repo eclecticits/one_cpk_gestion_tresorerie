@@ -123,7 +123,7 @@ export default function BudgetTab({
           </div>
 
           <div className={styles.unitsTools}>
-            <label className={styles.searchBox}>
+            <label className={styles.searchBox} data-zone-filtres>
               <Search size={15} aria-hidden="true" />
               <input
                 type="search"
