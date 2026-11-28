@@ -564,3 +564,17 @@ main label {
     min-height: var(--control-h-touch);
   }
 }
+
+/* Filtre sorti de sa valeur par défaut : coloré pour rappeler que la liste est
+   restreinte (posé par `utils/filtresActifs.ts`). */
+select[data-filtre-actif],
+input[data-filtre-actif] {
+  border-color: var(--tenant-accent, #d4a11f) !important;
+  background-color: color-mix(in srgb, var(--tenant-accent, #d4a11f) 14%, #fff) !important;
+  box-shadow: 0 0 0 1px var(--tenant-accent, #d4a11f) !important;
+}
+
+label[data-filtre-actif] {
+  color: color-mix(in srgb, var(--tenant-accent, #d4a11f) 65%, #000);
+  font-weight: 600;
+}
