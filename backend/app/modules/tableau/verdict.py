@@ -614,7 +614,7 @@ def _formation_ok(dossier: dict[str, Any], nouveau: bool, reglages: TableauRegla
         if palier["par_an_min"] is not None and min(heures_par_an) < palier["par_an_min"]:
             return False
         total = reglages.total_palier(palier, categorie)
-        return total is None or sum(heures_par_an) >= total
+        return total is None or _total_bilan(dossier, palier, heures_par_an) >= total
     heures = dossier.get("heures_forco")
     if heures is not None:
         minimum = reglages.minimum_palier(palier, categorie) if palier else reglages.heures_min(categorie)
@@ -623,17 +623,54 @@ def _formation_ok(dossier: dict[str, Any], nouveau: bool, reglages: TableauRegla
     return hf if hf is not None else None
 
 
+def _total_bilan(dossier: dict[str, Any], palier: dict[str, Any], heures_par_an: list[float]) -> float:
+    """Le total jugé : Σ du bilan (le NHV, tel qu'importé) dès que le palier juge
+    plusieurs années ; une seule année, ses heures. Sans Σ, la somme des colonnes."""
+    nhv = dossier.get("heures_forco")
+    if len(palier["colonnes"]) > 1 and nhv is not None:
+        return float(nhv)
+    return sum(heures_par_an)
+
+
 def _heures_formation(dossier: dict[str, Any], palier: dict[str, Any] | None) -> float | None:
-    """Les heures validées que juge le minimum : la somme des colonnes du palier, sinon le NHV."""
+    """Les heures validées que juge le minimum : le total du palier (voir `_total_bilan`), sinon le NHV."""
     bilan = dossier.get("heures_bilan")
     if palier and palier["colonnes"] and isinstance(bilan, dict):
-        return sum(_heures_colonne(bilan.get(colonne)) for colonne in palier["colonnes"])
+        return _total_bilan(dossier, palier, [_heures_colonne(bilan.get(colonne)) for colonne in palier["colonnes"]])
     heures = dossier.get("heures_forco")
     return float(heures) if heures is not None else None
 
 
 def _h(valeur: float) -> str:
     return f"{int(valeur) if float(valeur).is_integer() else valeur} h"
+
+
+def _dans_tranche(dossier: dict[str, Any], exercice_annee: int | None,
+                  reglages: TableauReglages) -> tuple[str, str] | None:
+    """(conclusion, motif) de la tranche « de … à … heures » où tombe un NHV sous le minimum."""
+    tranche = reglages.tranche_formation(dossier.get("categorie"))
+    if tranche is None:
+        return None
+    heures = _heures_formation(dossier, reglages.palier_formation(dossier.get("numero_ordre"), exercice_annee))
+    if heures is None:
+        return None
+    minimum = reglages.seuil_formation(dossier, exercice_annee)
+    de, a, action = tranche
+    if not (heures >= de and (heures <= a if a is not None else heures < minimum)):
+        return None
+    bornes = f"{_h(de)} à {_h(a)}" if a is not None else f"{_h(de)} au minimum"
+    return action, f"NHV {_h(heures)}, sous les {_h(minimum)} requises, dans la tranche {bornes}"
+
+
+def tranche_formation_membre(dossier: dict[str, Any], exercice_annee: int | None,
+                             reglages: "TableauReglages | None" = None) -> str | None:
+    """La conclusion de la tranche (a_deliberer, inscrit, non_inscrit) si le NHV,
+    insuffisant, y tombe ; None sinon. Sert à colorer le NHV comme il est jugé."""
+    reglages = reglages or TableauReglages()
+    if etat_formation(dossier, exercice_annee, reglages) != "insuffisant":
+        return None
+    trouvee = _dans_tranche(dossier, exercice_annee, reglages)
+    return trouvee[0] if trouvee else None
 
 
 def libelle_palier(palier: dict[str, Any], reglages: TableauReglages, categorie: str | None) -> str:
@@ -746,21 +783,16 @@ def evaluer(dossier: dict[str, Any], exercice_annee: int | None = None,
                 "exemptions": exemptions + [f"âge > {reglages.age_seuil} ans"],
             }
         # La tranche « de … à … heures » décide avant le « sinon » du critère.
-        tranche = reglages.tranche_formation(categorie)
-        heures = _heures_formation(dossier, palier)
-        minimum = reglages.seuil_formation(dossier, exercice_annee)
-        dans_tranche: str | None = None
-        if tranche is not None and heures is not None:
-            de, a, action = tranche
-            if heures >= de and (heures <= a if a is not None else heures < minimum):
-                bornes = f"{_h(de)} à {_h(a)}" if a is not None else f"{_h(de)} au minimum"
-                dans_tranche = f"NHV {_h(heures)}, sous les {_h(minimum)} requises, dans la tranche {bornes}"
-                if action == "inscrit":
-                    formation_deliberee = dans_tranche
-                elif action == "non_inscrit":
-                    return {"conclusion": NON_INSCRIT, "motif": dans_tranche, "exemptions": exemptions}
-                else:
-                    motifs_a_deliberer.append(dans_tranche)
+        trouvee = _dans_tranche(dossier, exercice_annee, reglages)
+        dans_tranche = trouvee[1] if trouvee else None
+        if trouvee:
+            action, motif = trouvee
+            if action == "inscrit":
+                formation_deliberee = motif
+            elif action == "non_inscrit":
+                return {"conclusion": NON_INSCRIT, "motif": motif, "exemptions": exemptions}
+            else:
+                motifs_a_deliberer.append(motif)
         if dans_tranche is None:
             # Hors tranche (ou sans tranche) : le « sinon » du critère.
             if regles["formation"] == A_DELIBERER_MODE:

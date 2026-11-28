@@ -567,3 +567,75 @@ async def test_un_import_ne_fait_pas_revenir_les_reglages_aux_valeurs_initiales(
         assert (await service.reglages_conseil(db_session, org)).age_seuil == 77
     finally:
         await db_session.rollback()
+
+
+def test_la_ligne_formation_detaille_chaque_annee_du_bilan_forco():
+    bilan = {"Hv1": 30, "Hv2": 20, "Hv3": 50}
+    r = _releve(_membre(nhv=100.0, heures_bilan=bilan))
+    assert r.formation_detail["total"] == 100 and r.formation_detail["total_min"] == 120
+    assert [a["annee"] for a in r.formation_detail["annees"]] == ["2024", "2025", "2026"]
+    assert "- Formation (NHV) : 100 h validées sur les 3 dernières années (minimum requis : 120 h)\n" \
+        "  2024 : 30 h · 2025 : 20 h · 2026 : 50 h\n" in r.corps
+    assert "20 h à compléter" in " ".join(r.motifs)
+    assert r.avertissements == []
+    html_ = html_releve(r)
+    assert "Minimum exigé" in html_ and ">2024<" in html_ and ">100 h<" in html_
+    assert "   2024 : 30 h · 2025 : 20 h · 2026 : 50 h" in variables_whatsapp(r)["resume"]
+
+
+def test_le_total_reste_sigma_et_un_ecart_est_signale_a_qui_envoie():
+    r = _releve(_membre(nhv=130.0, heures_bilan={"Hv1": 30, "Hv2": 20, "Hv3": 50}))
+    assert r.formation_detail["total"] == 130
+    assert "130 h validées" in r.corps and ">130 h<" in html_releve(r)
+    assert len(r.avertissements) == 1 and "130 h" in r.avertissements[0] and "100 h" in r.avertissements[0]
+    # L'avertissement ne part pas chez le membre.
+    assert "Hv1 + Hv2" not in r.corps and "Hv1 + Hv2" not in html_releve(r)
+
+
+def test_un_membre_d_un_an_ne_voit_que_son_annee():
+    r = _releve(_membre(numero_ordre="EC/25.00010", nhv=40.0, formation_etat="atteint", heures_bilan={"Hv2": 5, "Hv3": 40}))
+    assert [a["annee"] for a in r.formation_detail["annees"]] == ["2026"]
+    assert "  2026 : 40 h\n" in r.corps
+    # Sans bilan Forco, la ligne reste celle du NHV.
+    assert _releve(_membre()).formation_detail is None
+
+
+def _reglages_releve(**donnees):
+    return verdict_engine.TableauReglages.from_dict(donnees)
+
+
+def test_le_motif_de_formation_nomme_l_annee_qui_peche():
+    reglages = _reglages_releve(formation_paliers=[
+        {"anciennete": 0, "colonnes": []},
+        {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": 20, "cumul": True},
+    ])
+    membre = _membre(nhv=130.0, heures_bilan={"Hv1": 60, "Hv2": 10, "Hv3": 60})
+    motifs = construire_releve(membre, exercice="2026", reglages=reglages, organisation="").motifs
+    assert motifs[-1] == "Formation insuffisante : en 2025 (10 h validées sur 20 h requises, soit 10 h à compléter)."
+    # Le total sous le minimum : la période en années.
+    membre = _membre(nhv=100.0, heures_bilan={"Hv1": 30, "Hv2": 20, "Hv3": 50})
+    motifs = construire_releve(membre, exercice="2026", reglages=reglages, organisation="").motifs
+    assert motifs[-1] == "Formation insuffisante : 100 h validées de 2024 à 2026, sur 120 h requises, soit 20 h à compléter."
+
+
+def test_le_motif_d_une_seule_annee_et_de_la_tranche_suivent_les_reglages():
+    un_an = _membre(numero_ordre="EC/25.00010", nhv=15.0, heures_bilan={"Hv3": 15})
+    motifs = _releve(un_an).motifs
+    assert motifs[-1] == "Formation insuffisante en 2026 : 15 h validées sur 20 h requises, soit 5 h à compléter."
+    reglages = _reglages_releve(definitions_par_categorie={"EC Cabinet": {
+        "formation_tranche_de": 40, "formation_tranche_a": 79, "formation_tranche_action": "non_inscrit"}})
+    motifs = construire_releve(_membre(nhv=60.0), exercice="2026", reglages=reglages, organisation="").motifs
+    assert "tranche de 40 à 79 h, que la Commission tient pour non en règle" in motifs[-1]
+
+
+def test_les_motifs_d_assurance_et_de_chiffre_d_affaires_citent_les_dates_reglees():
+    reglages = _reglages_releve(definitions_par_categorie={"EC Indépendant": {
+        "assurance_fin_min": "2026-12-31", "ca_declaration_min": "2026-07-01"}})
+    membre = _membre(categorie="EC Indépendant", cotisation_etat="payee", formation_etat="atteint", nhv=130.0,
+                     assurance=False, chiffre_affaires=False)
+    motifs = construire_releve(membre, exercice="2026", reglages=reglages, organisation="").motifs
+    assert "couvrant au moins jusqu'au 31/12/2026" in motifs[0]
+    assert "à partir du 01/07/2026" in motifs[1]
+    # Sans date réglée, les phrases d'origine.
+    motifs = construire_releve(membre, exercice="2026", reglages=REGLAGES, organisation="").motifs
+    assert motifs[0].endswith("une attestation en cours de validité est à transmettre.")

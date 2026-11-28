@@ -1529,6 +1529,8 @@ def _releve_situation_html(
     apercu_boite: str = "",
     motifs: list[str] | None = None,
     titre_motifs: str = "Motifs",
+    detail_formation: dict | None = None,
+    libelle_formation: str = "Formation (NHV)",
 ) -> str:
     """Carte du relevé, sur le modèle des notifications de réquisition (bandeau,
     détails encadrés, bouton, pied), aux couleurs de la conclusion."""
@@ -1547,14 +1549,44 @@ def _releve_situation_html(
             f'({e(precision)}</span>'
         )
 
+    def heures(valeur: float | None) -> str:
+        if valeur is None:
+            return "-"
+        texte = f"{int(valeur)}" if float(valeur).is_integer() else f"{valeur:g}".replace(".", ",")
+        return f"{texte} h"
+
+    def tableau_formation(detail: dict) -> str:
+        """Une colonne par année du bilan Forco, puis le total : validé, puis exigé."""
+        cellule = "padding:4px 8px; border:1px solid #e5e7eb; text-align:center;"
+        tete = f"{cellule} background:#f8fafc; color:#374151; font-weight:700;"
+
+        def couleur(conforme: bool | None) -> str:
+            return "" if conforme is None else f" color:{_PALETTES_RELEVE[bool(conforme)]['fort']}; font-weight:700;"
+
+        annees = detail["annees"]
+        entete = "".join(f'<th style="{tete}">{e(a["annee"])}</th>' for a in annees)
+        valides = "".join(f'<td style="{cellule}{couleur(a["conforme"])}">{heures(a["heures"])}</td>' for a in annees)
+        minima = "".join(f'<td style="{cellule} color:{_GRIS_RELEVE};">{heures(a["minimum"])}</td>' for a in annees)
+        return (
+            '<table role="presentation" cellpadding="0" cellspacing="0" '
+            'style="border-collapse:collapse; margin:8px 0 2px 17px; font-size:13px;">'
+            f'<tr><th style="{tete} text-align:left;"></th>{entete}<th style="{tete}">Total</th></tr>'
+            f'<tr><td style="{cellule} text-align:left;">Heures validées</td>{valides}'
+            f'<td style="{cellule}{couleur(detail.get("total_conforme"))}">{heures(detail["total"])}</td></tr>'
+            f'<tr><td style="{cellule} text-align:left; color:{_GRIS_RELEVE};">Minimum exigé</td>{minima}'
+            f'<td style="{cellule} color:{_GRIS_RELEVE};">{heures(detail.get("total_min"))}</td></tr>'
+            "</table>"
+        )
+
     def ligne(label: str, valeur: str, conforme: bool | None) -> str:
         # Une pastille dessinée, pas un caractère : les e-mails ne portent aucun pictogramme.
         teinte = _GRIS_RELEVE if conforme is None else _PALETTES_RELEVE[bool(conforme)]["fort"]
+        detail = tableau_formation(detail_formation) if label == libelle_formation and detail_formation else ""
         return (
             '<tr><td style="padding:7px 0; border-bottom:1px solid #eef2f7;">'
             f'<span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:{teinte}; margin-right:8px;"></span>'
             f'<strong>{libelle(label)} :</strong> <span style="color:{teinte}; font-weight:700;">{e(valeur)}</span>'
-            "</td></tr>"
+            f"{detail}</td></tr>"
         )
 
     lignes_criteres = "".join(ligne(*c) for c in criteres)

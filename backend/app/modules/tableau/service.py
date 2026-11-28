@@ -2037,11 +2037,13 @@ async def get_base_tableau(
         dossier.cotisation_notes = await _situation_cotisation(dossier.organisation_id, dossier.numero_ordre, dossier.categorie)
         # Attribut d'affichage, jamais écrit : `assurance` reste ce que l'import disait.
         dossier.assurance_valide = await _assurance_base(dossier.organisation_id, dossier.numero_ordre, dossier.categorie, dossier.assurance)
-        dossier.formation_etat = verdict_engine.etat_formation(
-            {"categorie": dossier.categorie, "numero_ordre": dossier.numero_ordre, "heures_forco": dossier.heures_forco,
-             "hformation": (dossier.raw_data or {}).get("hformation"), "anciennete": dossier.anciennete},
-            annee_exercice, reglages_par_conseil.get(dossier.organisation_id),
-        )
+        formation = {"categorie": dossier.categorie, "numero_ordre": dossier.numero_ordre, "heures_forco": dossier.heures_forco,
+                     "hformation": (dossier.raw_data or {}).get("hformation"), "anciennete": dossier.anciennete}
+        reglages_dossier = reglages_par_conseil.get(dossier.organisation_id)
+        dossier.formation_etat = verdict_engine.etat_formation(formation, annee_exercice, reglages_dossier)
+        # Pour colorer le NHV comme il est jugé : minimum du membre (palier d'ancienneté) et tranche.
+        dossier.formation_minimum = (reglages_dossier or verdict_engine.TableauReglages()).seuil_formation(formation, annee_exercice)
+        dossier.formation_tranche = verdict_engine.tranche_formation_membre(formation, annee_exercice, reglages_dossier)
     await _conclure_dossiers(dossiers)
     membres_a_completer: list[dict[str, Any]] = []
     for ligne in lignes_a_completer:
@@ -2096,11 +2098,14 @@ async def get_base_tableau(
             ca_par_conseil[ligne.organisation_id].get(_norm_numero_ordre(ligne.numero_ordre) or ""),
             reglages_par_conseil[ligne.organisation_id],
         )
-        membre["formation_etat"] = verdict_engine.etat_formation(
-            {"categorie": ligne.categorie, "numero_ordre": ligne.numero_ordre, "heures_forco": membre["nhv"],
-             "heures_bilan": ligne.heures_bilan, "anciennete": membre["anciennete_libelle"]},
-            annee_exercice, reglages_par_conseil[ligne.organisation_id],
-        )
+        formation = {"categorie": ligne.categorie, "numero_ordre": ligne.numero_ordre, "heures_forco": membre["nhv"],
+                     "heures_bilan": ligne.heures_bilan, "anciennete": membre["anciennete_libelle"]}
+        reglages_membre = reglages_par_conseil[ligne.organisation_id]
+        membre["formation_etat"] = verdict_engine.etat_formation(formation, annee_exercice, reglages_membre)
+        # Les heures de chaque année, pour le relevé de situation.
+        membre["heures_bilan"] = ligne.heures_bilan
+        membre["formation_minimum"] = reglages_membre.seuil_formation(formation, annee_exercice)
+        membre["formation_tranche"] = verdict_engine.tranche_formation_membre(formation, annee_exercice, reglages_membre)
         membres_a_completer.append(membre)
     total_membres = resume["total"] + resume_a_completer["total"]
     return {

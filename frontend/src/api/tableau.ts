@@ -216,6 +216,12 @@ export interface TableauDossier {
   cotisation_montant: number | null
   cotisation_payee: boolean | null
   heures_forco: number | null
+  /** atteint / insuffisant / non_requis / inconnu, palier d'ancienneté compris. */
+  formation_etat?: string | null
+  /** Minimum d'heures opposable au membre, palier d'ancienneté compris. */
+  formation_minimum?: number | null
+  /** Conclusion de la tranche « de … à … heures » où tombe le NHV, s'il y tombe. */
+  formation_tranche?: TrancheFormationAction | null
   assurance: boolean | null
   chiffre_affaires: boolean | null
   sexe: string | null
@@ -424,6 +430,10 @@ export interface TableauMembreACompleter {
   conclusion_motif?: string | null
   chiffre_affaires?: boolean | null
   formation_etat?: string | null
+  /** Minimum d'heures opposable au membre, palier d'ancienneté compris. */
+  formation_minimum?: number | null
+  /** Conclusion de la tranche « de … à … heures » où tombe le NHV, s'il y tombe. */
+  formation_tranche?: TrancheFormationAction | null
   email: string | null
   telephone: string | null
   assurance: boolean | null
@@ -645,6 +655,8 @@ export interface TableauReleveApercu {
   categorie: string | null
   envoyable: boolean
   raison: string | null
+  /** Pour qui envoie, jamais dans le message : incohérence des données importées. */
+  avertissements?: string[]
   sujet: string
   corps: string
   /** Passages modifiables avant l'envoi ; le reste du relevé est calculé. */

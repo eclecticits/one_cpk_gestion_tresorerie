@@ -126,6 +126,10 @@ class TableauDossierOut(BaseModel):
     assurance_valide: bool | None = None
     # atteint / insuffisant / non_requis / inconnu, selon le minimum de la catégorie.
     formation_etat: str | None = None
+    # Minimum d'heures opposable au membre (palier d'ancienneté compris) et conclusion
+    # de la tranche « de … à … heures » où tombe son NHV : pour colorer le NHV.
+    formation_minimum: float | None = None
+    formation_tranche: str | None = None
     # Sortie du Tableau qui vaut pour l'exercice : le membre n'est alors plus jugé.
     sortie: TableauSortieOut | None = None
     deliberation: TableauDeliberationOut | None = None
@@ -354,6 +358,8 @@ class TableauMembreACompleterOut(BaseModel):
     conclusion_motif: str | None = None
     chiffre_affaires: bool | None = None
     formation_etat: str | None = None
+    formation_minimum: float | None = None
+    formation_tranche: str | None = None
     email: str | None = None
     telephone: str | None = None
     assurance: bool | None = None

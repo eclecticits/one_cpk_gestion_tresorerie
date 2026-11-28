@@ -171,7 +171,9 @@ class TestVerdict:
 
     def test_les_paliers_jugent_les_colonnes_du_bilan_forco(self):
         def conclusion(numero, bilan, reglages=None):
-            d = _dossier(numero_ordre=numero, heures_forco=999.0, heures_bilan=bilan)
+            # Σ cohérent avec les colonnes : le total se juge sur Σ (voir `_total_bilan`).
+            sigma = sum(V._heures_colonne(v) for v in bilan.values())
+            d = _dossier(numero_ordre=numero, heures_forco=sigma, heures_bilan=bilan)
             return V.evaluer(d, 2026, reglages)
 
         # Un an : seule la dernière année compte, quoi que dise le cumul.
@@ -224,6 +226,14 @@ class TestVerdict:
         # Réglages enregistrés avant les paliers : ceux par défaut s'appliquent.
         assert V.TableauReglages.from_dict({"age_seuil": 70}).formation_paliers == V.DEFAULT_FORMATION_PALIERS
 
+    def test_le_total_se_juge_sur_sigma_et_le_minimum_annuel_sur_les_colonnes(self):
+        bilan = {"Hv1": 40, "Hv2": 40, "Hv3": 30}  # 110 h dans les colonnes
+        assert V.evaluer(_dossier(numero_ordre="EC/19.00001", heures_forco=125.0, heures_bilan=bilan), 2026)["conclusion"] == V.INSCRIT
+        assert V.evaluer(_dossier(numero_ordre="EC/19.00001", heures_forco=110.0, heures_bilan=bilan), 2026)["conclusion"] == V.NON_INSCRIT
+        # Σ suffisant n'efface pas une année sous les 20 h.
+        faible = {"Hv1": 100, "Hv2": 10, "Hv3": 40}
+        assert V.evaluer(_dossier(numero_ordre="EC/19.00001", heures_forco=150.0, heures_bilan=faible), 2026)["conclusion"] == V.NON_INSCRIT
+
     def test_un_palier_peut_exiger_un_total_sur_ses_annees(self):
         reglages = V.TableauReglages.from_dict({"formation_paliers": [
             {"anciennete": 0, "colonnes": []},
@@ -238,7 +248,9 @@ class TestVerdict:
         assert paliers[-1]["cumul"] is True
 
         def conclusion(numero, bilan):
-            d = _dossier(numero_ordre=numero, heures_forco=999.0, heures_bilan=bilan)
+            # Σ cohérent avec les colonnes : le total se juge sur Σ (voir `_total_bilan`).
+            sigma = sum(V._heures_colonne(v) for v in bilan.values())
+            d = _dossier(numero_ordre=numero, heures_forco=sigma, heures_bilan=bilan)
             return V.evaluer(d, 2026, reglages)
 
         assert conclusion("EC/24.00594", {"Hv2": None, "Hv3": 45})["conclusion"] == V.INSCRIT
@@ -255,9 +267,9 @@ class TestVerdict:
             {"anciennete": 2, "colonnes": ["Hv2", "Hv3"], "par_an_min": 20, "total_min": 60},
             {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": 20},
         ]})
-        d = _dossier(numero_ordre="EC/24.00001", heures_forco=999.0, heures_bilan={"Hv2": 20, "Hv3": 30})
+        d = _dossier(numero_ordre="EC/24.00001", heures_forco=50.0, heures_bilan={"Hv2": 20, "Hv3": 30})
         assert V.evaluer(d, 2026, les_deux)["motif"] == "heures de formation insuffisantes (20 h par an, 60 h sur 2 ans)"
-        assert V.evaluer({**d, "heures_bilan": {"Hv2": 20, "Hv3": 40}}, 2026, les_deux)["conclusion"] == V.INSCRIT
+        assert V.evaluer({**d, "heures_forco": 60.0, "heures_bilan": {"Hv2": 20, "Hv3": 40}}, 2026, les_deux)["conclusion"] == V.INSCRIT
         # Sans bilan, le NHV global se compare au plus exigeant des deux.
         assert les_deux.seuil_formation({"numero_ordre": "EC/24.00001", "categorie": "EC Cabinet"}, 2026) == 60
 
@@ -2499,6 +2511,25 @@ def test_la_tranche_sans_borne_haute_va_jusqu_au_minimum_et_sans_borne_basse_ne_
     # Une borne haute sous la borne basse est écartée ; une société n'a pas de tranche.
     assert "formation_tranche_a" not in _tranche(a=50).definitions_par_categorie["EC Salarié"]
     assert _tranche(categorie="Société").definitions_par_categorie == {}
+
+
+def test_la_couleur_du_nhv_suit_l_anciennete_et_la_tranche():
+    reglages = _tranche("a_deliberer")
+    # Un an d'ancienneté : 20 h sur Hv3 suffisent, 40 h atteignent le minimum du membre.
+    un_an = _ec("EC Salarié", numero_ordre="EC/25.00010", heures_forco=40)
+    assert V.etat_formation(un_an, 2026, reglages) == "atteint"
+    assert reglages.seuil_formation(un_an, 2026) == 20
+    assert V.tranche_formation_membre(un_an, 2026, reglages) is None
+    # Un ancien : 96 h dans la tranche, 50 h en dessous.
+    assert V.tranche_formation_membre(_ec("EC Salarié", heures_forco=96), 2026, reglages) == "a_deliberer"
+    assert V.tranche_formation_membre(_ec("EC Salarié", heures_forco=50), 2026, reglages) is None
+
+
+def test_le_total_de_formation_se_juge_sur_sigma():
+    # Ancien : Σ (heures_forco) fait foi pour le total, les colonnes pour le minimum annuel.
+    bilan = {"Hv1": 30, "Hv2": 20, "Hv3": 50}
+    assert V.etat_formation(_ec("EC Salarié", heures_forco=130, heures_bilan=bilan), 2026) == "atteint"
+    assert V.etat_formation(_ec("EC Salarié", heures_forco=100, heures_bilan={"Hv1": 60, "Hv2": 30, "Hv3": 40}), 2026) == "insuffisant"
 
 
 def test_chaque_categorie_definit_ce_qu_est_etre_en_regle_avec_la_cotisation():

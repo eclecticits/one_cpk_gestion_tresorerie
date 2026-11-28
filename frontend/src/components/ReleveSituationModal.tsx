@@ -197,6 +197,13 @@ export default function ReleveSituationModal({
             </div>
           )}
 
+          {apercu?.envoyable && !!apercu.avertissements?.length && apercu.avertissements.map(texte => (
+            <div key={texte} style={{ display: 'flex', gap: '8px', padding: '10px 12px', borderRadius: '6px', background: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', fontSize: '13px' }}>
+              <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: '1px' }} />
+              <span>{texte}</span>
+            </div>
+          ))}
+
           {apercu?.envoyable && (
             <>
               <div>

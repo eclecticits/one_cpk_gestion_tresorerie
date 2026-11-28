@@ -154,11 +154,39 @@ const PART_NHV_ROUGE = 0.6
 const COULEUR_NHV_ATTEINT = '#1d4ed8'
 const COULEUR_NHV_FAIBLE = '#b91c1c'
 
-function styleNhv(valeur: number | null | undefined, minimum: number): React.CSSProperties {
+const COULEUR_NHV_DELIBERER = '#b45309'
+
+/**
+ * La couleur du NHV suit son jugement : le serveur dit si le minimum du membre
+ * (palier d'ancienneté compris) est atteint et dans quelle tranche il tombe.
+ * Sans tranche réglée, rouge sous 60 % du minimum du membre ; avec une tranche,
+ * rouge pour tout ce qui reste hors tranche sous le minimum.
+ */
+function styleNhv(
+  valeur: number | null | undefined,
+  minimum: number,
+  formation?: { etat?: string | null; tranche?: TrancheFormationAction | null; trancheReglee: boolean },
+): React.CSSProperties {
   if (valeur == null) return {}
-  if (valeur >= minimum) return { color: COULEUR_NHV_ATTEINT, fontWeight: 600 }
-  if (valeur < minimum * PART_NHV_ROUGE) return { color: COULEUR_NHV_FAIBLE, fontWeight: 600 }
-  return {}
+  const gras = (color: string): React.CSSProperties => ({ color, fontWeight: 600 })
+  if (!formation?.etat) {
+    // Réponse sans jugement : comparaison au minimum seul.
+    if (valeur >= minimum) return gras(COULEUR_NHV_ATTEINT)
+    return valeur < minimum * PART_NHV_ROUGE ? gras(COULEUR_NHV_FAIBLE) : {}
+  }
+  if (formation.etat === 'atteint') return gras(COULEUR_NHV_ATTEINT)
+  if (formation.etat !== 'insuffisant') return {}
+  if (formation.tranche === 'inscrit') return gras(COULEUR_NHV_ATTEINT)
+  if (formation.tranche === 'a_deliberer') return gras(COULEUR_NHV_DELIBERER)
+  if (formation.tranche === 'non_inscrit' || formation.trancheReglee) return gras(COULEUR_NHV_FAIBLE)
+  return valeur < minimum * PART_NHV_ROUGE ? gras(COULEUR_NHV_FAIBLE) : {}
+}
+
+const LIBELLE_TRANCHE_NHV: Record<TrancheFormationAction, string> = {
+  a_deliberer: 'dans la tranche : à délibérer',
+  inscrit: 'dans la tranche : délibéré en règle',
+  non_inscrit: 'dans la tranche : non en règle',
+  aucune: '',
 }
 
 // Ce qui remplace le NHV quand il n'y a pas d'heures à lire : une personne morale n'en a
@@ -1415,6 +1443,11 @@ export default function TableauModulePage() {
   /** Le minimum d'heures de la catégorie, à défaut le minimum général. */
   const nhvMinimumDe = (categorie: string | null | undefined): number =>
     (categorie ? reglages.definitions_par_categorie?.[categorie]?.heures_formation_min : undefined) ?? nhvMinimum
+  /** Une tranche « de … à … heures » compte-t-elle pour la catégorie ? */
+  const trancheNhvReglee = (categorie: string | null | undefined): boolean => {
+    const definition = categorie ? reglages.definitions_par_categorie?.[categorie] : undefined
+    return definition?.formation_tranche_de != null && definition.formation_tranche_action !== 'aucune'
+  }
   // Hooks avant tout retour anticipé : le cadre n'existe qu'une fois la base chargée.
   useEnteteFlottant(baseCadreRef, baseEnteteRef, activeTab === 'base' && !!base && base.total_membres > 0)
   const colonnesVue = (COLONNES_BASE_PAR_CATEGORIE[baseCategorie] || COLONNES_BASE_DEFAUT).filter(colonne => {
@@ -1532,6 +1565,9 @@ export default function TableauModulePage() {
     anciennete: string | null | undefined
     annee_inscription: number | null
     nhv: number | null
+    formation_etat?: string | null
+    formation_minimum?: number | null
+    formation_tranche?: TrancheFormationAction | null
     cotisation: React.ReactNode
     assurance: boolean | null
     conclusion: React.ReactNode
@@ -1541,9 +1577,15 @@ export default function TableauModulePage() {
   }): Record<ColonneBase, React.ReactNode> => {
     const aCompleter = <span style={{ color: '#b91c1c' }}>à compléter</span>
     const sansObjet = nhvSansObjet(ligne.categorie, ligne.anciennete)
+    const minimumNhv = ligne.formation_minimum ?? nhvMinimumDe(ligne.categorie)
     const heures = sansObjet
       ? <td style={{ ...baseTdStyle, color: '#9ca3af' }} title="NHV non applicable">{sansObjet}</td>
-      : <td style={{ ...baseTdStyle, ...styleNhv(ligne.nhv, nhvMinimumDe(ligne.categorie)) }} title={`Minimum ${nhvMinimumDe(ligne.categorie)} h`}>{ligne.nhv ?? '—'}</td>
+      : <td
+          style={{ ...baseTdStyle, ...styleNhv(ligne.nhv, minimumNhv, {
+            etat: ligne.formation_etat, tranche: ligne.formation_tranche, trancheReglee: trancheNhvReglee(ligne.categorie),
+          }) }}
+          title={[`Minimum ${minimumNhv} h`, ligne.formation_tranche ? LIBELLE_TRANCHE_NHV[ligne.formation_tranche] : ''].filter(Boolean).join(' — ')}
+        >{ligne.nhv ?? '—'}</td>
     const signale = !!ligne.signalements?.length
     return {
       rang: <td style={{ ...baseTdStyle, color: '#6b7280' }}>{ligne.rang}</td>,
@@ -1982,9 +2024,11 @@ export default function TableauModulePage() {
 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', marginBottom: '8px' }}>
                   <p style={{ color: '#6b7280', fontSize: '12px', margin: 0 }}>
-                    NHV : <strong style={{ color: COULEUR_NHV_ATTEINT }}>bleu</strong> à partir du minimum de la catégorie
-                    ({nhvMinimum} h par défaut),{' '}
-                    <strong style={{ color: COULEUR_NHV_FAIBLE }}>rouge</strong> sous 60 % de ce minimum, N/A pour les nouveaux, — pour les sociétés.
+                    NHV : <strong style={{ color: COULEUR_NHV_ATTEINT }}>bleu</strong> quand le minimum du membre est atteint
+                    (selon son ancienneté, {nhvMinimum} h par défaut) ou que sa tranche le délibère en règle,{' '}
+                    <strong style={{ color: COULEUR_NHV_DELIBERER }}>orange</strong> dans une tranche à délibérer,{' '}
+                    <strong style={{ color: COULEUR_NHV_FAIBLE }}>rouge</strong> hors tranche ou dans une tranche non en règle
+                    (sans tranche : sous 60 % du minimum), N/A pour les nouveaux, — pour les sociétés.
                   </p>
                   <div style={{ position: 'relative' }}>
                     <button
@@ -2120,6 +2164,9 @@ export default function TableauModulePage() {
                           anciennete: dossier.anciennete_libelle,
                           annee_inscription: dossier.annee_inscription,
                           nhv: dossier.heures_forco,
+                          formation_etat: dossier.formation_etat,
+                          formation_minimum: dossier.formation_minimum,
+                          formation_tranche: dossier.formation_tranche,
                           cotisation: cotisationStatus(dossier.cotisation_notes, dossier.cotisation_payee),
                           assurance: dossier.assurance_valide !== undefined ? dossier.assurance_valide : dossier.assurance,
                           conclusion: dossier.sortie
@@ -2166,6 +2213,9 @@ export default function TableauModulePage() {
                           anciennete: membre.anciennete_libelle,
                           annee_inscription: membre.annee_inscription,
                           nhv: membre.nhv,
+                          formation_etat: membre.formation_etat,
+                          formation_minimum: membre.formation_minimum,
+                          formation_tranche: membre.formation_tranche,
                           cotisation: cotisationStatus(membre.cotisation_notes, null),
                           assurance: membre.assurance_valide !== undefined ? membre.assurance_valide : membre.assurance,
                           conclusion: membre.sortie

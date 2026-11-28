@@ -187,6 +187,10 @@ class Releve:
     conclusion_libelle: str = ""
     # Sous la conclusion, pourquoi le membre n'est pas en règle : un motif par critère.
     motifs: list[str] = field(default_factory=list)
+    # Heures validées année par année (bilan Forco), sous la ligne Formation.
+    formation_detail: dict[str, Any] | None = None
+    # Pour qui envoie, jamais dans le message : une incohérence des données importées.
+    avertissements: list[str] = field(default_factory=list)
     en_regle: bool = False
     consigne: str = ""
     politesse: str = ""
@@ -228,6 +232,56 @@ def _periode_formation(
     return " sur la dernière année" if annees == 1 else f" sur les {annees} dernières années"
 
 
+LIBELLE_FORMATION = "Formation (NHV)"
+
+
+def detail_formation(
+    membre: dict[str, Any], reglages: verdict_engine.TableauReglages, exercice_annee: int | None,
+) -> dict[str, Any] | None:
+    """Les heures validées de chaque année jugée pour l'ancienneté du membre, et leur somme.
+
+    Chaque colonne du bilan Forco est une année : Hv3 celle de l'exercice, Hv2 la
+    précédente, Hv1 celle d'avant. Le total est toujours Σ tel qu'importé (le NHV) ;
+    `ecart` signale qu'il ne vaut pas la somme des trois colonnes. None sans bilan
+    ou quand la formation n'est pas jugée.
+    """
+    bilan = membre.get("heures_bilan")
+    if not isinstance(bilan, dict) or membre.get("formation_etat") == "non_requis":
+        return None
+    palier = reglages.palier_formation(membre.get("numero_ordre"), exercice_annee)
+    if not palier or not palier["colonnes"]:
+        return None
+    colonnes = verdict_engine.COLONNES_BILAN_FORCO
+    par_an = palier.get("par_an_min")
+    annees = []
+    for colonne in palier["colonnes"]:
+        heures = verdict_engine._heures_colonne(bilan.get(colonne))
+        recul = len(colonnes) - 1 - colonnes.index(colonne)
+        annees.append({
+            "annee": str(exercice_annee - recul) if exercice_annee else colonne,
+            "heures": heures,
+            "minimum": float(par_an) if par_an is not None else None,
+            "conforme": heures >= par_an if par_an is not None else None,
+        })
+    somme = sum(verdict_engine._heures_colonne(bilan.get(colonne)) for colonne in colonnes)
+    nhv = membre.get("nhv")
+    total = float(nhv) if nhv is not None else None
+    total_min = reglages.total_palier(palier, membre.get("categorie"))
+    return {
+        "annees": annees,
+        "total": total,
+        "total_min": total_min,
+        "total_conforme": total >= total_min if total is not None and total_min is not None else None,
+        "somme_colonnes": somme,
+        "ecart": total is not None and abs(total - somme) > 1e-6,
+    }
+
+
+def texte_detail_formation(detail: dict[str, Any]) -> str:
+    """« 2024 : 30 h · 2025 : 20 h · 2026 : 50 h » : le détail sur une ligne."""
+    return " · ".join(f"{a['annee']} : {_heures(a['heures'])} h" for a in detail["annees"])
+
+
 def criteres_releve(
     membre: dict[str, Any], reglages: verdict_engine.TableauReglages, exercice_annee: int | None = None,
 ) -> list[tuple[str, str, bool | None]]:
@@ -262,7 +316,7 @@ def criteres_releve(
                     conforme = float(nhv) >= minimum
             else:
                 texte = {"atteint": "conforme", "insuffisant": "insuffisante"}.get(etat or "", "-")
-            lignes.append(("Formation (NHV)", texte, conforme))
+            lignes.append((LIBELLE_FORMATION, texte, conforme))
         elif critere == "assurance":
             valeur = membre.get("assurance")
             lignes.append(("Assurance", "-" if valeur is None else ("valide" if valeur else "non valide"), valeur))
@@ -274,6 +328,90 @@ def criteres_releve(
 
 #: Quand aucun critère n'explique la conclusion, c'est que la commission l'a tranchée.
 MOTIF_DECISION = "Décision de la Commission Tableau."
+
+
+def _date_reglage(valeur: Any) -> str | None:
+    """« 2026-12-31 » d'un réglage, en « 31/12/2026 » ; None si absent ou illisible."""
+    if not valeur:
+        return None
+    try:
+        return date.fromisoformat(str(valeur)).strftime("%d/%m/%Y")
+    except ValueError:
+        return None
+
+
+def _liste_fr(elements: list[str]) -> str:
+    return elements[0] if len(elements) == 1 else ", ".join(elements[:-1]) + " et " + elements[-1]
+
+
+def _motif_formation(
+    membre: dict[str, Any], reglages: verdict_engine.TableauReglages, exercice_annee: int | None,
+) -> str | None:
+    """Ce qui manque en formation, d'après les réglages du moment : l'année qui
+    pèche (minimum annuel du palier), le total sur la période, la tranche qui
+    tient le membre pour non en règle. Aucun chiffre n'est écrit en dur."""
+    etat = membre.get("formation_etat")
+    if etat in ("atteint", "non_requis"):
+        return None
+    nhv = membre.get("nhv")
+    minimum = reglages.seuil_formation(membre, exercice_annee)
+    detail = detail_formation(membre, reglages, exercice_annee)
+    # La tranche « de … à … heures » qui le tient pour non en règle, s'il y tombe.
+    tranche = ""
+    trouvee = verdict_engine._dans_tranche({**membre, "heures_forco": nhv}, exercice_annee, reglages)
+    if trouvee and trouvee[0] == "non_inscrit":
+        de, a, _ = reglages.tranche_formation(membre.get("categorie")) or (0, None, "")
+        borne = f"{_heures(de)} à {_heures(a)} h" if a is not None else f"{_heures(de)} h au minimum"
+        tranche = f" Vos heures se situent dans la tranche de {borne}, que la Commission tient pour non en règle."
+
+    if detail:
+        annees = detail["annees"]
+        if len(annees) == 1:
+            # Une seule année jugée : ses heures, face à ce qu'exige le palier.
+            seule = annees[0]
+            if seule["heures"] < minimum:
+                return (
+                    f"Formation insuffisante en {seule['annee']} : {_heures(seule['heures'])} h validées sur "
+                    f"{_heures(minimum)} h requises, soit {_heures(minimum - seule['heures'])} h à compléter.{tranche}"
+                )
+        else:
+            morceaux = []
+            faibles = [a for a in annees if a["conforme"] is False]
+            if faibles:
+                morceaux.append("en " + _liste_fr([
+                    f"{a['annee']} ({_heures(a['heures'])} h validées sur {_heures(a['minimum'])} h requises, "
+                    f"soit {_heures(a['minimum'] - a['heures'])} h à compléter)" for a in faibles
+                ]))
+            total, total_min = detail["total"], detail["total_min"]
+            if total is not None and total_min is not None and total < total_min:
+                periode = f"{annees[0]['annee']} à {annees[-1]['annee']}"
+                morceaux.append(
+                    f"{_heures(total)} h validées de {periode}, sur {_heures(total_min)} h requises, "
+                    f"soit {_heures(total_min - total)} h à compléter"
+                )
+            if morceaux:
+                return "Formation insuffisante : " + " ; ".join(morceaux) + "." + tranche
+            # Chaque année et Σ suffisent, la règle juge pourtant insuffisant (Σ ne vaut
+            # pas la somme des colonnes) : rien de précis à dire, qui envoie est averti.
+            return "Formation insuffisante au regard du minimum requis." + tranche
+
+    periode = _periode_formation(membre, reglages, exercice_annee)
+    if nhv is None:
+        if etat == "insuffisant":
+            return f"Formation insuffisante : le minimum requis est de {_heures(minimum)} h{periode}.{tranche}"
+        return "Formation : aucune heure validée n'est enregistrée à votre dossier."
+    if float(nhv) < minimum:
+        return (
+            f"Formation insuffisante : {_heures(float(nhv))} h validées sur {_heures(minimum)} h requises"
+            f"{periode}, soit {_heures(minimum - float(nhv))} h à compléter.{tranche}"
+        )
+    if etat == "insuffisant":
+        palier = reglages.palier_formation(membre.get("numero_ordre"), exercice_annee)
+        par_an = palier.get("par_an_min") if palier else None
+        if par_an:
+            return f"Formation insuffisante : le minimum de {_heures(float(par_an))} h n'est pas atteint chaque année."
+        return "Formation insuffisante au regard du minimum requis."
+    return None
 
 
 def motifs_releve(
@@ -314,46 +452,29 @@ def motifs_releve(
                     + (", ainsi que les pénalités." if penalites else ".")
                 )
         elif critere == "formation":
-            etat = membre.get("formation_etat")
-            if etat in ("atteint", "non_requis"):
-                continue
-            nhv = membre.get("nhv")
-            minimum = reglages.seuil_formation(membre, exercice_annee)
-            periode = _periode_formation(membre, reglages, exercice_annee)
-            if nhv is None:
-                if etat == "insuffisant":
-                    motifs.append(f"Formation insuffisante : le minimum requis est de {_heures(minimum)} h{periode}.")
-                else:
-                    motifs.append("Formation : aucune heure validée n'est enregistrée à votre dossier.")
-            elif float(nhv) < minimum:
-                manque = minimum - float(nhv)
-                motifs.append(
-                    f"Formation insuffisante : {_heures(float(nhv))} h validées sur {_heures(minimum)} h requises"
-                    f"{periode}, soit {_heures(manque)} h à compléter."
-                )
-            elif etat == "insuffisant":
-                # Le total suffit, mais une année reste sous le minimum annuel du palier.
-                palier = reglages.palier_formation(membre.get("numero_ordre"), exercice_annee)
-                par_an = palier.get("par_an_min") if palier else None
-                if par_an:
-                    motifs.append(
-                        f"Formation insuffisante : le minimum de {_heures(float(par_an))} h "
-                        "n'est pas atteint chaque année."
-                    )
-                else:
-                    motifs.append("Formation insuffisante au regard du minimum requis.")
+            motif = _motif_formation(membre, reglages, exercice_annee)
+            if motif:
+                motifs.append(motif)
         elif critere == "assurance":
             valeur = membre.get("assurance")
+            fin_min = _date_reglage(reglages._definition(categorie, "assurance_fin_min"))
             if valeur is None:
                 motifs.append("Assurance : aucune attestation valide n'est enregistrée au dossier.")
             elif not valeur:
-                motifs.append("Assurance non valide : une attestation en cours de validité est à transmettre.")
+                motifs.append(
+                    f"Assurance non valide : une attestation couvrant au moins jusqu'au {fin_min} est à transmettre."
+                    if fin_min else "Assurance non valide : une attestation en cours de validité est à transmettre."
+                )
         elif critere == "chiffre_affaires":
             valeur = membre.get("chiffre_affaires")
+            depuis = _date_reglage(reglages._definition(categorie, "ca_declaration_min"))
             if valeur is None:
                 motifs.append("Chiffre d'affaires : aucune déclaration n'est enregistrée à votre dossier.")
             elif not valeur:
-                motifs.append("Chiffre d'affaires non déclaré : la déclaration de l'exercice est à faire.")
+                motifs.append(
+                    f"Chiffre d'affaires non déclaré : une déclaration faite à partir du {depuis} est attendue."
+                    if depuis else "Chiffre d'affaires non déclaré : la déclaration de l'exercice est à faire."
+                )
     return motifs or [MOTIF_DECISION]
 
 
@@ -482,6 +603,15 @@ def construire_releve(
     releve.annonce = f"{annonce} {objet} au Tableau de l'Ordre {tableau}, arrêtée au {arretee} :"
     releve.criteres = criteres
     releve.conformites = [conforme for _, _, conforme in evalues]
+    if "formation" in (verdict_engine.criteres_requis(categorie, reglages) or []):
+        releve.formation_detail = detail_formation(membre, reglages, exercice_annee)
+        detail = releve.formation_detail
+        if detail and detail["ecart"]:
+            releve.avertissements.append(
+                f"Bilan Forco : Σ ({_heures(detail['total'])} h) ne vaut pas la somme des trois années "
+                f"Hv1 + Hv2 + Hv3 ({_heures(detail['somme_colonnes'])} h). La règle juge et le relevé affiche Σ "
+                "tel qu'importé : vérifiez le fichier avant d'envoyer."
+            )
     releve.conclusion_libelle = libelle
     releve.en_regle = en_regle
     deliberation = membre.get("deliberation")
@@ -515,7 +645,10 @@ def composer_corps(releve: Releve) -> str:
     else:
         corps = [releve.appel, *releve.entete, ""]
     corps += [releve.annonce, ""]
-    corps += [f"- {label} : {valeur}" for label, valeur in releve.criteres]
+    for label, valeur in releve.criteres:
+        corps.append(f"- {label} : {valeur}")
+        if label == LIBELLE_FORMATION and releve.formation_detail:
+            corps.append(f"  {texte_detail_formation(releve.formation_detail)}")
     corps += ["", f"Conclusion : {releve.conclusion_libelle}"]
     if releve.motifs:
         corps += [f"{titre_motifs(releve.motifs)} :", *(f"- {motif}" for motif in releve.motifs)]
@@ -561,6 +694,8 @@ def html_releve(releve: Releve) -> str:
         appel=releve.appel,
         annonce=releve.annonce,
         criteres=[(label, valeur, conforme) for (label, valeur), conforme in zip(releve.criteres, releve.conformites)],
+        detail_formation=releve.formation_detail,
+        libelle_formation=LIBELLE_FORMATION,
         conclusion=releve.conclusion_libelle,
         motifs=releve.motifs,
         titre_motifs=titre_motifs(releve.motifs),
@@ -589,7 +724,12 @@ def variables_whatsapp(releve: Releve) -> dict[str, str]:
         "reference": releve.reference,
         "salutation": "\n".join(salutation) + "\n",
         "message": releve.annonce,
-        "resume": "".join(f"▸ {_libelle_whatsapp(label)} : {valeur}\n" for label, valeur in releve.criteres).rstrip("\n"),
+        "resume": "".join(
+            f"▸ {_libelle_whatsapp(label)} : {valeur}\n"
+            + (f"   {texte_detail_formation(releve.formation_detail)}\n"
+               if label == LIBELLE_FORMATION and releve.formation_detail else "")
+            for label, valeur in releve.criteres
+        ).rstrip("\n"),
         "conclusion": releve.conclusion_libelle,
         # Titre sans deux-points : le rendu retire une ligne « Étiquette : » seule.
         "motifs": (
@@ -639,7 +779,7 @@ def _membre_depuis_ligne(ligne: dict[str, Any]) -> dict[str, Any]:
         **{k: ligne.get(k) for k in (
             "numero_ordre", "nom", "sexe", "email", "telephone", "categorie", "conclusion", "sortie",
             "nhv", "formation_etat", "chiffre_affaires", "raison_sociale", "associe_gerant", "date_situation",
-            "deliberation",
+            "deliberation", "heures_bilan",
         )},
         "prenom": None,
         "cotisation_etat": notes.get("etat") if notes else None,
@@ -894,6 +1034,7 @@ async def apercu(db: AsyncSession, organisation_id: int, exercice: str | None, n
         "categorie": releve.categorie,
         "envoyable": releve.envoyable,
         "raison": releve.raison,
+        "avertissements": releve.avertissements,
         "sujet": releve.sujet,
         "corps": releve.corps,
         # Les deux passages modifiables avant l'envoi (voir `personnaliser`).
