@@ -155,10 +155,10 @@ def test_formation_suit_les_reglages_de_la_categorie():
 def test_periode_de_formation_selon_l_anciennete():
     reglages = verdict_engine.TableauReglages.from_dict({"formation_paliers": [
         {"anciennete": 0, "colonnes": []},
-        {"anciennete": 1, "colonnes": ["Hv4"], "par_an_min": 20},
-        {"anciennete": 2, "colonnes": ["Hv3", "Hv4"], "par_an_min": 20},
-        # Hv1 cochée : le relevé nomme quand même les 3 dernières années.
-        {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3", "Hv4"]},
+        {"anciennete": 1, "colonnes": ["Hv3"], "par_an_min": 20},
+        {"anciennete": 2, "colonnes": ["Hv2", "Hv3"], "par_an_min": 20},
+        # Deux colonnes cochées : le relevé nomme quand même les 3 dernières années.
+        {"anciennete": 3, "colonnes": ["Hv2", "Hv3"]},
     ]})
 
     def formation(numero):

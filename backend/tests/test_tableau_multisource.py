@@ -1452,7 +1452,7 @@ async def test_le_nhv_de_la_base_vient_du_cumul_du_bilan_forco(db_session, admin
         ),
         "personnes_physiques", "2026", date(2026, 10, 31),
     )
-    colonnes = ["N° ordre", "Membre", "Province", "Hv4", "Σ", "%120H"]
+    colonnes = ["N° ordre", "Membre", "Province", "Hv3", "Σ", "%120H"]
     await import_source_snapshot(
         db_session, admin_isole, org, "forco-1.xlsx",
         _xlsx(colonnes, [
@@ -1496,7 +1496,7 @@ async def test_la_formation_de_la_base_suit_les_paliers_d_anciennete(db_session,
             [
                 ["EC/26.99871", "INSCRIT CETTE ANNEE", "en cabinet"],
                 ["EC/25.99872", "UN AN", "en cabinet"],
-                ["EC/19.99873", "QUATRE ANS COMPTES", "en cabinet"],
+                ["EC/19.99873", "UNE ANNEE FAIBLE", "en cabinet"],
                 ["EC/19.99874", "TROIS ANS PLEINS", "en cabinet"],
             ],
         ),
@@ -1504,12 +1504,12 @@ async def test_la_formation_de_la_base_suit_les_paliers_d_anciennete(db_session,
     )
     await import_source_snapshot(
         db_session, admin_isole, org, "forco-paliers.xlsx",
-        _xlsx(["N° ordre", "Membre", "Hv1", "Hv2", "Hv3", "Hv4", "Σ"], [
-            ["EC/26.99871", "INSCRIT CETTE ANNEE", None, None, None, None, None],
-            ["EC/25.99872", "UN AN", None, None, None, 25, 25],
-            # 128,5 h sur quatre ans, 108,5 h sur les trois dernières.
-            ["EC/19.99873", "QUATRE ANS COMPTES", 20, 40, 50, 18.5, 128.5],
-            ["EC/19.99874", "TROIS ANS PLEINS", 0, 40, 40, 40, 120],
+        _xlsx(["N° ordre", "Membre", "Hv1", "Hv2", "Hv3", "Σ"], [
+            ["EC/26.99871", "INSCRIT CETTE ANNEE", None, None, None, None],
+            ["EC/25.99872", "UN AN", None, None, 25, 25],
+            # 128,5 h sur les trois ans, mais moins de 20 h la dernière année.
+            ["EC/19.99873", "UNE ANNEE FAIBLE", 40, 70, 18.5, 128.5],
+            ["EC/19.99874", "TROIS ANS PLEINS", 40, 40, 40, 120],
         ]),
         "bilan_forco", "2026", date(2026, 10, 31),
     )
@@ -1519,10 +1519,10 @@ async def test_la_formation_de_la_base_suit_les_paliers_d_anciennete(db_session,
     assert {nom: m["formation_etat"] for nom, m in membres.items()} == {
         "INSCRIT CETTE ANNEE": "non_requis",
         "UN AN": "atteint",
-        "QUATRE ANS COMPTES": "insuffisant",
+        "UNE ANNEE FAIBLE": "insuffisant",
         "TROIS ANS PLEINS": "atteint",
     }
-    assert membres["QUATRE ANS COMPTES"]["nhv"] == 128.5
+    assert membres["UNE ANNEE FAIBLE"]["nhv"] == 128.5
 
 
 @pytest.mark.asyncio

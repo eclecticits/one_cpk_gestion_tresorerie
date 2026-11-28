@@ -175,31 +175,31 @@ class TestVerdict:
             return V.evaluer(d, 2026, reglages)
 
         # Un an : seule la dernière année compte, quoi que dise le cumul.
-        assert conclusion("EC/25.00001", {"Hv3": 90, "Hv4": 19.5})["conclusion"] == V.NON_INSCRIT
-        assert conclusion("EC/25.00001", {"Hv4": "20,5"})["conclusion"] == V.INSCRIT
+        assert conclusion("EC/25.00001", {"Hv2": 90, "Hv3": 19.5})["conclusion"] == V.NON_INSCRIT
+        assert conclusion("EC/25.00001", {"Hv3": "20,5"})["conclusion"] == V.INSCRIT
         # Deux ans : chacune des deux dernières années.
-        assert conclusion("EC/24.00001", {"Hv3": 60, "Hv4": None})["conclusion"] == V.NON_INSCRIT
-        assert conclusion("EC/24.00001", {"Hv3": 20, "Hv4": 20})["conclusion"] == V.INSCRIT
-        # Trois ans et plus : 120 h sur les trois dernières années, l'année 1 ne compte pas.
-        assert conclusion("EC/19.00001", {"Hv1": 80, "Hv2": 40, "Hv3": 40, "Hv4": 39})["conclusion"] == V.NON_INSCRIT
-        assert conclusion("EC/19.00001", {"Hv2": 40, "Hv3": 40, "Hv4": 40})["conclusion"] == V.INSCRIT
+        assert conclusion("EC/24.00001", {"Hv2": 60, "Hv3": None})["conclusion"] == V.NON_INSCRIT
+        assert conclusion("EC/24.00001", {"Hv2": 20, "Hv3": 20})["conclusion"] == V.INSCRIT
+        # Trois ans et plus : 120 h sur les trois années du bilan.
+        assert conclusion("EC/19.00001", {"Hv1": 40, "Hv2": 40, "Hv3": 39})["conclusion"] == V.NON_INSCRIT
+        assert conclusion("EC/19.00001", {"Hv1": 40, "Hv2": 40, "Hv3": 40})["conclusion"] == V.INSCRIT
         # ... et vingt heures chaque année, même le cumul atteint.
-        court = conclusion("EC/19.00001", {"Hv2": 100, "Hv3": 10, "Hv4": 40})
+        court = conclusion("EC/19.00001", {"Hv1": 100, "Hv2": 10, "Hv3": 40})
         assert court["conclusion"] == V.NON_INSCRIT
         assert court["motif"] == "heures de formation insuffisantes (20 h par an, 120 h sur 3 ans)"
         # Le cumul exigé suit le minimum d'heures réglé.
         reglages = V.TableauReglages(heures_formation_min=90)
-        assert conclusion("EC/19.00001", {"Hv2": 30, "Hv3": 30, "Hv4": 30}, reglages)["conclusion"] == V.INSCRIT
+        assert conclusion("EC/19.00001", {"Hv1": 30, "Hv2": 30, "Hv3": 30}, reglages)["conclusion"] == V.INSCRIT
 
     def test_les_paliers_de_formation_sont_reglables(self):
         reglages = V.TableauReglages.from_dict({"formation_paliers": [
-            {"anciennete": 2, "colonnes": ["Hv4", "Hv3", "Hd1"], "par_an_min": 10, "cumul": True},
+            {"anciennete": 2, "colonnes": ["Hv3", "Hv2", "Hd1"], "par_an_min": 10, "cumul": True},
             {"anciennete": 0, "colonnes": [], "par_an_min": 20, "cumul": True},
-            {"anciennete": "x", "colonnes": ["Hv4"]},
+            {"anciennete": "x", "colonnes": ["Hv3"]},
         ]})
         assert reglages.formation_paliers == [
             {"anciennete": 0, "colonnes": [], "par_an_min": None, "cumul": False, "total_min": None},
-            {"anciennete": 2, "colonnes": ["Hv3", "Hv4"], "par_an_min": 10.0, "cumul": True, "total_min": None},
+            {"anciennete": 2, "colonnes": ["Hv2", "Hv3"], "par_an_min": 10.0, "cumul": True, "total_min": None},
         ]
         # Un an d'ancienneté retombe sur le palier 0 : non applicable.
         assert V.est_nouveau({"numero_ordre": "EC/25.00001"}, 2026, reglages) is True
@@ -211,26 +211,26 @@ class TestVerdict:
         # les lignes précédentes gardent ce qui y est exigé.
         anciens = V.TableauReglages.from_dict({"formation_paliers": [
             {"anciennete": 0, "colonnes": [], "par_an_min": None, "cumul": False},
-            {"anciennete": 1, "colonnes": ["Hv4"], "par_an_min": 20, "cumul": False},
-            {"anciennete": 2, "colonnes": ["Hv3", "Hv4"], "par_an_min": 40, "cumul": False},
-            {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3", "Hv4"], "par_an_min": None, "cumul": False},
+            {"anciennete": 1, "colonnes": ["Hv3"], "par_an_min": 20, "cumul": False},
+            {"anciennete": 2, "colonnes": ["Hv2", "Hv3"], "par_an_min": 40, "cumul": False},
+            {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": None, "cumul": False},
         ]})
         assert [p["cumul"] for p in anciens.formation_paliers] == [False, False, False, True]
         ancien = {"numero_ordre": "EC/16.00114", "categorie": "EC Indépendant"}
         assert anciens.seuil_formation(ancien, 2026) == 120
         assert anciens.seuil_formation({"numero_ordre": "EC/24.00001", "categorie": "EC Indépendant"}, 2026) == 80
         assert anciens.seuil_formation({"numero_ordre": "EC/25.00001", "categorie": "EC Indépendant"}, 2026) == 20
-        assert V._formation_ok({**ancien, "heures_bilan": {"Hv1": 10, "Hv2": 10, "Hv3": 10, "Hv4": 10}}, False, anciens, 2026) is False
+        assert V._formation_ok({**ancien, "heures_bilan": {"Hv1": 10, "Hv2": 10, "Hv3": 10}}, False, anciens, 2026) is False
         # Réglages enregistrés avant les paliers : ceux par défaut s'appliquent.
         assert V.TableauReglages.from_dict({"age_seuil": 70}).formation_paliers == V.DEFAULT_FORMATION_PALIERS
 
     def test_un_palier_peut_exiger_un_total_sur_ses_annees(self):
         reglages = V.TableauReglages.from_dict({"formation_paliers": [
             {"anciennete": 0, "colonnes": []},
-            {"anciennete": 1, "colonnes": ["Hv4"], "par_an_min": None, "total_min": 20},
+            {"anciennete": 1, "colonnes": ["Hv3"], "par_an_min": None, "total_min": 20},
             # Sans minimum annuel : une année vide se compense par l'autre.
-            {"anciennete": 2, "colonnes": ["Hv3", "Hv4"], "par_an_min": None, "total_min": 40},
-            {"anciennete": 3, "colonnes": ["Hv2", "Hv3", "Hv4"], "par_an_min": 20, "total_min": 60},
+            {"anciennete": 2, "colonnes": ["Hv2", "Hv3"], "par_an_min": None, "total_min": 40},
+            {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": 20, "total_min": 60},
         ]})
         paliers = reglages.formation_paliers
         assert [p["total_min"] for p in paliers] == [None, 20.0, 40.0, None]
@@ -241,23 +241,23 @@ class TestVerdict:
             d = _dossier(numero_ordre=numero, heures_forco=999.0, heures_bilan=bilan)
             return V.evaluer(d, 2026, reglages)
 
-        assert conclusion("EC/24.00594", {"Hv3": None, "Hv4": 45})["conclusion"] == V.INSCRIT
-        court = conclusion("EC/24.00001", {"Hv3": 10, "Hv4": 25})
+        assert conclusion("EC/24.00594", {"Hv2": None, "Hv3": 45})["conclusion"] == V.INSCRIT
+        court = conclusion("EC/24.00001", {"Hv2": 10, "Hv3": 25})
         assert court["conclusion"] == V.NON_INSCRIT
         assert court["motif"] == "heures de formation insuffisantes (40 h sur 2 ans)"
-        un_an = conclusion("EC/25.00001", {"Hv4": 19})
+        un_an = conclusion("EC/25.00001", {"Hv3": 19})
         assert un_an["conclusion"] == V.NON_INSCRIT
         assert un_an["motif"] == "heures de formation insuffisantes (20 h sur 1 an)"
         assert reglages.seuil_formation({"numero_ordre": "EC/24.00001", "categorie": "EC Cabinet"}, 2026) == 40
 
         # Minimum annuel et total ensemble : 20 h chaque année ET 60 h sur les deux.
         les_deux = V.TableauReglages.from_dict({"formation_paliers": [
-            {"anciennete": 2, "colonnes": ["Hv3", "Hv4"], "par_an_min": 20, "total_min": 60},
-            {"anciennete": 3, "colonnes": ["Hv2", "Hv3", "Hv4"], "par_an_min": 20},
+            {"anciennete": 2, "colonnes": ["Hv2", "Hv3"], "par_an_min": 20, "total_min": 60},
+            {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": 20},
         ]})
-        d = _dossier(numero_ordre="EC/24.00001", heures_forco=999.0, heures_bilan={"Hv3": 20, "Hv4": 30})
+        d = _dossier(numero_ordre="EC/24.00001", heures_forco=999.0, heures_bilan={"Hv2": 20, "Hv3": 30})
         assert V.evaluer(d, 2026, les_deux)["motif"] == "heures de formation insuffisantes (20 h par an, 60 h sur 2 ans)"
-        assert V.evaluer({**d, "heures_bilan": {"Hv3": 20, "Hv4": 40}}, 2026, les_deux)["conclusion"] == V.INSCRIT
+        assert V.evaluer({**d, "heures_bilan": {"Hv2": 20, "Hv3": 40}}, 2026, les_deux)["conclusion"] == V.INSCRIT
         # Sans bilan, le NHV global se compare au plus exigeant des deux.
         assert les_deux.seuil_formation({"numero_ordre": "EC/24.00001", "categorie": "EC Cabinet"}, 2026) == 60
 

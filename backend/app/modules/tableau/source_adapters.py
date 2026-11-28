@@ -197,10 +197,10 @@ class AssurancesAdapter(SourceAdapter):
 
 
 class BilanForcoAdapter(SourceAdapter):
-    """Synthèse des bilans de formation continue sur quatre ans.
+    """Synthèse des bilans de formation continue sur trois ans.
 
     Par membre : nombre de formations (N), heures déclarées (Hd) et heures
-    validées (Hv) de chacune des quatre années, leur cumul (Σ) et le taux
+    validées (Hv) de chacune des trois années, leur cumul (Σ) et le taux
     d'atteinte des 120 heures (%120H). Les colonnes sont conservées telles
     quelles ; seule l'identification du membre est exigée.
     """

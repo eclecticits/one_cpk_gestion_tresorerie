@@ -74,12 +74,12 @@ const SOURCES: Record<SourceType, {
   bilan_forco: {
     shortTitle: 'BilanForco',
     title: 'Source détaillée — BilanForco',
-    description: 'Synthèse des bilans Forco sur 4 ans : formations, heures déclarées et validées.',
+    description: 'Synthèse des bilans Forco sur 3 ans : formations, heures déclarées et validées.',
     accent: 'expertAccentSec',
     required: ['N° ordre', 'Membre'],
     optional: [
       'Province', 'N1', 'Hd1', 'Hv1', 'N2', 'Hd2', 'Hv2', 'N3', 'Hd3', 'Hv3',
-      'N4', 'Hd4', 'Hv4', 'Σ', '%120H',
+      'Σ', '%120H',
     ],
   },
 }
@@ -88,7 +88,7 @@ const SOURCES: Record<SourceType, {
 // année : N = nombre de formations, Hd = heures déclarées, Hv = heures validées.
 const COLONNES_BILAN_FORCO = [
   'N° ordre', 'Membre', 'Province', 'N1', 'Hd1', 'Hv1', 'N2', 'Hd2', 'Hv2',
-  'N3', 'Hd3', 'Hv3', 'N4', 'Hd4', 'Hv4', 'Σ', '%120H',
+  'N3', 'Hd3', 'Hv3', 'Σ', '%120H',
 ]
 
 const CATEGORIES = ['Société', 'EC Cabinet', 'EC Indépendant', 'EC Salarié', 'Stagiaire']
@@ -277,7 +277,7 @@ export default function ImportTableauDossiers({ exercice, onExerciceChange, onIm
     }
 
     if (sourceType === 'bilan_forco') {
-      const exemple = ['EC/19.99005', 'EXEMPLE Jean', 'KINSHASA', 1, 8, 8, 4, 23, 23, 8, 43, 35, 5, 66, 62.5, 128.5, 107]
+      const exemple = ['EC/19.99005', 'EXEMPLE Jean', 'KINSHASA', 4, 23, 23, 8, 43, 35, 5, 66, 62.5, 120.5, 100]
       const ws = XLSX.utils.aoa_to_sheet([COLONNES_BILAN_FORCO, exemple])
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, 'Sheet1')

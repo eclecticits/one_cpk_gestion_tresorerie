@@ -48,15 +48,16 @@ DEFAULT_NOUVEAU_ANS = 3
 # une année faible peut alors être compensée par une autre. Le dernier palier
 # (« et plus ») exige toujours le minimum de la catégorie.
 # Réglable ; une liste vide rend la main à `nouveau_anciennete_ans`.
-COLONNES_BILAN_FORCO: tuple[str, ...] = ("Hv1", "Hv2", "Hv3", "Hv4")
+# Trois années, de la plus ancienne (Hv1) à la plus récente (Hv3).
+COLONNES_BILAN_FORCO: tuple[str, ...] = ("Hv1", "Hv2", "Hv3")
 # Règlement FORCO 2022 : les anciens doivent le minimum d'heures sur les
 # 3 dernières années. C'est la période que nomment les relevés.
 PERIODE_FORMATION_ANCIENS_ANS = 3
 DEFAULT_FORMATION_PALIERS: list[dict[str, Any]] = [
     {"anciennete": 0, "colonnes": [], "par_an_min": None, "cumul": False, "total_min": None},
-    {"anciennete": 1, "colonnes": ["Hv4"], "par_an_min": 20.0, "cumul": False, "total_min": None},
-    {"anciennete": 2, "colonnes": ["Hv3", "Hv4"], "par_an_min": 20.0, "cumul": False, "total_min": None},
-    {"anciennete": 3, "colonnes": ["Hv2", "Hv3", "Hv4"], "par_an_min": 20.0, "cumul": True, "total_min": None},
+    {"anciennete": 1, "colonnes": ["Hv3"], "par_an_min": 20.0, "cumul": False, "total_min": None},
+    {"anciennete": 2, "colonnes": ["Hv2", "Hv3"], "par_an_min": 20.0, "cumul": False, "total_min": None},
+    {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": 20.0, "cumul": True, "total_min": None},
 ]
 
 # Rétro-compatibilité (constantes lues ailleurs)

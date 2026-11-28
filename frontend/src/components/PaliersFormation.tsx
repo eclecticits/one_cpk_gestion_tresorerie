@@ -2,14 +2,14 @@ import { Plus, Trash2 } from 'lucide-react'
 import type { PalierFormation } from '../api/tableau'
 
 // Colonnes d'heures validées du bilan Forco, de l'année la plus ancienne à la plus récente.
-const COLONNES = ['Hv1', 'Hv2', 'Hv3', 'Hv4']
+const COLONNES = ['Hv1', 'Hv2', 'Hv3']
 
 // Miroir de `DEFAULT_FORMATION_PALIERS` (verdict.py) : affiché tant que le serveur n'a rien renvoyé.
 export const PALIERS_PAR_DEFAUT: PalierFormation[] = [
   { anciennete: 0, colonnes: [], par_an_min: null, cumul: false, total_min: null },
-  { anciennete: 1, colonnes: ['Hv4'], par_an_min: 20, cumul: false, total_min: null },
-  { anciennete: 2, colonnes: ['Hv3', 'Hv4'], par_an_min: 20, cumul: false, total_min: null },
-  { anciennete: 3, colonnes: ['Hv2', 'Hv3', 'Hv4'], par_an_min: 20, cumul: true, total_min: null },
+  { anciennete: 1, colonnes: ['Hv3'], par_an_min: 20, cumul: false, total_min: null },
+  { anciennete: 2, colonnes: ['Hv2', 'Hv3'], par_an_min: 20, cumul: false, total_min: null },
+  { anciennete: 3, colonnes: ['Hv1', 'Hv2', 'Hv3'], par_an_min: 20, cumul: true, total_min: null },
 ]
 
 // Totaux proposés pour une ligne : 20 h puis 30 h par année jugée (20 h sur 1 an ;
