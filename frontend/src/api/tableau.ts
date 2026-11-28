@@ -53,6 +53,9 @@ export interface PalierFormation {
   total_min?: number | null
 }
 
+/** Miroir de `TRANCHE_ACTIONS` (verdict.py) ; « inscrit » = délibérer en règle. */
+export type TrancheFormationAction = 'a_deliberer' | 'inscrit' | 'non_inscrit' | 'aucune'
+
 export interface DefinitionsCategorie {
   /** Minimum d'heures (NHV) ; absent = minimum général. */
   heures_formation_min?: number
@@ -62,6 +65,12 @@ export interface DefinitionsCategorie {
   cotisation_penalites?: boolean
   /** Cotisation commencée mais pas soldée (défaut : à délibérer). */
   cotisation_partielle?: 'a_deliberer' | 'bloquant'
+  /** Tranche d'heures (NHV) sous le minimum : « de » ; absente = pas de tranche. */
+  formation_tranche_de?: number
+  /** Borne haute de la tranche, comprise ; absente = jusqu'au minimum. */
+  formation_tranche_a?: number
+  /** Conclusion de la tranche (défaut : à délibérer) ; « aucune » = le « sinon » décide. */
+  formation_tranche_action?: TrancheFormationAction
   /** Date (AAAA-MM-JJ) jusqu'à laquelle l'assurance doit au moins couvrir ; absente = date de situation. */
   assurance_fin_min?: string
   /** Date (AAAA-MM-JJ) à partir de laquelle une déclaration de chiffre d'affaires compte ; absente = pas de condition de date. */

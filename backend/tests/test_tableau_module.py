@@ -2455,6 +2455,52 @@ def test_chaque_categorie_definit_son_minimum_d_heures():
     assert reglages.libelle_heures_min() == "EC Indépendant 120 h · EC Cabinet 120 h · EC Salarié 60 h"
 
 
+def _tranche(action: str | None = None, de=80, a=119, categorie="EC Salarié"):
+    definition = {"formation_tranche_de": de, "formation_tranche_a": a}
+    if action:
+        definition["formation_tranche_action"] = action
+    return V.TableauReglages.from_dict({"heures_formation_min": 120, "definitions_par_categorie": {categorie: definition}})
+
+
+def test_la_tranche_de_formation_renvoie_au_conseil_par_defaut():
+    reglages = _tranche()
+    resultat = V.evaluer(_ec("EC Salarié", heures_forco=96), 2026, reglages)
+    assert resultat["conclusion"] == V.A_DELIBERER
+    assert "NHV 96 h" in resultat["motif"] and "80 h à 119 h" in resultat["motif"]
+    # Hors tranche, le « sinon » du critère (bloquant par défaut) s'applique.
+    assert V.evaluer(_ec("EC Salarié", heures_forco=50), 2026, reglages)["conclusion"] == V.NON_INSCRIT
+    assert V.evaluer(_ec("EC Salarié", heures_forco=119.5), 2026, reglages)["conclusion"] == V.NON_INSCRIT
+    assert V.evaluer(_ec("EC Salarié", heures_forco=120), 2026, reglages)["conclusion"] == V.INSCRIT
+    # Les autres catégories n'ont pas de tranche.
+    assert V.evaluer(_ec("EC Cabinet", heures_forco=96), 2026, reglages)["conclusion"] == V.NON_INSCRIT
+
+
+def test_la_conclusion_de_la_tranche_est_au_choix():
+    deliberee = V.evaluer(_ec("EC Salarié", heures_forco=96), 2026, _tranche("inscrit"))
+    assert deliberee["conclusion"] == V.INSCRIT and deliberee["motif"].startswith("Délibéré en règle")
+    assert V.evaluer(_ec("EC Salarié", heures_forco=96), 2026, _tranche("non_inscrit"))["conclusion"] == V.NON_INSCRIT
+    # « Ne rien changer » : le « sinon » décide, ici À délibérer.
+    reglages = _tranche("aucune")
+    reglages.criteres_par_categorie = {"EC Salarié": {"formation": "a_deliberer"}}
+    resultat = V.evaluer(_ec("EC Salarié", heures_forco=96), 2026, reglages)
+    assert resultat["conclusion"] == V.A_DELIBERER and "< 120h" in resultat["motif"]
+    # Délibérée en règle, la formation n'efface pas un autre défaut.
+    autre = V.evaluer(_ec("EC Salarié", heures_forco=96, cotisation_payee=False), 2026, _tranche("inscrit"))
+    assert autre["conclusion"] == V.NON_INSCRIT
+
+
+def test_la_tranche_sans_borne_haute_va_jusqu_au_minimum_et_sans_borne_basse_ne_compte_pas():
+    jusqu_au_minimum = _tranche(a=None)
+    assert jusqu_au_minimum.definitions_par_categorie["EC Salarié"] == {"formation_tranche_de": 80.0}
+    assert V.evaluer(_ec("EC Salarié", heures_forco=119.5), 2026, jusqu_au_minimum)["conclusion"] == V.A_DELIBERER
+    sans_de = _tranche(de=None)
+    assert "EC Salarié" not in sans_de.definitions_par_categorie
+    assert V.evaluer(_ec("EC Salarié", heures_forco=96), 2026, sans_de)["conclusion"] == V.NON_INSCRIT
+    # Une borne haute sous la borne basse est écartée ; une société n'a pas de tranche.
+    assert "formation_tranche_a" not in _tranche(a=50).definitions_par_categorie["EC Salarié"]
+    assert _tranche(categorie="Société").definitions_par_categorie == {}
+
+
 def test_chaque_categorie_definit_ce_qu_est_etre_en_regle_avec_la_cotisation():
     notes = {"du_n": "600", "reste_n": "0", "du_anterieur": "300", "reste_anterieur": "300"}
     par_defaut = V.TableauReglages()

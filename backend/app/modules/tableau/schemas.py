@@ -451,7 +451,9 @@ class TableauReglagesIn(BaseModel):
     # {"EC Salarié": {"formation": "a_deliberer"}} : bloquant, a_deliberer ou ignore.
     criteres_par_categorie: dict[str, dict[str, Literal["bloquant", "a_deliberer", "ignore"]]] | None = None
     # {"EC Cabinet": {"heures_formation_min": 60, "cotisation_arrieres": false,
-    #                 "cotisation_penalites": false, "cotisation_partielle": "bloquant"}}
+    #                 "cotisation_penalites": false, "cotisation_partielle": "bloquant",
+    #                 "formation_tranche_de": 80, "formation_tranche_a": 119,
+    #                 "formation_tranche_action": "a_deliberer"}}
     definitions_par_categorie: dict[str, dict[str, Any]] | None = None
     # Formation par ancienneté : [{"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": 20, "cumul": true}] ;
     # `total_min` (40) exige un total fixé de la ligne quand `cumul` est faux.

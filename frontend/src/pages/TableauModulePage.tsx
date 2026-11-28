@@ -54,6 +54,7 @@ import {
   type TableauComparison,
   type CritereTableau,
   type DefinitionsCategorie,
+  type TrancheFormationAction,
   type FiltresRegles,
   type ModeCritere,
   type TableauCotisationNotes,
@@ -322,6 +323,80 @@ const MODES_CRITERE: Array<{ valeur: ModeCritere; libelle: string; couleur: stri
   { valeur: 'ignore', libelle: 'non exigé', couleur: '#6b7280' },
 ]
 
+const ACTIONS_TRANCHE: Array<{ valeur: TrancheFormationAction; libelle: string }> = [
+  { valeur: 'a_deliberer', libelle: 'Marquer « À délibérer »' },
+  { valeur: 'inscrit', libelle: 'Délibérer (En règle)' },
+  { valeur: 'non_inscrit', libelle: 'Marquer « Non en règle »' },
+  { valeur: 'aucune', libelle: 'Ne rien changer (suivre le « sinon »)' },
+]
+
+/**
+ * « de [80] à [119] heures : [conclusion] », sous le minimum d'heures. Sans
+ * « de », la ligne ne compte pas ; sans « à », elle va jusqu'au minimum.
+ */
+function TrancheFormation({
+  categorie,
+  definition,
+  minimum,
+  sinon,
+  modifiable,
+  onChange,
+}: {
+  categorie: string
+  definition: DefinitionsCategorie
+  minimum: number
+  sinon: ModeCritere | undefined
+  modifiable: boolean
+  onChange: (modif: DefinitionsCategorie) => void
+}) {
+  const de = definition.formation_tranche_de
+  const a = definition.formation_tranche_a
+  const action = definition.formation_tranche_action ?? 'a_deliberer'
+  const nombre = (valeur: string) => (valeur === '' ? undefined : Number(valeur))
+  const champ = (rempli: boolean): React.CSSProperties => ({
+    width: '64px', padding: '3px 6px', borderRadius: '5px', fontSize: '12px',
+    border: rempli ? '2px solid var(--tenant-primary, #1f6b5c)' : '1px solid #d1d5db',
+  })
+  let note: string | null = null
+  if (de === undefined) note = 'vide : la ligne ne compte pas'
+  else if (de >= minimum) note = `sans effet : « de » doit être sous les ${minimum} h`
+  else if (a !== undefined && a < de) note = '« à » est sous « de » : la ligne va jusqu\'au minimum'
+  else if (action === 'aucune') note = 'le « sinon » décide'
+  else if (action === sinon || (action === 'non_inscrit' && sinon === 'bloquant')) note = 'même conclusion que le « sinon »'
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '3px', fontSize: '12px', color: '#374151' }}>
+      de
+      <input
+        type="number" min={0} disabled={!modifiable} value={de ?? ''} placeholder="—"
+        onChange={event => onChange({ formation_tranche_de: nombre(event.target.value) })}
+        aria-label={`${categorie} — tranche d'heures, de`}
+        style={champ(de !== undefined)}
+      />
+      à
+      <input
+        type="number" min={0} disabled={!modifiable} value={a ?? ''} placeholder={String(minimum)}
+        title={`Vide : jusqu'au minimum (${minimum} h exclues)`}
+        onChange={event => onChange({ formation_tranche_a: nombre(event.target.value) })}
+        aria-label={`${categorie} — tranche d'heures, à`}
+        style={champ(a !== undefined)}
+      />
+      heures :
+      <select
+        disabled={!modifiable} value={action}
+        onChange={event => onChange({ formation_tranche_action: event.target.value as TrancheFormationAction })}
+        aria-label={`${categorie} — conclusion de la tranche d'heures`}
+        style={{
+          padding: '3px 6px', borderRadius: '5px', fontSize: '12px',
+          border: action !== 'a_deliberer' ? '2px solid var(--tenant-primary, #1f6b5c)' : '1px solid #d1d5db',
+        }}
+      >
+        {ACTIONS_TRANCHE.map(item => <option key={item.valeur} value={item.valeur}>{item.libelle}</option>)}
+      </select>
+      {note && <span style={{ color: '#6b7280' }}>({note})</span>}
+    </div>
+  )
+}
+
 /**
  * Règles de délibération, une carte par catégorie : « Pour être en règle, il
  * faut : … ». Chaque condition porte sur une colonne de situation de la vue de
@@ -349,6 +424,9 @@ function ReglesParCategorie({
     if (ligne.cotisation_arrieres !== false) delete ligne.cotisation_arrieres
     if (ligne.cotisation_penalites !== false) delete ligne.cotisation_penalites
     if (ligne.cotisation_partielle !== 'bloquant') delete ligne.cotisation_partielle
+    if (ligne.formation_tranche_de === undefined) delete ligne.formation_tranche_de
+    if (ligne.formation_tranche_a === undefined) delete ligne.formation_tranche_a
+    if (!ligne.formation_tranche_action || ligne.formation_tranche_action === 'a_deliberer') delete ligne.formation_tranche_action
     if (!ligne.assurance_fin_min) delete ligne.assurance_fin_min
     if (!ligne.ca_declaration_min) delete ligne.ca_declaration_min
     const suivant = { ...definitions }
@@ -419,6 +497,16 @@ function ReglesParCategorie({
                           />
                           heures (NHV)
                         </label>
+                      )}
+                      {actif && critere === 'formation' && (
+                        <TrancheFormation
+                          categorie={categorie}
+                          definition={definitions[categorie] || {}}
+                          minimum={definitions[categorie]?.heures_formation_min ?? minimumGeneral}
+                          sinon={mode}
+                          modifiable={modifiable}
+                          onChange={modif => definir(categorie, modif)}
+                        />
                       )}
                       {actif && critere === 'assurance' && (
                         <label style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '3px', fontSize: '12px', color: '#374151' }}>

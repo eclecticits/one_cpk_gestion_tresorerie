@@ -116,6 +116,11 @@ A_DELIBERER_MODE = "a_deliberer"  # un défaut donne À DÉLIBÉRER
 IGNORE = "ignore"            # le critère n'est pas exigé
 MODES = (BLOQUANT, A_DELIBERER_MODE, IGNORE)
 
+# Tranche de formation (« de … à … heures »), sous le minimum : ce qu'elle décide
+# pour un membre dont le NHV y tombe. « inscrit » = délibérer en règle ;
+# « aucune » = la tranche est sans effet, le « sinon » du critère s'applique.
+TRANCHE_ACTIONS = ("a_deliberer", "inscrit", "non_inscrit", "aucune")
+
 _LIBELLE_CRITERE = {
     "cotisation": "cotisation non réglée",
     "assurance": "assurance non valide",
@@ -227,6 +232,18 @@ class TableauReglages:
         """Ce que donne une cotisation commencée mais pas soldée : a_deliberer ou bloquant."""
         return str(self._definition(categorie, "cotisation_partielle"))
 
+    def tranche_formation(self, categorie: str | None) -> tuple[float, float | None, str] | None:
+        """(de, à, action) de la tranche d'heures sous le minimum ; None si elle ne compte pas.
+
+        Sans « de », pas de tranche. Sans « à », elle va jusqu'au minimum (exclu).
+        """
+        de = self._definition(categorie, "formation_tranche_de")
+        action = str(self._definition(categorie, "formation_tranche_action"))
+        if de is None or action == "aucune":
+            return None
+        a = self._definition(categorie, "formation_tranche_a")
+        return float(de), (float(a) if a is not None else None), action
+
 
 # Définitions par défaut des conditions ; `heures_formation_min` absent = minimum général.
 DEFINITIONS: dict[str, Any] = {
@@ -235,6 +252,11 @@ DEFINITIONS: dict[str, Any] = {
     # Des pénalités encore dues rendent non en règle (Art. 12 du RI) ; réglable.
     "cotisation_penalites": True,
     "cotisation_partielle": "a_deliberer",
+    # Tranche d'heures (NHV) sous le minimum, avec sa conclusion (`TRANCHE_ACTIONS`) :
+    # « de 80 à 119 h : à délibérer ». Sans « de », la tranche ne compte pas.
+    "formation_tranche_de": None,
+    "formation_tranche_a": None,
+    "formation_tranche_action": "a_deliberer",
     # Date (AAAA-MM-JJ) jusqu'à laquelle l'assurance doit au moins couvrir ;
     # absente = la date de situation du fichier analysé.
     "assurance_fin_min": None,
@@ -299,6 +321,18 @@ def _definitions_valides(data: Any) -> dict[str, dict[str, Any]]:
             propres["cotisation_penalites"] = valeurs["cotisation_penalites"]
         if valeurs.get("cotisation_partielle") in (BLOQUANT, A_DELIBERER_MODE) and valeurs["cotisation_partielle"] != DEFINITIONS["cotisation_partielle"]:
             propres["cotisation_partielle"] = valeurs["cotisation_partielle"]
+        if "formation" in CRITERES_APPLICABLES.get(categorie, []):
+            def heures_ok(valeur: Any) -> bool:
+                return isinstance(valeur, (int, float)) and not isinstance(valeur, bool) and 0 <= valeur <= 10_000
+            de, a = valeurs.get("formation_tranche_de"), valeurs.get("formation_tranche_a")
+            if heures_ok(de):
+                propres["formation_tranche_de"] = float(de)
+                # Une borne haute sous la borne basse ne veut rien dire : jusqu'au minimum.
+                if heures_ok(a) and a >= de:
+                    propres["formation_tranche_a"] = float(a)
+            action = valeurs.get("formation_tranche_action")
+            if action in TRANCHE_ACTIONS and action != DEFINITIONS["formation_tranche_action"]:
+                propres["formation_tranche_action"] = action
         if "assurance" in CRITERES_APPLICABLES.get(categorie, []) and valeurs.get("assurance_fin_min"):
             try:
                 from datetime import date as _date
@@ -589,6 +623,19 @@ def _formation_ok(dossier: dict[str, Any], nouveau: bool, reglages: TableauRegla
     return hf if hf is not None else None
 
 
+def _heures_formation(dossier: dict[str, Any], palier: dict[str, Any] | None) -> float | None:
+    """Les heures validées que juge le minimum : la somme des colonnes du palier, sinon le NHV."""
+    bilan = dossier.get("heures_bilan")
+    if palier and palier["colonnes"] and isinstance(bilan, dict):
+        return sum(_heures_colonne(bilan.get(colonne)) for colonne in palier["colonnes"])
+    heures = dossier.get("heures_forco")
+    return float(heures) if heures is not None else None
+
+
+def _h(valeur: float) -> str:
+    return f"{int(valeur) if float(valeur).is_integer() else valeur} h"
+
+
 def libelle_palier(palier: dict[str, Any], reglages: TableauReglages, categorie: str | None) -> str:
     """« 20 h par an, 120 h sur 3 ans » : ce que le palier exige, en clair."""
     def h(valeur: float) -> str:
@@ -649,6 +696,8 @@ def evaluer(dossier: dict[str, Any], exercice_annee: int | None = None,
     motifs_a_deliberer: list[str] = []
     motifs_manquants: list[str] = []
     formation_insuffisante = False
+    # Formation sous le minimum mais dans la tranche « délibérer en règle ».
+    formation_deliberee: str | None = None
 
     for critere in criteres:
         valeur = _critere_ok(critere, dossier, nouveau, reglages, exercice_annee)
@@ -696,10 +745,28 @@ def evaluer(dossier: dict[str, Any], exercice_annee: int | None = None,
                 "motif": f"Membre de plus de {reglages.age_seuil} ans ({age}) : exemption des {seuil_h}h à trancher par le conseil",
                 "exemptions": exemptions + [f"âge > {reglages.age_seuil} ans"],
             }
-        if regles["formation"] == A_DELIBERER_MODE:
-            motifs_a_deliberer.append(insuffisante)
-        else:
-            return {"conclusion": NON_INSCRIT, "motif": insuffisante, "exemptions": exemptions}
+        # La tranche « de … à … heures » décide avant le « sinon » du critère.
+        tranche = reglages.tranche_formation(categorie)
+        heures = _heures_formation(dossier, palier)
+        minimum = reglages.seuil_formation(dossier, exercice_annee)
+        dans_tranche: str | None = None
+        if tranche is not None and heures is not None:
+            de, a, action = tranche
+            if heures >= de and (heures <= a if a is not None else heures < minimum):
+                bornes = f"{_h(de)} à {_h(a)}" if a is not None else f"{_h(de)} au minimum"
+                dans_tranche = f"NHV {_h(heures)}, sous les {_h(minimum)} requises, dans la tranche {bornes}"
+                if action == "inscrit":
+                    formation_deliberee = dans_tranche
+                elif action == "non_inscrit":
+                    return {"conclusion": NON_INSCRIT, "motif": dans_tranche, "exemptions": exemptions}
+                else:
+                    motifs_a_deliberer.append(dans_tranche)
+        if dans_tranche is None:
+            # Hors tranche (ou sans tranche) : le « sinon » du critère.
+            if regles["formation"] == A_DELIBERER_MODE:
+                motifs_a_deliberer.append(insuffisante)
+            else:
+                return {"conclusion": NON_INSCRIT, "motif": insuffisante, "exemptions": exemptions}
 
     # 3) Défaut d'un critère que les réglages renvoient au conseil
     if motifs_a_deliberer:
@@ -709,5 +776,7 @@ def evaluer(dossier: dict[str, Any], exercice_annee: int | None = None,
             "exemptions": exemptions,
         }
 
-    # 4) Tous les critères satisfaits
+    # 4) Tous les critères satisfaits, la formation éventuellement par la tranche
+    if formation_deliberee:
+        return {"conclusion": INSCRIT, "motif": f"Délibéré en règle : {formation_deliberee}", "exemptions": exemptions}
     return {"conclusion": INSCRIT, "motif": "Tous les critères sont satisfaits", "exemptions": exemptions}
