@@ -157,6 +157,9 @@ class TableauReglages:
     # Ce que veut dire chaque condition, par catégorie (voir `DEFINITIONS`) :
     # {"EC Cabinet": {"heures_formation_min": 60, "cotisation_arrieres": False}}.
     definitions_par_categorie: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Unité opérationnelle dont le relevé de situation cite la qualité du membre
+    # (« Trésorière du Conseil Provincial ») ; 0 = par défaut, l'unité Conseil.
+    unite_releve_service_id: int = 0
     # Exigence de formation par ancienneté (voir `DEFAULT_FORMATION_PALIERS`).
     formation_paliers: list[dict[str, Any]] = field(default_factory=lambda: [dict(p) for p in DEFAULT_FORMATION_PALIERS])
 

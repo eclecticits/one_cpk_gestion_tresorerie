@@ -457,6 +457,8 @@ class TableauReglagesIn(BaseModel):
     age_conclusion_label: str | None = Field(default=None, min_length=1, max_length=50)
     nouveau_anciennete_ans: int | None = Field(default=None, ge=1, le=100)
     exempter_nouveaux: bool | None = None
+    # Unité citée dans le relevé de situation ; 0 = par défaut (l'unité Conseil).
+    unite_releve_service_id: int | None = Field(default=None, ge=0)
     # {"EC Salarié": {"formation": "a_deliberer"}} : bloquant, a_deliberer ou ignore.
     criteres_par_categorie: dict[str, dict[str, Literal["bloquant", "a_deliberer", "ignore"]]] | None = None
     # {"EC Cabinet": {"heures_formation_min": 60, "cotisation_arrieres": false,

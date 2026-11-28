@@ -2837,7 +2837,19 @@ async def get_reglages(
     if imp is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import introuvable")
     reglages = await reglages_conseil(db, organisation_id)
-    return {**reglages.__dict__, "bareme": _bareme_reglages()}
+    return {**reglages.__dict__, "bareme": _bareme_reglages(), "unites_options": await _unites_options(db, organisation_id)}
+
+
+async def _unites_options(db: AsyncSession, organisation_id: int) -> list[dict[str, Any]]:
+    """Les unités opérationnelles actives du conseil, pour choisir celle que cite le relevé."""
+    from app.models.service import Service
+
+    lignes = (await db.execute(
+        select(Service.id, Service.libelle)
+        .where(Service.organisation_id == organisation_id, Service.is_active.is_(True))
+        .order_by(Service.libelle)
+    )).all()
+    return [{"id": identifiant, "libelle": libelle} for identifiant, libelle in lignes]
 
 
 def _bareme_reglages() -> dict[str, dict[str, str]]:
@@ -2885,7 +2897,7 @@ async def set_reglages(
     for exercice in exercices:
         await _invalider_analyses(db, organisation_id, exercice)
     await db.commit()
-    return {**reglages_valides, "bareme": _bareme_reglages()}
+    return {**reglages_valides, "bareme": _bareme_reglages(), "unites_options": await _unites_options(db, organisation_id)}
 
 
 async def export_tableau(
@@ -2919,6 +2931,13 @@ async def export_tableau(
         _dossier_pour_sortie(d, cotisations, reglages, couvertures, imp) for d in dossier_rows
         if not est_fiche_essai(d.nom, d.numero_ordre)
     ]
+    if scope == "base":
+        # Les membres des fichiers PP/PM, sans dossier : leur conclusion est celle de la Base.
+        base = await get_base_tableau(db, [organisation_id], exercice=imp.exercice)
+        dossiers += [
+            _membre_pour_sortie(m) for m in base["membres_a_completer"]
+            if not m.get("sortie") and not est_fiche_essai(m.get("nom"), m.get("numero_ordre"))
+        ]
     content = build_workbook(dossiers, imp.exercice, reglages, exercice_annee, organisation_nom)
     suffixe = "base" if scope == "base" else str(import_id)
     # Les données de l'exercice X préparent le Tableau X+1.
@@ -2931,13 +2950,6 @@ async def _dossiers_de_l_analyse(
     organisation_id: int,
     import_id: int,
     analyse: TableauAnalyse,
-    if scope == "base":
-        # Les membres des fichiers PP/PM, sans dossier : leur conclusion est celle de la Base.
-        base = await get_base_tableau(db, [organisation_id], exercice=imp.exercice)
-        dossiers += [
-            _membre_pour_sortie(m) for m in base["membres_a_completer"]
-            if not m.get("sortie") and not est_fiche_essai(m.get("nom"), m.get("numero_ordre"))
-        ]
     scope: str,
 ) -> list[TableauDossier]:
     """Les dossiers sur lesquels l'analyse a réellement porté, quel que soit son périmètre."""
@@ -2952,6 +2964,9 @@ async def _dossiers_de_l_analyse(
     if scope == "import":
         # Compatibilité des analyses créées avant l'introduction des instantanés.
         return await list_dossiers(db, organisation_id, import_id=import_id)
+    if (analyse.stats_json or {}).get("membres_pp_pm"):
+        # Base sans classeur Tableau : seuls les membres PP/PM, ajoutés par l'export.
+        return []
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT,
         detail="L'analyse de base doit être relancée avant l'export.",
@@ -2964,9 +2979,6 @@ def _dossier_pour_sortie(
     reglages: verdict_engine.TableauReglages | None = None,
     couvertures: dict[str, dict[str, Any]] | None = None,
     imp: TableauImport | None = None,
-    if (analyse.stats_json or {}).get("membres_pp_pm"):
-        # Base sans classeur Tableau : seuls les membres PP/PM, ajoutés par l'export.
-        return []
 ) -> dict[str, Any]:
     return {
         "id": d.id,
@@ -2996,18 +3008,6 @@ def _dossier_pour_sortie(
     }
 
 
-_MESSAGE_SANS_DOSSIER = (
-    "Ce fichier ne contient aucun dossier à analyser : les fichiers de membres, de chiffres d'affaires et "
-    "d'assurance ne portent pas la cotisation. Ses membres figurent dans la Base Tableau, et le rapport "
-    "complet est disponible sur le périmètre « Base consolidée »."
-)
-
-
-async def _numeros_ecartes(db: AsyncSession, organisation_id: int, exercice: str) -> dict[str, str]:
-    """Numéros que le conseil a déclarés erronés, conservés avec les imports de l'exercice."""
-    metadonnees = (await db.execute(
-        select(TableauImport.metadata_json).where(
-            TableauImport.organisation_id == organisation_id,
 def _membre_pour_sortie(m: dict[str, Any]) -> dict[str, Any]:
     """Un membre PP/PM au format des lignes de l'export, conclusion de la Base comprise."""
     notes = m.get("cotisation_notes") or {}
@@ -3037,6 +3037,18 @@ def _membre_pour_sortie(m: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_MESSAGE_SANS_DOSSIER = (
+    "Ce fichier ne contient aucun dossier à analyser : les fichiers de membres, de chiffres d'affaires et "
+    "d'assurance ne portent pas la cotisation. Ses membres figurent dans la Base Tableau, et le rapport "
+    "complet est disponible sur le périmètre « Base consolidée »."
+)
+
+
+async def _numeros_ecartes(db: AsyncSession, organisation_id: int, exercice: str) -> dict[str, str]:
+    """Numéros que le conseil a déclarés erronés, conservés avec les imports de l'exercice."""
+    metadonnees = (await db.execute(
+        select(TableauImport.metadata_json).where(
+            TableauImport.organisation_id == organisation_id,
             TableauImport.exercice == exercice,
         )
     )).scalars().all()

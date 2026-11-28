@@ -179,7 +179,7 @@ export default function ReleveSituationModal({
             <h2 id="tableau-releve-title" style={titreModale}>Envoyer sa situation</h2>
             <p style={sousTitreModale}>
               {membre.nom} · {membre.numero_ordre}
-              {apercu?.fonction_bureau && ` · ${apercu.fonction_bureau} au Bureau`}
+              {apercu?.qualite_conseil && ` · ${apercu.qualite_conseil}`}
             </p>
           </div>
           <button type="button" style={bouton} onClick={onClose} disabled={enCours} title="Fermer" aria-label="Fermer">

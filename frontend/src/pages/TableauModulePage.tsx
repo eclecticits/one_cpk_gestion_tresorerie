@@ -2974,6 +2974,19 @@ export default function TableauModulePage() {
                       onChange={e => setReglages(r => ({ ...r, exempter_nouveaux: e.target.checked }))} />
                     Exempter les nouveaux membres de formation
                   </label>
+                  <div>
+                    <label style={{ fontSize: '12px', fontWeight: '600', color: '#374151', display: 'block', marginBottom: '4px' }}>
+                      Unité citée dans le relevé de situation
+                    </label>
+                    <select value={reglages.unite_releve_service_id ?? 0}
+                      disabled={!canSettings}
+                      title="Le relevé nomme la qualité du membre dans cette unité : « Trésorière du Conseil Provincial », « Membre du Conseil Provincial »."
+                      onChange={e => setReglages(r => ({ ...r, unite_releve_service_id: Number(e.target.value) }))}
+                      style={{ border: '1px solid #d1d5db', borderRadius: '5px', padding: '7px 10px', fontSize: '13px', width: '240px' }}>
+                      <option value={0}>Par défaut : le Conseil</option>
+                      {(reglages.unites_options || []).map(unite => <option key={unite.id} value={unite.id}>{unite.libelle}</option>)}
+                    </select>
+                  </div>
                 </div>
 
                 <ReglesParCategorie

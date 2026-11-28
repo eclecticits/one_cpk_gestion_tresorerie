@@ -62,7 +62,7 @@ from app.services.notifications import (
     notify_whatsapp,
 )
 from app.services.system_settings_service import get_system_settings
-from app.utils.hierarchie_fonctions import rang_fonction
+from app.utils.hierarchie_fonctions import RANG_ASSISTANT, rang_fonction
 
 from . import verdict as verdict_engine
 from .audit import record_tableau_audit
@@ -171,7 +171,11 @@ class Releve:
     corps: str = ""
     emails: list[str] = field(default_factory=list)
     telephone: str | None = None
-    fonction_bureau: str | None = None
+    # Fonction tenue au Conseil (« Trésorière »), accordée au sexe du membre.
+    fonction_conseil: str | None = None
+    # Sa qualité telle que l'en-tête la donne : « Trésorière du Conseil Provincial »,
+    # « Membre du Conseil Provincial ».
+    qualite_conseil: str | None = None
     empreinte: str = ""
     # Pourquoi le relevé ne part pas : sorti, a_deliberer, sans_conclusion,
     # sans_numero, sans_contact. None quand il est envoyable.
@@ -522,7 +526,8 @@ def construire_releve(
     exercice: str,
     reglages: verdict_engine.TableauReglages,
     organisation: str,
-    fonction_bureau: str | None = None,
+    fonction_conseil: str | None = None,
+    conseil: str | None = None,
 ) -> Releve:
     """Le relevé d'un membre : texte, destinataires, et s'il peut partir."""
     numero = membre.get("numero_ordre") or ""
@@ -586,12 +591,20 @@ def construire_releve(
         releve.sujet = f"Votre situation au Tableau de l'Ordre {tableau}"
         appel = appel_confraternel(sexe, categorie).rstrip(",")
         civilite = {"M": "Monsieur ", "F": "Madame "}.get(sexe, "")
-        if fonction_bureau and sexe:
-            # Membre du Bureau : sa fonction dans l'identité et dans la formule finale.
-            entete.append(f"{civilite}{nom}, {fonction_bureau} du Bureau – N° d'ordre : {numero}")
-            formule = _appel_fonction(fonction_bureau, sexe)
+        unite = conseil or "Conseil"
+        if fonction_conseil and sexe:
+            # Fonction au Conseil : dans l'identité et dans la formule finale.
+            releve.qualite_conseil = f"{fonction_conseil} du {unite}"
+            entete.append(f"{civilite}{nom}, {releve.qualite_conseil} – N° d'ordre : {numero}")
+            formule = _appel_fonction(fonction_conseil, sexe)
             politesse = "notre haute considération"
-            releve.fonction_bureau = fonction_bureau
+            releve.fonction_conseil = fonction_conseil
+        elif conseil:
+            # Membre du Conseil sans fonction : sa qualité dans l'identité.
+            releve.qualite_conseil = f"Membre du {unite}"
+            entete.append(f"{civilite}{nom}, {releve.qualite_conseil} – N° d'ordre : {numero}")
+            formule = {"M": "Monsieur", "F": "Madame"}.get(sexe, "Madame, Monsieur")
+            politesse = "notre haute considération"
         else:
             entete.append(f"{civilite}{nom} – N° d'ordre : {numero}")
             formule = {"M": "Monsieur", "F": "Madame"}.get(sexe, "Madame, Monsieur")
@@ -806,49 +819,136 @@ async def _organisation(db: AsyncSession, organisation_id: int) -> str:
 
 
 @dataclass
+class Personne:
+    """Un membre de l'unité Conseil, toutes ses fiches réunies : celle du Conseil
+    n'a souvent ni matricule ni e-mail, celle d'une commission ou du Bureau les a."""
+
+    numeros: set[str] = field(default_factory=set)
+    emails: set[str] = field(default_factory=set)
+    noms: set[frozenset[str]] = field(default_factory=set)
+    # (rang, libellé) des fonctions tenues au Conseil.
+    fonctions: list[tuple[int, str]] = field(default_factory=list)
+    # Libellé de l'unité Conseil où elle siège (« Conseil Provincial »).
+    conseil: str | None = None
+
+
+@dataclass
 class Contexte:
     """Ce qui vaut pour tous les relevés d'un conseil et d'un exercice : lu une fois."""
 
     exercice: str
     reglages: verdict_engine.TableauReglages
     organisation: str
-    bureau: list[CommissionMember]
+    personnes: list[Personne]
+
+
+def _cle_nom(nom: str | None) -> frozenset[str]:
+    """Les mots du nom, sans accents ni casse, dans n'importe quel ordre."""
+    import unicodedata
+
+    texte = unicodedata.normalize("NFKD", nom or "").encode("ascii", "ignore").decode().upper()
+    return frozenset(mot for mot in re.split(r"[^A-Z0-9]+", texte) if len(mot) > 1)
+
+
+def unite_du_releve(fiches: list[CommissionMember], service_id: int = 0) -> int | None:
+    """L'unité que cite le relevé : celle des réglages, à défaut l'unité Conseil."""
+    services = {fiche.service.id: fiche.service.libelle for fiche in fiches}
+    if service_id and service_id in services:
+        return service_id
+    return next((sid for sid, libelle in services.items() if "conseil" in (libelle or "").casefold()), None)
+
+
+def _personnes(fiches: list[CommissionMember], service_id: int | None = None) -> list[Personne]:
+    """Les membres de l'unité citée (par défaut le Conseil), chacun avec toutes ses
+    fiches : même matricule, même e-mail, même compte ou même nom. Les autres
+    unités ne servent qu'à relier les fiches ; un assistant ne siège pas."""
+    if service_id is None:
+        service_id = unite_du_releve(fiches)
+    groupes: list[dict[str, Any]] = []
+    for fiche in fiches:
+        cles = set()
+        if fiche.matricule and _norm_numero_ordre(fiche.matricule):
+            cles.add(("n", _norm_numero_ordre(fiche.matricule)))
+        if fiche.email and fiche.email.strip():
+            cles.add(("e", fiche.email.strip().casefold()))
+        if fiche.user_id:
+            cles.add(("u", str(fiche.user_id)))
+        nom = _cle_nom(fiche.full_name)
+        if len(nom) >= 2:
+            cles.add(("o", nom))
+        lies = [g for g in groupes if g["cles"] & cles]
+        groupe = {"cles": set(cles), "fiches": [fiche]}
+        for lie in lies:
+            groupe["cles"] |= lie["cles"]
+            groupe["fiches"] += lie["fiches"]
+            groupes.remove(lie)
+        groupes.append(groupe)
+    personnes: list[Personne] = []
+    for groupe in groupes:
+        personne = Personne(
+            numeros={v for k, v in groupe["cles"] if k == "n"},
+            emails={v for k, v in groupe["cles"] if k == "e"},
+            noms={v for k, v in groupe["cles"] if k == "o"},
+        )
+        for fiche in groupe["fiches"]:
+            if service_id is None or fiche.service.id != service_id:
+                continue
+            libelle = (fiche.function.label if fiche.function is not None else "") or fiche.custom_title or ""
+            if rang_fonction(libelle) == RANG_ASSISTANT:
+                continue
+            if any(f in libelle.casefold() for f in _FONCTIONS_APPEL):
+                personne.fonctions.append((rang_fonction(libelle), libelle))
+            personne.conseil = fiche.service.libelle.strip()
+        if personne.conseil:
+            personnes.append(personne)
+    return personnes
 
 
 async def _contexte(db: AsyncSession, organisation_id: int, exercice: str) -> Contexte:
-    fiches = [
-        fiche for fiche in await load_bureau_members(db, organisation_id, only_opted_in=False)
-        if "bureau" in fiche.service.libelle.casefold()
-    ]
+    fiches = await load_bureau_members(db, organisation_id, only_opted_in=False)
+    reglages = await _reglages(db, organisation_id, exercice)
     return Contexte(
         exercice=exercice,
-        reglages=await _reglages(db, organisation_id, exercice),
+        reglages=reglages,
         organisation=await _organisation(db, organisation_id),
-        bureau=fiches,
+        personnes=_personnes(fiches, unite_du_releve(fiches, reglages.unite_releve_service_id)),
     )
 
 
-def _fonction_bureau(fiches: list[CommissionMember], numero: str, emails: list[str], sexe: str | None) -> str | None:
-    """La fonction du membre au Bureau, s'il y siège et qu'on l'y reconnaît sans doute."""
+def _qualite(
+    personnes: list[Personne], numero: str, emails: list[str], nom: str | None, sexe: str | None,
+) -> tuple[str | None, str | None]:
+    """(fonction accordée, unité Conseil) du membre, s'il y siège et qu'on l'y
+    reconnaît sans doute : par N° d'ordre ou e-mail, à défaut par un nom qui ne
+    désigne qu'une personne. Un nom compte s'il contient l'autre (un post-nom de
+    plus d'un côté), à trois mots communs au moins."""
     adresses = {e.casefold() for e in emails}
-    trouves: list[tuple[int, str]] = []
-    for fiche in fiches:
-        meme_numero = bool(fiche.matricule) and _norm_numero_ordre(fiche.matricule) == numero
-        meme_email = bool(fiche.email) and fiche.email.strip().casefold() in adresses
-        if not (meme_numero or meme_email):
-            continue
-        libelle = (fiche.function.label if fiche.function is not None else "") or fiche.custom_title or ""
-        accordee = fonction_accordee(libelle, sexe)
-        if accordee:
-            trouves.append((rang_fonction(libelle), accordee))
-    return min(trouves)[1] if trouves else None
+    trouvees = [p for p in personnes if numero in p.numeros or p.emails & adresses]
+    if not trouvees:
+        cle = _cle_nom(nom)
+        par_nom = [
+            p for p in personnes
+            if any(cle == autre or (len(cle & autre) >= 3 and (cle <= autre or autre <= cle)) for autre in p.noms)
+        ] if len(cle) >= 2 else []
+        trouvees = par_nom if len(par_nom) == 1 else []
+    fonctions = [
+        (rang, accordee) for p in trouvees for rang, libelle in p.fonctions
+        if (accordee := fonction_accordee(libelle, sexe))
+    ]
+    conseil = next((p.conseil for p in trouvees if p.conseil), None)
+    return (min(fonctions)[1] if fonctions else None), conseil
 
 
 def _releve_de(membre: dict[str, Any], ctx: Contexte) -> Releve:
     numero = membre.get("numero_ordre") or ""
-    fonction = _fonction_bureau(ctx.bureau, numero, normalize_email_list(membre.get("email")), membre.get("sexe")) if numero else None
+    # Une société ne siège pas : son e-mail peut être celui d'un conseiller.
+    fonction, conseil = (
+        _qualite(ctx.personnes, numero, normalize_email_list(membre.get("email")), membre.get("nom"), membre.get("sexe"))
+        if numero and not est_morale(membre.get("categorie")) else (None, None)
+    )
     return construire_releve(
-        membre, exercice=ctx.exercice, reglages=ctx.reglages, organisation=ctx.organisation, fonction_bureau=fonction,
+        membre, exercice=ctx.exercice, reglages=ctx.reglages, organisation=ctx.organisation,
+        fonction_conseil=fonction, conseil=conseil,
     )
 
 
@@ -1042,7 +1142,7 @@ async def apercu(db: AsyncSession, organisation_id: int, exercice: str | None, n
         "consigne": releve.consigne,
         "emails": releve.emails,
         "telephone": releve.telephone,
-        "fonction_bureau": releve.fonction_bureau,
+        "qualite_conseil": releve.qualite_conseil,
         "email_actif": moyens.smtp is not None,
         "whatsapp_actif": bool(moyens.whatsapp.enabled),
         "deja_envoye": _deja_envoye(envois, releve.empreinte) if releve.envoyable else {},

@@ -55,10 +55,10 @@ def _membre(**extra):
     return base
 
 
-def _releve(membre, fonction=None):
+def _releve(membre, fonction=None, conseil="Conseil Provincial"):
     return construire_releve(
         membre, exercice="2026", reglages=REGLAGES,
-        organisation="Conseil Provincial de Kinshasa", fonction_bureau=fonction,
+        organisation="Conseil Provincial de Kinshasa", fonction_conseil=fonction, conseil=conseil if fonction else None,
     )
 
 
@@ -91,7 +91,7 @@ def test_membre_du_bureau_en_regle_appele_par_sa_fonction():
                      cotisation_etat="payee", nhv=132.0, formation_etat="atteint")
     r = _releve(membre, fonction=fonction_accordee("Trésorier", "F"))
     assert r.corps.startswith(
-        "Chère Experte-Comptable,\nMadame KASONGO Esther, Trésorière du Bureau – N° d'ordre : EC/18.00245\n"
+        "Chère Experte-Comptable,\nMadame KASONGO Esther, Trésorière du Conseil Provincial – N° d'ordre : EC/18.00245\n"
     )
     assert "Nous avons le plaisir de vous informer" in r.corps
     assert "- Cotisation (pénalités comprises) : en ordre" in r.corps
@@ -639,3 +639,48 @@ def test_les_motifs_d_assurance_et_de_chiffre_d_affaires_citent_les_dates_reglee
     # Sans date réglée, les phrases d'origine.
     motifs = construire_releve(membre, exercice="2026", reglages=REGLAGES, organisation="").motifs
     assert motifs[0].endswith("une attestation en cours de validité est à transmettre.")
+
+
+def test_un_membre_du_conseil_sans_fonction_est_nomme_comme_tel():
+    r = construire_releve(_membre(), exercice="2026", reglages=REGLAGES, organisation="", conseil="Conseil Provincial")
+    assert "Monsieur MUKENDI Patrick, Membre du Conseil Provincial – N° d'ordre : EC/18.00245" in r.corps
+    assert r.qualite_conseil == "Membre du Conseil Provincial"
+    assert "notre haute considération" in r.corps
+
+
+UNITES = {"Conseil Provincial": 1, "Commission Tableau": 2, "BUREAU": 3}
+
+
+def test_les_fiches_d_une_personne_sont_reunies_pour_la_reconnaitre():
+    def fiche(unite, fonction, nom, matricule=None, email=None):
+        return SimpleNamespace(
+            service=SimpleNamespace(id=UNITES[unite], libelle=unite), function=SimpleNamespace(label=fonction), custom_title=None,
+            full_name=nom, matricule=matricule, email=email, user_id=None,
+        )
+    fiches = [
+        # La fiche du Conseil n'a ni matricule ni e-mail ; celle de la commission, si.
+        fiche("Conseil Provincial", "Trésorier", "BENGA NSUNGI Jolie Rachel"),
+        fiche("Commission Tableau", "Trésorier", "BENGA NSUNGI Jolie Rachel", matricule="EC/18.00036"),
+        fiche("Conseil Provincial", "Membre du conseil", "KIPAMPE KINDUELO LUMBU Lyvie"),
+        fiche("Conseil Provincial", "Assistant(e)", "Joyeux MUELA", email="muela@example.org"),
+        fiche("Commission Tableau", "Président", "HORS CONSEIL Paul", matricule="EC/16.00001"),
+        fiche("BUREAU", "Trésorier", "BENGA NSUNGI Jolie Rachel"),
+    ]
+    # Sans réglage, l'unité Conseil.
+    assert releves_module.unite_du_releve(fiches) == 1
+    personnes = releves_module._personnes(fiches)
+    qualite = releves_module._qualite
+    assert qualite(personnes, "EC/18.00036", [], "BENGA NSUNGI JOLIE Rachel", "F") == ("Trésorière", "Conseil Provincial")
+    # Un post-nom en moins dans la base : le nom reste reconnu.
+    assert qualite(personnes, "EC/16.00573", [], "KINDUELO LUMBU LYVIE", "F") == (None, "Conseil Provincial")
+    # Ni l'assistant ni le président d'une commission hors Conseil ne siègent.
+    assert qualite(personnes, "", ["muela@example.org"], "MUELA Joyeux", "M") == (None, None)
+    assert qualite(personnes, "EC/16.00001", [], "HORS CONSEIL Paul", "M") == (None, None)
+
+    # L'unité est réglable : le Bureau, et seuls ses membres sont nommés.
+    assert releves_module.unite_du_releve(fiches, 3) == 3
+    bureau = releves_module._personnes(fiches, 3)
+    assert qualite(bureau, "EC/18.00036", [], "BENGA NSUNGI JOLIE Rachel", "F") == ("Trésorière", "BUREAU")
+    assert qualite(bureau, "EC/16.00573", [], "KINDUELO LUMBU LYVIE", "F") == (None, None)
+    # Une unité inconnue (supprimée) revient au Conseil.
+    assert releves_module.unite_du_releve(fiches, 99) == 1

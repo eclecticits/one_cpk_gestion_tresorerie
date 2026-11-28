@@ -29,6 +29,10 @@ export interface TableauReglages {
   age_conclusion_label?: string
   nouveau_anciennete_ans?: number
   exempter_nouveaux?: boolean
+  /** Unité citée dans le relevé de situation (« Trésorière du Conseil Provincial ») ; 0 = l'unité Conseil. */
+  unite_releve_service_id?: number
+  /** Unités opérationnelles actives du conseil, renvoyées avec les réglages. */
+  unites_options?: Array<{ id: number; libelle: string }>
   /** Écarts au barème, par catégorie et par critère. */
   criteres_par_categorie?: Record<string, Partial<Record<CritereTableau, ModeCritere>>>
   /** Barème d'origine, renvoyé par le serveur (lecture seule). */
@@ -667,7 +671,8 @@ export interface TableauReleveApercu {
   consigne: string
   emails: string[]
   telephone: string | null
-  fonction_bureau: string | null
+  /** « Trésorière du Conseil Provincial », « Membre du Conseil Provincial » ; absent s'il n'y siège pas. */
+  qualite_conseil: string | null
   email_actif: boolean
   whatsapp_actif: boolean
   /** Canaux sur lesquels cette même situation est déjà partie, avec la date. */
