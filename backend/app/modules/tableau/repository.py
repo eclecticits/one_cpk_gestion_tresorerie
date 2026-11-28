@@ -825,10 +825,11 @@ async def list_anomalies(
     analyse_id: int | None = None,
     legacy_only: bool = False,
 ) -> list[TableauAnomalie]:
+    # Jointure externe : une anomalie de membre PP/PM n'a pas de dossier.
     q = (
         select(TableauAnomalie)
-        .join(TableauDossier, TableauAnomalie.dossier_id == TableauDossier.id)
-        .where(TableauDossier.organisation_id == organisation_id)
+        .outerjoin(TableauDossier, TableauAnomalie.dossier_id == TableauDossier.id)
+        .where(TableauAnomalie.organisation_id == organisation_id)
     )
     if import_id:
         q = q.where(TableauDossier.import_id == import_id)

@@ -2596,3 +2596,33 @@ def test_l_assurance_doit_couvrir_au_moins_jusqu_a_la_date_minimale():
     # Sans déclaration, l'import décide ; l'EC en cabinet n'a pas de colonne Assurance à définir.
     assert V.assurance_valide("Société", None, False, par_defaut) is False
     assert V.TableauReglages.from_dict({"definitions_par_categorie": {"EC Cabinet": {"assurance_fin_min": "2026-12-31"}}}).definitions_par_categorie == {}
+
+
+def test_l_analyse_compte_les_membres_des_personnes_physiques_et_morales():
+    from app.modules.tableau.models import TableauAnalyse
+    from app.modules.tableau.service import _ajouter_membres_a_l_analyse
+
+    analyse = TableauAnalyse(
+        total_dossiers=0, dossiers_complets=0, dossiers_incomplets=0, anomalies_count=0, doublons_count=0,
+        cotisations_non_payees=0, heures_forco_insuffisantes=0, assurances_manquantes=0,
+        stats_json={"categories": {}, "conclusions": {"inscrits": 0, "non_inscrits": 0, "a_deliberer": 0, "non_applicable": 0}},
+    )
+    membres = [
+        {"numero_ordre": "EC/10.00001", "nom": "ALPHA", "categorie": "EC Cabinet", "conclusion": V.INSCRIT,
+         "cotisation_notes": {"etat": "payee"}, "nhv": 130.0},
+        {"numero_ordre": "EC/10.00002", "nom": "BETA", "categorie": "EC Cabinet", "conclusion": V.NON_INSCRIT,
+         "cotisation_notes": None, "nhv": 40.0},
+        {"numero_ordre": "SEC/10.00003", "nom": "GAMMA SARL", "categorie": "Société", "conclusion": V.A_DELIBERER,
+         "cotisation_notes": {"etat": "partielle"}, "assurance_valide": False, "chiffre_affaires": True},
+    ]
+    anomalies = _ajouter_membres_a_l_analyse(analyse, membres, V.TableauReglages(), 2026)
+    assert analyse.total_dossiers == 3
+    assert analyse.dossiers_incomplets == 1  # BETA : cotisation non renseignée
+    assert analyse.cotisations_non_payees == 1 and analyse.heures_forco_insuffisantes == 1 and analyse.assurances_manquantes == 1
+    assert analyse.anomalies_count == len(anomalies) == 4
+    assert analyse.stats_json["conclusions"] == {"inscrits": 1, "non_inscrits": 1, "a_deliberer": 1, "non_applicable": 0}
+    assert analyse.stats_json["categories"] == {"EC Cabinet": 2, "Société": 1}
+    # Sans dossier : le membre est désigné par son N° d'ordre et son nom.
+    beta = {a["type_anomalie"] for a in anomalies if a["numero_ordre"] == "EC/10.00002"}
+    assert beta == {"cotisation_non_renseignee", "heures_forco_insuffisantes"}
+    assert all(a["dossier_id"] is None and a["membre_nom"] for a in anomalies)

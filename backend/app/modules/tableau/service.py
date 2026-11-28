@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -2347,7 +2348,68 @@ async def run_analyse_base(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Aucun import pour l'exercice {exercice}.")
 
     dossier_rows = await list_base_tableau(db, [organisation_id], exercice)
-    return await _analyser_dossiers(db, organisation_id, imp, dossier_rows, scope="base")
+    analyse = await _analyser_dossiers(db, organisation_id, imp, dossier_rows, scope="base")
+    # Les membres des fichiers personnes physiques et morales, sans dossier du
+    # classeur Tableau : la Base les juge à la lecture, l'analyse les compte aussi.
+    base = await get_base_tableau(db, [organisation_id], exercice=exercice)
+    membres = [m for m in base["membres_a_completer"] if not m.get("sortie")]
+    if membres:
+        reglages = await reglages_conseil(db, organisation_id)
+        anomalies = _ajouter_membres_a_l_analyse(analyse, membres, reglages, _exercice_annee(exercice))
+        for a_dict in anomalies:
+            db.add(TableauAnomalie(organisation_id=organisation_id, analyse_id=analyse.id, **a_dict))
+        await db.commit()
+    return analyse
+
+
+def _membre_pour_analyse(index: int, m: dict[str, Any]) -> dict[str, Any]:
+    """Un membre PP/PM au format des dossiers que lisent `detect_anomalies` et les statistiques."""
+    etat = (m.get("cotisation_notes") or {}).get("etat")
+    return {
+        "id": index,
+        "numero_ordre": m.get("numero_ordre"),
+        "nom": m.get("nom"),
+        "prenom": None,
+        "categorie": m.get("categorie"),
+        "cotisation_payee": None if etat is None else etat == "payee",
+        "heures_forco": m.get("nhv"),
+        "heures_bilan": m.get("heures_bilan"),
+        "hformation": None,
+        "anciennete": m.get("anciennete_libelle"),
+        "assurance": m.get("assurance_valide"),
+        "chiffre_affaires": m.get("chiffre_affaires"),
+    }
+
+
+def _ajouter_membres_a_l_analyse(
+    analyse: TableauAnalyse,
+    membres: list[dict[str, Any]],
+    reglages: verdict_engine.TableauReglages,
+    exercice_annee: int | None = None,
+) -> list[dict[str, Any]]:
+    """Ajoute aux chiffres de l'analyse les membres PP/PM, jugés comme dans la Base,
+    et rend leurs anomalies, désignées par N° d'ordre et nom (pas de dossier)."""
+    dicts = [_membre_pour_analyse(i, m) for i, m in enumerate(membres)]
+    anomalies = detect_anomalies(dicts, exercice_annee, reglages)
+    verdicts = {i: {"conclusion": m.get("conclusion")} for i, m in enumerate(membres)}
+    stats = compute_analyse_stats(dicts, anomalies, verdicts)
+    for champ in ("total_dossiers", "dossiers_complets", "dossiers_incomplets", "anomalies_count", "doublons_count",
+                  "cotisations_non_payees", "heures_forco_insuffisantes", "assurances_manquantes"):
+        setattr(analyse, champ, (getattr(analyse, champ) or 0) + stats[champ])
+    cumul = dict(analyse.stats_json or {})
+    for cle in ("categories", "anomalies_par_type", "anomalies_par_gravite", "conclusions"):
+        total = Counter(cumul.get(cle) or {})
+        total.update(stats["stats_json"][cle])
+        cumul[cle] = dict(total)
+    cumul["membres_pp_pm"] = len(membres)
+    analyse.stats_json = cumul
+    flag_modified(analyse, "stats_json")
+    for a in anomalies:
+        membre = dicts[a.pop("dossier_id")]
+        a["dossier_id"] = None
+        a["numero_ordre"] = membre["numero_ordre"]
+        a["membre_nom"] = membre["nom"]
+    return anomalies
 
 
 async def _analyser_dossiers(
@@ -2869,6 +2931,13 @@ async def _dossiers_de_l_analyse(
     organisation_id: int,
     import_id: int,
     analyse: TableauAnalyse,
+    if scope == "base":
+        # Les membres des fichiers PP/PM, sans dossier : leur conclusion est celle de la Base.
+        base = await get_base_tableau(db, [organisation_id], exercice=imp.exercice)
+        dossiers += [
+            _membre_pour_sortie(m) for m in base["membres_a_completer"]
+            if not m.get("sortie") and not est_fiche_essai(m.get("nom"), m.get("numero_ordre"))
+        ]
     scope: str,
 ) -> list[TableauDossier]:
     """Les dossiers sur lesquels l'analyse a réellement porté, quel que soit son périmètre."""
@@ -2895,6 +2964,9 @@ def _dossier_pour_sortie(
     reglages: verdict_engine.TableauReglages | None = None,
     couvertures: dict[str, dict[str, Any]] | None = None,
     imp: TableauImport | None = None,
+    if (analyse.stats_json or {}).get("membres_pp_pm"):
+        # Base sans classeur Tableau : seuls les membres PP/PM, ajoutés par l'export.
+        return []
 ) -> dict[str, Any]:
     return {
         "id": d.id,
@@ -2936,6 +3008,35 @@ async def _numeros_ecartes(db: AsyncSession, organisation_id: int, exercice: str
     metadonnees = (await db.execute(
         select(TableauImport.metadata_json).where(
             TableauImport.organisation_id == organisation_id,
+def _membre_pour_sortie(m: dict[str, Any]) -> dict[str, Any]:
+    """Un membre PP/PM au format des lignes de l'export, conclusion de la Base comprise."""
+    notes = m.get("cotisation_notes") or {}
+    etat = notes.get("etat")
+    return {
+        "id": m.get("id"),
+        "numero_ordre": m.get("numero_ordre"),
+        "nom": m.get("nom"),
+        "prenom": None,
+        "categorie": m.get("categorie"),
+        "cotisation_payee": None if etat is None else etat == "payee",
+        "cotisation_partielle": etat == "partielle",
+        "assurance": m.get("assurance_valide"),
+        "chiffre_affaires": m.get("chiffre_affaires"),
+        "heures_forco": m.get("nhv"),
+        "sexe": m.get("sexe"),
+        "date_naissance": None,
+        "age": None,
+        "nif": m.get("nif"),
+        "anciennete": m.get("anciennete_libelle"),
+        "telephone": m.get("telephone"),
+        "email": m.get("email"),
+        "cabinet": m.get("cabinet"),
+        "conclusion": m.get("conclusion"),
+        "conclusion_motif": m.get("conclusion_motif"),
+        "raw_data": {"gerant": m.get("associe_gerant"), "raison_sociale": m.get("raison_sociale")},
+    }
+
+
             TableauImport.exercice == exercice,
         )
     )).scalars().all()

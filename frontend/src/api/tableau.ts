@@ -277,7 +277,10 @@ export interface TableauAnalyse {
 
 export interface TableauAnomalie {
   id: number
-  dossier_id: number
+  /** Absent pour un membre des fichiers PP/PM, désigné par `numero_ordre` et `membre_nom`. */
+  dossier_id: number | null
+  numero_ordre?: string | null
+  membre_nom?: string | null
   analyse_id: number | null
   type_anomalie: string
   gravite: 'high' | 'medium' | 'low'

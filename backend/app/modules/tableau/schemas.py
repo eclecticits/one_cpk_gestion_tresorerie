@@ -162,7 +162,10 @@ class TableauAnalyseOut(BaseModel):
 
 class TableauAnomalieOut(BaseModel):
     id: int
-    dossier_id: int
+    # Absent pour un membre des fichiers PP/PM : `numero_ordre` et `membre_nom` le désignent.
+    dossier_id: int | None = None
+    numero_ordre: str | None = None
+    membre_nom: str | None = None
     analyse_id: int | None = None
     type_anomalie: str
     gravite: str

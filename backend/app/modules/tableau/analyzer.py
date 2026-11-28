@@ -84,7 +84,8 @@ def detect_anomalies(
         if "formation" in criteres and not nouveau:
             minimum = reglages.seuil_formation(d, exercice_annee)
             heures = d.get("heures_forco")
-            if heures is not None and heures < minimum:
+            # Le jugement de la règle (paliers d'ancienneté, Σ, minimum annuel), pas le seul minimum.
+            if heures is not None and verdict_engine.etat_formation(d, exercice_annee, reglages) == "insuffisant":
                 age = d.get("age")
                 gravite = "low" if (age is not None and age > reglages.age_seuil) else "medium"
                 anomalies.append({

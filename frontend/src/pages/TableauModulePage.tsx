@@ -1802,7 +1802,7 @@ export default function TableauModulePage() {
                   <button
                     type="button"
                     className={styles.secondaryButton}
-                    disabled={baseLoading || actionLoading === 'analyse-base' || !base || base.total_dossiers === 0}
+                    disabled={baseLoading || actionLoading === 'analyse-base' || !base || base.total_membres === 0}
                     onClick={() => void handleBaseAnalyse()}
                     style={{ background: 'var(--tenant-primary, #1f6b5c)', color: '#fff', borderColor: 'var(--tenant-primary, #1f6b5c)' }}
                   >
@@ -1810,7 +1810,7 @@ export default function TableauModulePage() {
                     {actionLoading === 'analyse-base' ? 'Analyse...' : 'Analyser la base'}
                   </button>
                 )}
-                {canExport && !baseNational && baseImport && !!base?.total_dossiers && (
+                {canExport && !baseNational && baseImport && !!base?.total_membres && (
                   <button
                     type="button"
                     className={styles.secondaryButton}
@@ -2488,7 +2488,7 @@ export default function TableauModulePage() {
                             <span style={{ marginLeft: '8px' }}>{a.description}</span>
                           </div>
                           <span style={{ fontSize: '11px', color: '#9ca3af', whiteSpace: 'nowrap' }}>
-                            Dossier #{a.dossier_id}
+                            {a.dossier_id != null ? `Dossier #${a.dossier_id}` : [a.numero_ordre, a.membre_nom].filter(Boolean).join(' · ')}
                           </span>
                         </div>
                         {(a.valeur_trouvee !== null || a.valeur_attendue !== null) && (

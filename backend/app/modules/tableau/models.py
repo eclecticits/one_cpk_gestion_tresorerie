@@ -505,7 +505,11 @@ class TableauAnomalie(Base):
         nullable=True,
         index=True,
     )
-    dossier_id: Mapped[int] = mapped_column(Integer, ForeignKey("secretariat_tableau_dossiers.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Absent pour un membre des fichiers personnes physiques et morales, sans
+    # dossier du classeur : il est alors désigné par son N° d'ordre et son nom.
+    dossier_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("secretariat_tableau_dossiers.id", ondelete="CASCADE"), nullable=True, index=True)
+    numero_ordre: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    membre_nom: Mapped[str | None] = mapped_column(String(255), nullable=True)
     type_anomalie: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
     gravite: Mapped[str] = mapped_column(String(20), nullable=False, default="medium", index=True)
     description: Mapped[str] = mapped_column(Text, nullable=False)
