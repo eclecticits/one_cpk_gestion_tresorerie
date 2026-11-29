@@ -6,6 +6,7 @@ import { getOrganisationPublic, listPublicOrganisations, type OrganisationPublic
 import { useAuth } from '../contexts/AuthContext'
 import { getPortalOrigin, getTenantBaseDomain, getTenantSlug, isAdminHost, setTenantOverride } from '../utils/tenant'
 import { buildUploadUrl } from '../utils/uploads'
+import { APRES_CONNEXION } from '../utils/apresConnexion'
 import './LoginPortal.css'
 
 export default function Login() {
@@ -133,7 +134,7 @@ export default function Login() {
     try {
       await confirmPasswordChange({ email, new_password: newPassword, otp_code: otpCode.trim() })
       await reloadProfile()
-      navigate(destination, { replace: true })
+      navigate(destination, { replace: true, state: APRES_CONNEXION })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Code invalide.')
     } finally { setVerifyingOtp(false) }
@@ -149,7 +150,7 @@ export default function Login() {
 
   useEffect(() => {
     if (user && !deferUserRedirect) {
-      navigate(destination, { replace: true })
+      navigate(destination, { replace: true, state: APRES_CONNEXION })
     }
   }, [user, deferUserRedirect, navigate, destination])
 
@@ -234,7 +235,7 @@ export default function Login() {
       } else {
         setLoginSuccess(true)
         window.setTimeout(() => {
-          navigate(destination, { replace: true })
+          navigate(destination, { replace: true, state: APRES_CONNEXION })
         }, 650)
       }
     } catch (err) {

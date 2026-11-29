@@ -10,6 +10,7 @@ import { AppProvider, useApp } from './contexts/AppContext'
 import { PermissionsProvider } from './contexts/PermissionsContext'
 import { usePermissions } from './hooks/usePermissions'
 import { isAdminHost } from './utils/tenant'
+import { estApresConnexion } from './utils/apresConnexion'
 import NotificationContainer from './components/NotificationContainer'
 import Layout from './components/Layout'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -109,6 +110,7 @@ function PrivateRoute({ children }: { children: React.ReactNode }) {
 function ProtectedRoute({ children, permission }: { children: React.ReactNode; permission: string | string[] }) {
   const { user, loading: authLoading } = useAuth()
   const { hasPermission, loading: permissionsLoading } = usePermissions()
+  const location = useLocation()
 
   if (authLoading || permissionsLoading) {
     return <PageLoader label="Chargement des autorisations..." />
@@ -126,6 +128,8 @@ function ProtectedRoute({ children, permission }: { children: React.ReactNode; p
   const authorized = permissions.some(p => hasPermission(p))
 
   if (!authorized) {
+    // Page rouverte par la connexion mais interdite : on entre par l'accueil.
+    if (estApresConnexion(location.state)) return <Accueil />
     return <AccessDeniedState message="Vous n'avez pas les permissions nécessaires pour accéder à cette page." />
   }
 
@@ -158,10 +162,13 @@ function ModuleRoute({ children, permission, moduleKey }: { children: React.Reac
   const { user, loading: authLoading } = useAuth()
   const { hasPermission, loading: permissionsLoading } = usePermissions()
   const { settings: orgSettings, loading: settingsLoading } = useOrganisationSettings()
+  const location = useLocation()
 
   if (authLoading || permissionsLoading || settingsLoading) {
     return <PageLoader label="Préparation du module..." />
   }
+
+  const apresConnexion = estApresConnexion(location.state)
 
   if (!user) {
     return <Navigate to="/login" />
@@ -178,6 +185,7 @@ function ModuleRoute({ children, permission, moduleKey }: { children: React.Reac
     if (modulesConfig) {
       const modCfg = modulesConfig[moduleKey]
       if (modCfg && modCfg.enabled === false) {
+        if (apresConnexion) return <Accueil />
         return <AccessDeniedState message="Ce module n'est pas activé pour votre organisation." />
       }
     }
@@ -185,6 +193,7 @@ function ModuleRoute({ children, permission, moduleKey }: { children: React.Reac
 
   const permissions = Array.isArray(permission) ? permission : [permission]
   if (!permissions.some(p => hasPermission(p))) {
+    if (apresConnexion) return <Accueil />
     return <AccessDeniedState message="Vous n'avez pas les permissions nécessaires pour accéder à cette page." />
   }
 
@@ -216,7 +225,7 @@ function Accueil() {
 function ServiceAwareDashboard() {
   const { loading } = useAuth()
   const { hasPermission, loading: permissionsLoading } = usePermissions()
-  const { cheminEntree, appsLoading } = useApp()
+  const { cheminEntree, appsLoading, availableApps } = useApp()
 
   if (loading || permissionsLoading || appsLoading) {
     return <PageLoader label="Préparation du tableau de bord..." />
@@ -230,7 +239,10 @@ function ServiceAwareDashboard() {
     )
   }
 
-  const entree = cheminEntree('TREASURY')
+  // Hors Trésorerie (un membre du Tableau rattaché à un service, par
+  // exemple), /dashboard ne mène pas à l'espace du service : il entre par son
+  // module d'accueil, comme depuis /.
+  const entree = availableApps.some(app => app.id === 'TREASURY') ? cheminEntree('TREASURY') : null
   if (entree && entree !== '/dashboard') {
     return <Navigate to={entree} replace />
   }
