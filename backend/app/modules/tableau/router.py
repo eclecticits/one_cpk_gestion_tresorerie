@@ -42,6 +42,7 @@ from .schemas import (
     TableauReglagesIn,
     TableauReportCreate,
     TableauReportOut,
+    TableauRetourIn,
     TableauSortieOut,
     TableauStatutActifOut,
     TableauStatsOut,
@@ -68,7 +69,7 @@ from .service import (
 )
 from .actualisation_service import get_current_tableau_actualisation
 from .import_lignes import lignes_import
-from .sorties import annuler_sortie, declarer_sortie, sortie_payload
+from .sorties import annuler_sortie, declarer_sortie, enregistrer_retour, sortie_payload
 from . import deliberations as deliberations_service
 from . import statuts_actifs as statuts_actifs_service
 from . import releves as releves_service
@@ -601,6 +602,26 @@ async def declarer_sortie_membre(
     return sortie_payload(sortie)
 
 
+@router.put(
+    "/sorties/{sortie_id}/retour",
+    response_model=TableauSortieOut,
+    summary="Retour au Tableau d'un membre omis, démissionnaire ou radié ; sans date, le retour est retiré",
+    dependencies=[Depends(has_permission("tableau.correct"))],
+)
+async def retour_sortie_membre(
+    sortie_id: int,
+    payload: TableauRetourIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant_id),
+) -> object:
+    sortie = await enregistrer_retour(
+        db, user, tenant_id, sortie_id,
+        date_retour=payload.date_retour, reference_retour=payload.reference_retour,
+    )
+    return sortie_payload(sortie)
+
+
 @router.delete(
     "/sorties/{sortie_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -723,6 +744,7 @@ async def declarer_statut_actif(
     actif: bool = Form(...),
     date_effet: date = Form(...),
     motif: str = Form(..., max_length=2000),
+    inactif_depuis: date | None = Form(default=None),
     exercice: str | None = Form(default=None, max_length=20),
     reference: str | None = Form(default=None, max_length=200),
     observation: str | None = Form(default=None, max_length=2000),
@@ -736,7 +758,7 @@ async def declarer_statut_actif(
     membre = await statuts_actifs_service.situation_du_membre(db, tenant_id, exercice, numero_ordre)
     declaration = await statuts_actifs_service.declarer(
         db, user, tenant_id, tenant_uuid, membre=membre, actif=actif, date_effet=date_effet,
-        motif=motif, reference=reference, observation=observation, piece=piece,
+        motif=motif, inactif_depuis=inactif_depuis, reference=reference, observation=observation, piece=piece,
     )
     return statuts_actifs_service.statut_payload(declaration)
 

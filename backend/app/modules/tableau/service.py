@@ -14,7 +14,8 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sqlalchemy.orm import selectinload
+from sqlalchemy import event
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy.orm.attributes import flag_modified, set_committed_value
 
 from app.models.user import User
@@ -276,6 +277,18 @@ def _exercice_annee(exercice: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
+_MEMO_COTISATIONS = "tableau_cotisations_notes"
+
+
+def _oublier_cotisations(session, *_args) -> None:
+    """Une écriture (un paiement, une note) rend le calcul mémorisé caduc."""
+    session.info.pop(_MEMO_COTISATIONS, None)
+
+
+for _evenement in ("after_flush", "after_commit", "after_rollback"):
+    event.listen(Session, _evenement, _oublier_cotisations)
+
+
 async def _cotisations_notes(db: AsyncSession, organisation_id: int, exercice: str | None) -> dict[str, dict[str, Any]]:
     """La cotisation de chaque membre selon les notes de débit, par n° d'ordre rapproché.
 
@@ -288,7 +301,11 @@ async def _cotisations_notes(db: AsyncSession, organisation_id: int, exercice: s
     annee = _exercice_annee(exercice)
     if annee is None:
         return {}
-    return await cotisations_par_numero(db, organisation_id, annee)
+    # Calcul coûteux, demandé par la Base et par les retours : une fois par requête.
+    memo = db.info.setdefault(_MEMO_COTISATIONS, {})
+    if (organisation_id, annee) not in memo:
+        memo[(organisation_id, annee)] = await cotisations_par_numero(db, organisation_id, annee)
+    return memo[(organisation_id, annee)]
 
 
 def _etat_cotisation(
@@ -2045,6 +2062,7 @@ async def get_base_tableau(
         # Pour colorer le NHV comme il est jugé : minimum du membre (palier d'ancienneté) et tranche.
         dossier.formation_minimum = (reglages_dossier or verdict_engine.TableauReglages()).seuil_formation(formation, annee_exercice)
         dossier.formation_tranche = verdict_engine.tranche_formation_membre(formation, annee_exercice, reglages_dossier)
+        dossier.annee_retour = (reglages_dossier or verdict_engine.TableauReglages()).annee_retour(dossier.numero_ordre, annee_exercice)
     await _conclure_dossiers(dossiers)
     membres_a_completer: list[dict[str, Any]] = []
     for ligne in lignes_a_completer:
@@ -2107,6 +2125,7 @@ async def get_base_tableau(
         membre["heures_bilan"] = ligne.heures_bilan
         membre["formation_minimum"] = reglages_membre.seuil_formation(formation, annee_exercice)
         membre["formation_tranche"] = verdict_engine.tranche_formation_membre(formation, annee_exercice, reglages_membre)
+        membre["annee_retour"] = reglages_membre.annee_retour(ligne.numero_ordre, annee_exercice)
         membres_a_completer.append(membre)
     total_membres = resume["total"] + resume_a_completer["total"]
     return {
@@ -2837,7 +2856,7 @@ async def get_reglages(
     if imp is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import introuvable")
     reglages = await reglages_conseil(db, organisation_id)
-    return {**reglages.__dict__, "bareme": _bareme_reglages(), "unites_options": await _unites_options(db, organisation_id)}
+    return {**reglages.a_enregistrer(), "bareme": _bareme_reglages(), "unites_options": await _unites_options(db, organisation_id)}
 
 
 async def _unites_options(db: AsyncSession, organisation_id: int) -> list[dict[str, Any]]:
@@ -2863,10 +2882,23 @@ async def _ligne_reglages(db: AsyncSession, organisation_id: int) -> TableauRegl
     )).scalar_one_or_none()
 
 
+async def invalider_tous_exercices(db: AsyncSession, organisation_id: int) -> None:
+    """Marque obsolètes les analyses de tous les exercices du conseil."""
+    exercices = (await db.execute(
+        select(TableauImport.exercice).where(TableauImport.organisation_id == organisation_id).distinct()
+    )).scalars().all()
+    for exercice in exercices:
+        await _invalider_analyses(db, organisation_id, exercice)
+
+
 async def reglages_conseil(db: AsyncSession, organisation_id: int) -> verdict_engine.TableauReglages:
     """Les réglages du conseil, les mêmes pour tous les exercices et quel que soit l'import."""
+    from .retours import retours_du_conseil
+
     ligne = await _ligne_reglages(db, organisation_id)
-    return verdict_engine.TableauReglages.from_dict(ligne.reglages if ligne else None)
+    reglages = verdict_engine.TableauReglages.from_dict(ligne.reglages if ligne else None)
+    reglages.retours = await retours_du_conseil(db, organisation_id, reglages.retour_annees_min)
+    return reglages
 
 
 async def set_reglages(
@@ -2884,18 +2916,14 @@ async def set_reglages(
     current.update({k: v for k, v in reglages.items() if v is not None})
     # valider via le dataclass (ignore les clés inconnues)
     validated = verdict_engine.TableauReglages.from_dict(current)
-    reglages_valides = validated.__dict__
+    reglages_valides = validated.a_enregistrer()
     if ligne is None:
         ligne = TableauReglagesConseil(organisation_id=organisation_id)
         db.add(ligne)
     ligne.reglages = dict(reglages_valides)
     flag_modified(ligne, "reglages")
     # Les mêmes réglages valent pour tous les exercices : chacun est à recalculer.
-    exercices = (await db.execute(
-        select(TableauImport.exercice).where(TableauImport.organisation_id == organisation_id).distinct()
-    )).scalars().all()
-    for exercice in exercices:
-        await _invalider_analyses(db, organisation_id, exercice)
+    await invalider_tous_exercices(db, organisation_id)
     await db.commit()
     return {**reglages_valides, "bareme": _bareme_reglages(), "unites_options": await _unites_options(db, organisation_id)}
 

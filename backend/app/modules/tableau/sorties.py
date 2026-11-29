@@ -28,6 +28,8 @@ from app.models.user import User
 
 from .audit import record_tableau_audit
 from .models import TableauSortieMembre
+from .retours import SITUATIONS_AVEC_RETOUR
+from .verdict import annees_completes
 
 SITUATIONS_PP = {"DECEDE", "DEMISSIONNAIRE", "RADIE", "OMIS"}
 SITUATIONS_PM = {"CESSE"}
@@ -82,6 +84,8 @@ def libelle_sortie(sortie: TableauSortieMembre) -> str:
         texte += f" ({motif})"
     if sortie.situation in ("RADIE", "OMIS") and sortie.reference_decision:
         texte += f" — décision {sortie.reference_decision}"
+    if sortie.date_retour:
+        texte += f" ; de retour au Tableau le {_date_fr(sortie.date_retour)}"
     return texte
 
 
@@ -97,6 +101,11 @@ def sortie_payload(sortie: TableauSortieMembre | None) -> dict[str, Any] | None:
         "motif_cessation": sortie.motif_cessation,
         "societe_absorbante": sortie.societe_absorbante,
         "reference_decision": sortie.reference_decision,
+        "date_retour": sortie.date_retour,
+        "reference_retour": sortie.reference_retour,
+        "annees_interruption": (
+            annees_completes(sortie.date_effet, sortie.date_retour) if sortie.date_retour else None
+        ),
         "observation": sortie.observation,
         "piece_path": sortie.piece_path,
         "piece_nom": sortie.piece_nom,
@@ -199,6 +208,10 @@ async def declarer_sortie(
     sortie.motif_cessation = motif if situation == "CESSE" else None
     sortie.societe_absorbante = absorbante if situation == "CESSE" and motif == "FUSION" else None
     sortie.reference_decision = reference if situation in ("RADIE", "OMIS") else None
+    # Un retour antérieur à la nouvelle sortie, ou sans objet pour elle, ne vaut plus.
+    if sortie.date_retour and (situation not in SITUATIONS_AVEC_RETOUR or sortie.date_retour <= date_effet):
+        sortie.date_retour = None
+        sortie.reference_retour = None
     sortie.observation = _texte(observation, 2000)
     sortie.updated_by = user.id
     if piece is not None and piece.filename:
@@ -213,6 +226,63 @@ async def declarer_sortie(
         target_id=cle,
         metadata_json={"situation": situation, "date_effet": date_effet, "piece": bool(sortie.piece_path)},
     )
+    await db.commit()
+    await db.refresh(sortie)
+    return sortie
+
+
+async def enregistrer_retour(
+    db: AsyncSession,
+    user: User,
+    organisation_id: int,
+    sortie_id: int,
+    *,
+    date_retour: date | None,
+    reference_retour: str | None = None,
+) -> TableauSortieMembre:
+    """Le membre sorti revient au Tableau ; sans date, le retour est retiré.
+
+    La sortie reste dans l'historique et cesse de valoir à partir de l'année du
+    retour. Après assez d'années d'interruption, sa formation se juge depuis
+    son retour (voir `retours.py`).
+    """
+    from .service import invalider_tous_exercices
+
+    sortie = (await db.execute(
+        select(TableauSortieMembre).where(
+            TableauSortieMembre.id == sortie_id,
+            TableauSortieMembre.organisation_id == organisation_id,
+        ).with_for_update()
+    )).scalar_one_or_none()
+    if sortie is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sortie introuvable.")
+    if date_retour is not None:
+        if sortie.situation not in SITUATIONS_AVEC_RETOUR:
+            raise _refus("Seul un membre omis, démissionnaire ou radié peut revenir au Tableau.")
+        if date_retour <= sortie.date_effet:
+            raise _refus("La date de retour doit suivre la date de sortie.")
+        if date_retour > date.today():
+            raise _refus("La date de retour ne peut pas être dans le futur.")
+    sortie.date_retour = date_retour
+    sortie.reference_retour = _texte(reference_retour, 200) if date_retour else None
+    sortie.updated_by = user.id
+    await db.flush()
+    await record_tableau_audit(
+        db,
+        organisation_id=organisation_id,
+        user_id=user.id,
+        action="retour_enregistre" if date_retour else "retour_retire",
+        target_type="membre",
+        target_id=sortie.numero_ordre,
+        metadata_json={
+            "situation": sortie.situation,
+            "date_effet": sortie.date_effet,
+            "date_retour": date_retour,
+            "annees_interruption": annees_completes(sortie.date_effet, date_retour) if date_retour else None,
+        },
+    )
+    # La formation du membre change de règle : chaque exercice est à recalculer.
+    await invalider_tous_exercices(db, organisation_id)
     await db.commit()
     await db.refresh(sortie)
     return sortie

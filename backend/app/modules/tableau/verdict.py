@@ -60,6 +60,29 @@ DEFAULT_FORMATION_PALIERS: list[dict[str, Any]] = [
     {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": 20.0, "cumul": True, "total_min": None},
 ]
 
+# Retour au Tableau après une interruption (omis, démissionnaire, radié, ou
+# inactif réactivé) d'au moins `retour_annees_min` années complètes. Pour
+# l'exercice qui suit l'année du retour, la ligne « De retour » remplace celle
+# de l'ancienneté ; ensuite, l'ancienneté se compte depuis le retour, et non
+# plus depuis le N° d'ordre. Les trois colonnes restent cochées par défaut :
+# c'est à l'utilisateur de juger lesquelles comptent. Règlement FORCO 2022,
+# art. 28 : réintégration après 40 h.
+DEFAULT_FORMATION_RETOUR: dict[str, Any] = {
+    "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": None, "cumul": False, "total_min": 40.0,
+}
+DEFAULT_RETOUR_ANNEES_MIN = 1
+# Champs de `TableauReglages` calculés au chargement, jamais enregistrés.
+CHAMPS_CALCULES: tuple[str, ...] = ("retours",)
+
+
+def annees_completes(debut: Any, fin: Any) -> int:
+    """Années civiles (janvier - décembre) entièrement comprises entre deux dates :
+    sortie en mars 2022, retour en octobre 2025 -> 2023 et 2024, soit 2 années."""
+    if debut is None or fin is None or fin <= debut:
+        return 0
+    premiere = debut.year if (debut.month, debut.day) == (1, 1) else debut.year + 1
+    return max(0, fin.year - premiere)
+
 # Rétro-compatibilité (constantes lues ailleurs)
 HEURES_FORMATION_MIN = DEFAULT_HEURES_FORMATION_MIN
 AGE_EXEMPTION = DEFAULT_AGE_SEUIL
@@ -162,25 +185,61 @@ class TableauReglages:
     unite_releve_service_id: int = 0
     # Exigence de formation par ancienneté (voir `DEFAULT_FORMATION_PALIERS`).
     formation_paliers: list[dict[str, Any]] = field(default_factory=lambda: [dict(p) for p in DEFAULT_FORMATION_PALIERS])
+    # Exigence de l'exercice qui suit le retour (voir `DEFAULT_FORMATION_RETOUR`).
+    formation_retour: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_FORMATION_RETOUR))
+    # Interruption minimale, en années civiles complètes, pour être « de retour ».
+    retour_annees_min: int = DEFAULT_RETOUR_ANNEES_MIN
+    # Année de retour par N° d'ordre normalisé, lue des sorties et des statuts au
+    # chargement (`service.reglages_conseil`) ; jamais enregistrée avec les réglages.
+    retours: dict[str, int] = field(default_factory=dict)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "TableauReglages":
         if not data:
             return cls()
-        allowed = {f.name for f in cls.__dataclass_fields__.values()}
+        allowed = {f.name for f in cls.__dataclass_fields__.values()} - set(CHAMPS_CALCULES)
         valeurs = {k: v for k, v in data.items() if k in allowed and v is not None}
         valeurs["criteres_par_categorie"] = _criteres_valides(valeurs.get("criteres_par_categorie"))
         valeurs["definitions_par_categorie"] = _definitions_valides(valeurs.get("definitions_par_categorie"))
         if "formation_paliers" in valeurs:
             valeurs["formation_paliers"] = _paliers_valides(valeurs["formation_paliers"])
+        if "formation_retour" in valeurs:
+            valeurs["formation_retour"] = _palier_retour_valide(valeurs["formation_retour"])
+        if "retour_annees_min" in valeurs:
+            annees = valeurs["retour_annees_min"]
+            valeurs["retour_annees_min"] = (
+                annees if isinstance(annees, int) and not isinstance(annees, bool) and 1 <= annees <= 20
+                else DEFAULT_RETOUR_ANNEES_MIN
+            )
         return cls(**valeurs)
 
-    def palier_formation(self, numero_ordre: str | None, exercice_annee: int | None) -> dict[str, Any] | None:
-        """Le palier de l'ancienneté du membre ; None si elle est inconnue ou sans palier."""
-        annee = annee_ordre(numero_ordre)
-        if annee is None or exercice_annee is None:
+    def a_enregistrer(self) -> dict[str, Any]:
+        """Les réglages tels qu'ils s'enregistrent et s'affichent, sans ce qui se calcule."""
+        return {k: v for k, v in self.__dict__.items() if k not in CHAMPS_CALCULES}
+
+    def annee_retour(self, numero_ordre: str | None, exercice_annee: int | None) -> int | None:
+        """L'année du retour au Tableau qui vaut pour l'exercice ; None sans retour (ou retour postérieur)."""
+        if exercice_annee is None:
             return None
-        anciennete = exercice_annee - annee
+        retour = self.retours.get("".join(str(numero_ordre or "").upper().split()))
+        return retour if retour is not None and retour <= exercice_annee else None
+
+    def palier_formation(self, numero_ordre: str | None, exercice_annee: int | None) -> dict[str, Any] | None:
+        """Le palier de l'ancienneté du membre ; None si elle est inconnue ou sans palier.
+
+        De retour au Tableau, l'ancienneté se compte depuis l'année du retour, et
+        l'exercice qui la suit relève de la ligne « De retour ».
+        """
+        retour = self.annee_retour(numero_ordre, exercice_annee)
+        if retour is not None:
+            anciennete = exercice_annee - retour
+            if anciennete == 1:
+                return self.formation_retour
+        else:
+            annee = annee_ordre(numero_ordre)
+            if annee is None or exercice_annee is None:
+                return None
+            anciennete = exercice_annee - annee
         atteints = [p for p in self.formation_paliers if p["anciennete"] <= anciennete]
         return atteints[-1] if atteints and anciennete >= 0 else None
 
@@ -269,13 +328,34 @@ DEFINITIONS: dict[str, Any] = {
 }
 
 
-def _paliers_valides(data: Any) -> list[dict[str, Any]]:
-    """Paliers lisibles, un par ancienneté, du plus jeune au plus ancien."""
+def _exigence_lue(brut: dict[str, Any]) -> dict[str, Any]:
+    """Colonnes, minimum annuel, cumul et total d'une ligne de formation, valeurs plausibles."""
     def heures(valeur: Any) -> float | None:
         if isinstance(valeur, (int, float)) and not isinstance(valeur, bool) and 0 < valeur <= 10_000:
             return float(valeur)
         return None
 
+    choisies = brut.get("colonnes") if isinstance(brut.get("colonnes"), list) else []
+    colonnes = [c for c in COLONNES_BILAN_FORCO if c in choisies]
+    cumul = bool(colonnes) and brut.get("cumul") is True
+    return {
+        "colonnes": colonnes,
+        "par_an_min": heures(brut.get("par_an_min")) if colonnes else None,
+        "cumul": cumul,
+        # Un total propre à la ligne ; le minimum de la catégorie, s'il est exigé, le remplace.
+        "total_min": heures(brut.get("total_min")) if colonnes and not cumul else None,
+    }
+
+
+def _palier_retour_valide(data: Any) -> dict[str, Any]:
+    """La ligne « De retour » ; illisible, celle par défaut."""
+    if not isinstance(data, dict):
+        return dict(DEFAULT_FORMATION_RETOUR)
+    return _exigence_lue(data)
+
+
+def _paliers_valides(data: Any) -> list[dict[str, Any]]:
+    """Paliers lisibles, un par ancienneté, du plus jeune au plus ancien."""
     paliers: dict[int, dict[str, Any]] = {}
     for brut in data if isinstance(data, list) else []:
         if not isinstance(brut, dict):
@@ -283,18 +363,7 @@ def _paliers_valides(data: Any) -> list[dict[str, Any]]:
         anciennete = brut.get("anciennete")
         if not isinstance(anciennete, int) or isinstance(anciennete, bool) or not 0 <= anciennete <= 100:
             continue
-        choisies = brut.get("colonnes") if isinstance(brut.get("colonnes"), list) else []
-        colonnes = [c for c in COLONNES_BILAN_FORCO if c in choisies]
-        paliers[anciennete] = {
-            "anciennete": anciennete,
-            "colonnes": colonnes,
-            "par_an_min": heures(brut.get("par_an_min")) if colonnes else None,
-            "cumul": bool(colonnes) and brut.get("cumul") is True,
-        }
-        # Un total propre à la ligne ; le minimum de la catégorie, s'il est exigé, le remplace.
-        paliers[anciennete]["total_min"] = (
-            heures(brut.get("total_min")) if colonnes and not paliers[anciennete]["cumul"] else None
-        )
+        paliers[anciennete] = {"anciennete": anciennete, **_exigence_lue(brut)}
     tries = [paliers[a] for a in sorted(paliers)]
     # Le minimum de « Conditions pour être en règle » vaut pour les anciens : la
     # dernière ligne (« et plus ») l'exige toujours, case cochée ou non.
@@ -727,7 +796,10 @@ def evaluer(dossier: dict[str, Any], exercice_annee: int | None = None,
     age = dossier.get("age")
     exemptions: list[str] = []
     palier = reglages.palier_formation(dossier.get("numero_ordre"), exercice_annee)
-    if nouveau and palier is not None:
+    retour = reglages.annee_retour(dossier.get("numero_ordre"), exercice_annee)
+    if nouveau and retour is not None:
+        exemptions.append(f"de retour au Tableau en {retour} : formation non requise")
+    elif nouveau and palier is not None:
         exemptions.append("nouveau membre : formation non requise")
     elif nouveau:
         exemptions.append(f"nouveau membre (< {reglages.nouveau_anciennete_ans} ans) : formation non requise")
@@ -773,6 +845,8 @@ def evaluer(dossier: dict[str, Any], exercice_annee: int | None = None,
         insuffisante = f"heures de formation < {seuil_h}h"
         if palier and palier["colonnes"] and isinstance(dossier.get("heures_bilan"), dict):
             insuffisante = f"heures de formation insuffisantes ({libelle_palier(palier, reglages, categorie)})"
+        if retour is not None:
+            insuffisante += f", de retour au Tableau en {retour}"
         if depasse_age and reglages.age_action != "aucune":
             if reglages.age_action == "inscrit":
                 return {

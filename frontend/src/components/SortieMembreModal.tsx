@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { FileText, Save, Undo2, X } from 'lucide-react'
+import { FileText, LogIn, Save, Undo2, X } from 'lucide-react'
 import {
   annulerSortieMembre,
   declarerSortieMembre,
+  enregistrerRetourMembre,
   LIBELLES_SITUATION_SORTIE,
   type SituationSortie,
   type TableauSortie,
@@ -18,6 +19,8 @@ export interface MembreSortie {
 }
 
 const SITUATIONS_PHYSIQUE: SituationSortie[] = ['DECEDE', 'DEMISSIONNAIRE', 'RADIE', 'OMIS']
+// Miroir de `SITUATIONS_AVEC_RETOUR` (retours.py) : un décès ou une cessation n'ont pas de retour.
+const SITUATIONS_AVEC_RETOUR: SituationSortie[] = ['OMIS', 'DEMISSIONNAIRE', 'RADIE']
 const MOTIFS = [
   ['DISSOLUTION', 'Dissolution-liquidation'],
   ['FUSION', 'Fusion-absorption'],
@@ -56,6 +59,8 @@ export default function SortieMembreModal({
   const [reference, setReference] = useState(existante?.reference_decision ?? '')
   const [observation, setObservation] = useState(existante?.observation ?? '')
   const [piece, setPiece] = useState<File | null>(null)
+  const [dateRetour, setDateRetour] = useState(existante?.date_retour ?? '')
+  const [referenceRetour, setReferenceRetour] = useState(existante?.reference_retour ?? '')
   const [enCours, setEnCours] = useState(false)
   const [erreur, setErreur] = useState<string | null>(null)
 
@@ -106,6 +111,32 @@ export default function SortieMembreModal({
       onSaved()
     } catch (error: any) {
       setErreur(error?.message || "La sortie n'a pas pu être annulée.")
+    } finally {
+      setEnCours(false)
+    }
+  }
+
+  const retourPossible = !!existante && SITUATIONS_AVEC_RETOUR.includes(existante.situation)
+  const retourManque = (() => {
+    if (!existante) return null
+    if (!dateRetour) return 'Indiquez la date du retour.'
+    if (dateRetour <= existante.date_effet) return 'Le retour doit suivre la sortie.'
+    if (dateRetour > aujourdHui()) return 'La date ne peut pas être dans le futur.'
+    return null
+  })()
+
+  const enregistrerRetour = async (retirer: boolean) => {
+    if (!existante || (!retirer && retourManque)) return
+    if (retirer && !window.confirm(`Retirer le retour de ${membre.nom} ? La sortie vaudra de nouveau.`)) return
+    setEnCours(true)
+    setErreur(null)
+    try {
+      await enregistrerRetourMembre(existante.id, retirer
+        ? { date_retour: null }
+        : { date_retour: dateRetour, reference_retour: referenceRetour.trim() || undefined })
+      onSaved()
+    } catch (error: any) {
+      setErreur(error?.message || "Le retour n'a pas pu être enregistré.")
     } finally {
       setEnCours(false)
     }
@@ -216,6 +247,38 @@ export default function SortieMembreModal({
             Le membre garde sa catégorie mais n'est plus jugé à partir de l'exercice de cette date.
             Sa cotisation n'est plus due après la date ; les arriérés antérieurs restent visibles.
           </p>
+          {retourPossible && (
+            <fieldset style={{ gridColumn: '1 / -1', margin: 0, padding: '12px', border: '1px solid #d8dadd', borderRadius: '6px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+              <legend style={{ fontSize: '13px', fontWeight: 700, padding: '0 4px' }}>Retour au Tableau</legend>
+              <label style={champ}>
+                Date du retour
+                <input type="date" value={dateRetour} min={existante!.date_effet} max={aujourdHui()} onChange={event => setDateRetour(event.target.value)} style={saisie} />
+              </label>
+              <label style={champ}>
+                Référence (facultative)
+                <input value={referenceRetour} onChange={event => setReferenceRetour(event.target.value)} maxLength={200} placeholder="Décision de réinscription" style={saisie} />
+              </label>
+              <p style={{ gridColumn: '1 / -1', margin: 0, fontSize: '12px', color: '#4b5563' }}>
+                La sortie reste dans l'historique et cesse de valoir à partir de l'exercice du retour. Après une
+                interruption assez longue (réglage du Tableau), sa formation se juge depuis le retour : ligne
+                « De retour », puis l'ancienneté comptée depuis le retour.
+                {existante!.date_retour && existante!.annees_interruption != null && (
+                  <> Interruption enregistrée : {existante!.annees_interruption} année(s) complète(s).</>
+                )}
+              </p>
+              <div style={{ gridColumn: '1 / -1', display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <button type="button" style={bouton} disabled={enCours || !!retourManque} onClick={() => void enregistrerRetour(false)}>
+                  <LogIn size={15} /> {existante!.date_retour ? 'Modifier le retour' : 'Enregistrer le retour'}
+                </button>
+                {existante!.date_retour && (
+                  <button type="button" style={bouton} disabled={enCours} onClick={() => void enregistrerRetour(true)}>
+                    <Undo2 size={15} /> Retirer le retour
+                  </button>
+                )}
+                {retourManque && dateRetour && <span style={{ fontSize: '12px', color: '#6b7280' }}>{retourManque}</span>}
+              </div>
+            </fieldset>
+          )}
           {erreur && <p role="alert" style={{ gridColumn: '1 / -1', margin: 0, color: '#991b1b', fontSize: '13px' }}>{erreur}</p>}
         </div>
 

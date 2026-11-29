@@ -39,6 +39,8 @@ export default function StatutActifModal({
   const [situation, setSituation] = useState<TableauSituationStatutActif | null>(null)
   const [dateEffet, setDateEffet] = useState(aujourdHui())
   const [motif, setMotif] = useState('')
+  // Réactivation : depuis quand le membre était inactif (proposé : la déclaration d'inactivité en vigueur).
+  const [inactifDepuis, setInactifDepuis] = useState('')
   const [reference, setReference] = useState('')
   const [observation, setObservation] = useState('')
   const [piece, setPiece] = useState<File | null>(null)
@@ -50,7 +52,11 @@ export default function StatutActifModal({
     if (!membre.numero_ordre) return
     let actif = true
     getStatutActifMembre(membre.numero_ordre, exercice)
-      .then(donnees => { if (actif) setSituation(donnees) })
+      .then(donnees => {
+        if (!actif) return
+        setSituation(donnees)
+        if (donnees.statut_actif && !donnees.statut_actif.actif) setInactifDepuis(donnees.statut_actif.date_effet)
+      })
       .catch((error: any) => { if (actif) setErreur(error?.message || 'La situation du membre est introuvable.') })
     return () => { actif = false }
   }, [membre.numero_ordre, exercice])
@@ -73,6 +79,7 @@ export default function StatutActifModal({
     if (!dateEffet) return "Indiquez la date d'effet."
     if (dateEffet > aujourdHui()) return 'La date ne peut pas être dans le futur.'
     if (!motif.trim()) return 'Indiquez le motif.'
+    if (cible && inactifDepuis && inactifDepuis >= dateEffet) return 'La date « inactif depuis » doit précéder la reprise.'
     return null
   })()
 
@@ -86,6 +93,7 @@ export default function StatutActifModal({
         exercice: situation.exercice,
         actif: cible,
         date_effet: dateEffet,
+        inactif_depuis: cible && inactifDepuis ? inactifDepuis : undefined,
         motif,
         reference,
         observation,
@@ -182,6 +190,16 @@ export default function StatutActifModal({
               Date d'effet
               <input type="date" value={dateEffet} max={aujourdHui()} onChange={event => setDateEffet(event.target.value)} style={saisie} />
             </label>
+            {cible && (
+              <label style={{ ...champ, gridColumn: '1 / -1' }}>
+                Inactif depuis le (facultatif)
+                <input type="date" value={inactifDepuis} max={dateEffet || aujourdHui()} onChange={event => setInactifDepuis(event.target.value)} style={{ ...saisie, maxWidth: '200px' }} />
+                <span style={{ fontWeight: 400, color: '#6b7280' }}>
+                  Après une interruption assez longue (réglage du Tableau), la formation se juge depuis la reprise :
+                  ligne « De retour », puis l'ancienneté comptée depuis la reprise.
+                </span>
+              </label>
+            )}
 
             <div style={{ ...champ, gridColumn: '1 / -1' }}>
               Motif

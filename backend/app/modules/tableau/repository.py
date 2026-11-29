@@ -170,15 +170,27 @@ def cle_numero_sql(colonne):
     return func.upper(func.regexp_replace(func.coalesce(colonne, ""), r"\s", "", "g"))
 
 
+def _sortie_en_vigueur(reference: int | None):
+    """La sortie vaut pour l'année : date d'effet au plus tard cette année-là, retour
+    au Tableau après elle. Sans année, seules les sorties sans retour valent."""
+    if reference is None:
+        return TableauSortieMembre.date_retour.is_(None)
+    return and_(
+        func.extract("year", TableauSortieMembre.date_effet) <= reference,
+        or_(
+            TableauSortieMembre.date_retour.is_(None),
+            func.extract("year", TableauSortieMembre.date_retour) > reference,
+        ),
+    )
+
+
 def _sortie_du_membre(organisation, numero, exercice: str, situation: str | None = None):
     """Le membre a une sortie qui vaut pour l'exercice (date d'effet au plus tard cette année-là)."""
     conditions = [
         TableauSortieMembre.organisation_id == organisation,
         TableauSortieMembre.numero_ordre == cle_numero_sql(numero),
     ]
-    reference = _annee_exercice(exercice)
-    if reference is not None:
-        conditions.append(func.extract("year", TableauSortieMembre.date_effet) <= reference)
+    conditions.append(_sortie_en_vigueur(_annee_exercice(exercice)))
     if situation:
         conditions.append(TableauSortieMembre.situation == situation)
     return select(TableauSortieMembre.id).where(*conditions).exists()
@@ -369,9 +381,7 @@ async def sorties_par_membre(
     Avec un exercice, seules celles qui y valent : date d'effet au plus tard cette année-là.
     """
     q = select(TableauSortieMembre).where(TableauSortieMembre.organisation_id.in_(organisation_ids))
-    reference = _annee_exercice(exercice) if exercice else None
-    if reference is not None:
-        q = q.where(func.extract("year", TableauSortieMembre.date_effet) <= reference)
+    q = q.where(_sortie_en_vigueur(_annee_exercice(exercice) if exercice else None))
     lignes = (await db.execute(q)).scalars().all()
     return {(ligne.organisation_id, ligne.numero_ordre): ligne for ligne in lignes}
 

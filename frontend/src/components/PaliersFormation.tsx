@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import type { PalierFormation } from '../api/tableau'
+import type { ExigenceFormation, PalierFormation } from '../api/tableau'
 
 // Colonnes d'heures validées du bilan Forco, de l'année la plus ancienne à la plus récente.
 const COLONNES = ['Hv1', 'Hv2', 'Hv3']
@@ -13,6 +13,11 @@ export const PALIERS_PAR_DEFAUT: PalierFormation[] = [
   { anciennete: 3, colonnes: ['Hv1', 'Hv2', 'Hv3'], par_an_min: 20, cumul: true, total_min: null },
 ]
 
+// Miroir de `DEFAULT_FORMATION_RETOUR` (verdict.py) : les trois années restent
+// cochées, c'est à l'utilisateur de juger lesquelles comptent.
+export const RETOUR_PAR_DEFAUT: ExigenceFormation = { colonnes: ['Hv1', 'Hv2', 'Hv3'], par_an_min: null, cumul: false, total_min: 40 }
+export const RETOUR_ANNEES_PAR_DEFAUT = 1
+
 // Totaux proposés pour une ligne : 20 h puis 30 h par année jugée (20 h sur 1 an ;
 // 40 h ou 60 h sur 2 ans). Le minimum de la catégorie s'ajoute à part.
 const PAR_AN_PROPOSES = [20, 30]
@@ -20,7 +25,7 @@ const PAR_AN_PROPOSES = [20, 30]
 const h = (valeur: number) => `${Number.isInteger(valeur) ? valeur : valeur.toFixed(1)} h`
 
 /** Ce que la ligne exige, en clair : « 20 h chaque année et 40 h au total sur les 2 années ». */
-function exigence(palier: PalierFormation, heuresMin: number, impose: boolean): string {
+function exigence(palier: ExigenceFormation, heuresMin: number, impose: boolean): string {
   const annees = palier.colonnes.length
   const periode = annees > 1 ? `les ${annees} années` : "l'année"
   const total = impose || palier.cumul ? heuresMin : palier.total_min ?? null
@@ -45,6 +50,12 @@ interface PaliersFormationProps {
   heuresMin: number
   modifiable: boolean
   onChange: (paliers: PalierFormation[]) => void
+  /** Ligne « De retour » : l'exercice qui suit le retour au Tableau. */
+  retour: ExigenceFormation
+  onChangeRetour: (retour: ExigenceFormation) => void
+  /** Interruption minimale, en années civiles complètes, pour être « de retour ». */
+  anneesMin: number
+  onChangeAnneesMin: (annees: number) => void
 }
 
 const cellule: React.CSSProperties = { padding: '8px 10px', borderTop: '1px solid #e5e7eb', verticalAlign: 'middle' }
@@ -60,21 +71,124 @@ function cumulImpose(palier: PalierFormation, dernier: boolean): boolean {
   return dernier && palier.colonnes.length > 0
 }
 
-export default function PaliersFormation({ paliers, heuresMin, modifiable, onChange }: PaliersFormationProps) {
+// Sans colonne à juger, il n'y a rien à exiger.
+function appliquer<T extends ExigenceFormation>(ligne: T, modif: Partial<ExigenceFormation>): T {
+  const suivant = { ...ligne, ...modif }
+  return suivant.colonnes.length ? suivant : { ...suivant, par_an_min: null, cumul: false, total_min: null }
+}
+
+export default function PaliersFormation({
+  paliers, heuresMin, modifiable, onChange, retour, onChangeRetour, anneesMin, onChangeAnneesMin,
+}: PaliersFormationProps) {
   const tries = [...paliers].sort((a, b) => a.anciennete - b.anciennete)
   // Ligne dont on vient de choisir « autre total » sans encore taper d'heures.
-  const [autreOuvert, setAutreOuvert] = useState<number | null>(null)
+  const [autreOuvert, setAutreOuvert] = useState<string | null>(null)
   const modifier = (index: number, modif: Partial<PalierFormation>) => {
-    onChange(tries.map((palier, i) => {
-      if (i !== index) return palier
-      const suivant = { ...palier, ...modif }
-      // Sans colonne à juger, il n'y a rien à exiger.
-      return suivant.colonnes.length ? suivant : { ...suivant, par_an_min: null, cumul: false, total_min: null }
-    }))
+    onChange(tries.map((palier, i) => (i === index ? appliquer(palier, modif) : palier)))
   }
   const ajouter = () => {
     const prochaine = tries.length ? Math.max(...tries.map(p => p.anciennete)) + 1 : 0
     onChange([...tries, { anciennete: prochaine, colonnes: [], par_an_min: null, cumul: false, total_min: null }])
+  }
+
+  // « Ce qui est exigé » et « Colonnes du BilanForco » : les mêmes pour une ligne
+  // d'ancienneté et pour la ligne « De retour ».
+  const cellulesExigence = (ligne: ExigenceFormation, cle: string, impose: boolean,
+    modif: (changement: Partial<ExigenceFormation>) => void) => {
+    const annees = ligne.colonnes.length
+    const autreActif = autreOuvert === cle || (!ligne.cumul && ligne.total_min != null
+      && !PAR_AN_PROPOSES.some(par => par * annees === ligne.total_min))
+    return (
+      <>
+        <td style={cellule}>
+          {annees === 0 ? (
+            <span style={{ color: '#6b7280' }}>Non applicable</span>
+          ) : (
+            <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <input
+                  type="number" min={0} value={ligne.par_an_min ?? ''} disabled={!modifiable}
+                  placeholder="—"
+                  onChange={e => modif({ par_an_min: e.target.value === '' ? null : Number(e.target.value) })}
+                  style={champ}
+                />
+                h au minimum chaque année
+              </label>
+              {impose ? (
+                <span title="Le minimum de « Conditions pour être en règle » s'applique toujours ici.">
+                  {heuresMin} h sur les {PERIODE_ANCIENS_ANS} dernières années
+                  <span style={{ color: '#6b7280' }}> (Conditions pour être en règle)</span>
+                </span>
+              ) : (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}
+                  role="group" aria-label={`Total sur ${annees > 1 ? `les ${annees} années` : "l'année"}`}>
+                  <span>Total sur {annees > 1 ? `les ${annees} années` : "l'année"} :</span>
+                  {([
+                    { cle: 'aucun', libelle: 'Aucun', actif: !ligne.cumul && ligne.total_min == null,
+                      modif: { cumul: false, total_min: null } },
+                    ...PAR_AN_PROPOSES.map(par => par * annees)
+                      .filter((total, i, liste) => liste.indexOf(total) === i && total !== heuresMin)
+                      .map(total => ({ cle: String(total), libelle: h(total), actif: !ligne.cumul && ligne.total_min === total,
+                        modif: { cumul: false, total_min: total } })),
+                    { cle: 'categorie', libelle: `${h(heuresMin)} (minimum de la catégorie)`, actif: ligne.cumul,
+                      modif: { cumul: true, total_min: null } },
+                  ] as Array<{ cle: string; libelle: string; actif: boolean; modif: Partial<PalierFormation> }>).map(choix => (
+                    <label key={choix.cle} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                      <input type="radio" name={`total-palier-${cle}`} checked={choix.actif && !autreActif} disabled={!modifiable}
+                        onChange={() => {
+                          setAutreOuvert(null)
+                          modif(choix.modif)
+                        }} />
+                      {choix.libelle}
+                    </label>
+                  ))}
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <input type="radio" name={`total-palier-${cle}`} checked={autreActif} disabled={!modifiable}
+                      onChange={() => {
+                        setAutreOuvert(cle)
+                        // Rien d'exigé tant que le nombre n'est pas tapé.
+                        modif({ cumul: false, total_min: null })
+                        window.setTimeout(() => document.getElementById(`autre-total-${cle}`)?.focus(), 0)
+                      }} />
+                    autre total :
+                    <input
+                      id={`autre-total-${cle}`}
+                      type="number" min={0} disabled={!modifiable} aria-label="Autre total, en heures"
+                      placeholder="—"
+                      onFocus={() => setAutreOuvert(cle)}
+                      value={autreActif && ligne.total_min != null ? ligne.total_min : ''}
+                      onChange={e => modif(e.target.value === ''
+                        ? { cumul: false, total_min: null }
+                        : { cumul: false, total_min: Number(e.target.value) })}
+                      style={champ}
+                    />
+                    h
+                  </label>
+                </div>
+              )}
+              <span style={{ width: '100%', fontSize: '12px', color: '#6b7280' }}>
+                {exigence(ligne, heuresMin, impose)}
+              </span>
+            </div>
+          )}
+        </td>
+        <td style={cellule}>
+          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+            {COLONNES.map(colonne => (
+              <label key={colonne} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <input
+                  type="checkbox" checked={ligne.colonnes.includes(colonne)} disabled={!modifiable}
+                  onChange={e => modif({
+                    colonnes: COLONNES.filter(c => (c === colonne ? e.target.checked : ligne.colonnes.includes(c))),
+                  })}
+                />
+                {colonne}
+              </label>
+            ))}
+          </div>
+        </td>
+      </>
+    )
   }
 
   return (
@@ -100,10 +214,7 @@ export default function PaliersFormation({ paliers, heuresMin, modifiable, onCha
           <tbody>
             {tries.map((palier, index) => {
               const dernier = index === tries.length - 1
-              const annees = palier.colonnes.length
               const impose = cumulImpose(palier, dernier)
-              const autreActif = autreOuvert === index || (!palier.cumul && palier.total_min != null
-                && !PAR_AN_PROPOSES.some(par => par * annees === palier.total_min))
               return (
                 <tr key={index}>
                   <td style={cellule}>
@@ -117,93 +228,7 @@ export default function PaliersFormation({ paliers, heuresMin, modifiable, onCha
                       {palier.anciennete > 1 ? 'ans' : 'an'}{dernier ? ' et plus' : ''}
                     </span>
                   </td>
-                  <td style={cellule}>
-                    {annees === 0 ? (
-                      <span style={{ color: '#6b7280' }}>Non applicable</span>
-                    ) : (
-                      <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', alignItems: 'center' }}>
-                        <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <input
-                            type="number" min={0} value={palier.par_an_min ?? ''} disabled={!modifiable}
-                            placeholder="—"
-                            onChange={e => modifier(index, { par_an_min: e.target.value === '' ? null : Number(e.target.value) })}
-                            style={champ}
-                          />
-                          h au minimum chaque année
-                        </label>
-                        {impose ? (
-                          <span title="Le minimum de « Conditions pour être en règle » s'applique toujours ici.">
-                            {heuresMin} h sur les {PERIODE_ANCIENS_ANS} dernières années
-                            <span style={{ color: '#6b7280' }}> (Conditions pour être en règle)</span>
-                          </span>
-                        ) : (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}
-                            role="group" aria-label={`Total sur ${annees > 1 ? `les ${annees} années` : "l'année"}`}>
-                            <span>Total sur {annees > 1 ? `les ${annees} années` : "l'année"} :</span>
-                            {([
-                              { cle: 'aucun', libelle: 'Aucun', actif: !palier.cumul && palier.total_min == null,
-                                modif: { cumul: false, total_min: null } },
-                              ...PAR_AN_PROPOSES.map(par => par * annees)
-                                .filter((total, i, liste) => liste.indexOf(total) === i && total !== heuresMin)
-                                .map(total => ({ cle: String(total), libelle: h(total), actif: !palier.cumul && palier.total_min === total,
-                                  modif: { cumul: false, total_min: total } })),
-                              { cle: 'categorie', libelle: `${h(heuresMin)} (minimum de la catégorie)`, actif: palier.cumul,
-                                modif: { cumul: true, total_min: null } },
-                            ] as Array<{ cle: string; libelle: string; actif: boolean; modif: Partial<PalierFormation> }>).map(choix => (
-                              <label key={choix.cle} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                <input type="radio" name={`total-palier-${index}`} checked={choix.actif && !autreActif} disabled={!modifiable}
-                                  onChange={() => {
-                                    setAutreOuvert(null)
-                                    modifier(index, choix.modif)
-                                  }} />
-                                {choix.libelle}
-                              </label>
-                            ))}
-                            <label style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                              <input type="radio" name={`total-palier-${index}`} checked={autreActif} disabled={!modifiable}
-                                onChange={() => {
-                                  setAutreOuvert(index)
-                                  // Rien d'exigé tant que le nombre n'est pas tapé.
-                                  modifier(index, { cumul: false, total_min: null })
-                                  window.setTimeout(() => document.getElementById(`autre-total-${index}`)?.focus(), 0)
-                                }} />
-                              autre total :
-                              <input
-                                id={`autre-total-${index}`}
-                                type="number" min={0} disabled={!modifiable} aria-label="Autre total, en heures"
-                                placeholder="—"
-                                onFocus={() => setAutreOuvert(index)}
-                                value={autreActif && palier.total_min != null ? palier.total_min : ''}
-                                onChange={e => modifier(index, e.target.value === ''
-                                  ? { cumul: false, total_min: null }
-                                  : { cumul: false, total_min: Number(e.target.value) })}
-                                style={champ}
-                              />
-                              h
-                            </label>
-                          </div>
-                        )}
-                        <span style={{ width: '100%', fontSize: '12px', color: '#6b7280' }}>
-                          {exigence(palier, heuresMin, impose)}
-                        </span>
-                      </div>
-                    )}
-                  </td>
-                  <td style={cellule}>
-                    <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                      {COLONNES.map(colonne => (
-                        <label key={colonne} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                          <input
-                            type="checkbox" checked={palier.colonnes.includes(colonne)} disabled={!modifiable}
-                            onChange={e => modifier(index, {
-                              colonnes: COLONNES.filter(c => (c === colonne ? e.target.checked : palier.colonnes.includes(c))),
-                            })}
-                          />
-                          {colonne}
-                        </label>
-                      ))}
-                    </div>
-                  </td>
+                  {cellulesExigence(palier, String(index), impose, changement => modifier(index, changement))}
                   {modifiable && (
                     <td style={{ ...cellule, width: '40px', textAlign: 'center' }}>
                       <button
@@ -218,6 +243,16 @@ export default function PaliersFormation({ paliers, heuresMin, modifiable, onCha
                 </tr>
               )
             })}
+            <tr style={{ background: '#f8fafc' }}>
+              <td style={cellule}>
+                <strong style={{ color: '#111827' }}>De retour</strong>
+                <span style={{ display: 'block', fontSize: '12px', color: '#6b7280', marginTop: '2px' }}>
+                  l'exercice qui suit le retour
+                </span>
+              </td>
+              {cellulesExigence(retour, 'retour', false, changement => onChangeRetour(appliquer(retour, changement)))}
+              {modifiable && <td style={cellule} />}
+            </tr>
             {tries.length === 0 && (
               <tr>
                 <td style={{ ...cellule, color: '#6b7280' }} colSpan={modifiable ? 4 : 3}>
@@ -237,6 +272,23 @@ export default function PaliersFormation({ paliers, heuresMin, modifiable, onCha
           Ajouter une ancienneté
         </button>
       )}
+      <div style={{ marginTop: '12px', fontSize: '12px', color: '#374151' }}>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}>
+          Est « de retour » un membre revenu après au moins
+          <input
+            type="number" min={1} max={20} value={anneesMin} disabled={!modifiable}
+            aria-label="Interruption minimale, en années"
+            onChange={e => onChangeAnneesMin(Math.min(20, Math.max(1, Math.round(Number(e.target.value) || 1))))}
+            style={{ ...champ, width: '56px' }}
+          />
+          année(s)
+        </label>
+        <p style={{ color: '#6b7280', margin: '4px 0 0' }}>
+          Omis, démissionnaire ou radié revenu au Tableau, ou membre réactivé après une période d'inactivité.
+          L'année du retour vaut comme une inscription ; l'exercice qui la suit relève de la ligne « De retour » ;
+          ensuite, l'ancienneté se compte depuis le retour et non plus depuis le N° d'ordre.
+        </p>
+      </div>
     </div>
   )
 }

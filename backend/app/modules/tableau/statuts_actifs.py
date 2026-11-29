@@ -27,7 +27,9 @@ from app.models.user import User
 
 from .audit import record_tableau_audit
 from .models import TableauStatutActif
+from .retours import MOTIF_REMPLACEE
 from .sorties import _enregistrer_piece, cle_numero, est_morale
+from .verdict import annees_completes
 
 #: Motifs proposés, selon le statut déclaré et la personne ; le champ reste libre.
 MOTIFS_SUGGERES: dict[str, dict[str, list[str]]] = {
@@ -75,6 +77,10 @@ def statut_payload(declaration: TableauStatutActif | None) -> dict[str, Any] | N
         "actif": declaration.actif,
         "actif_fichier": declaration.actif_fichier,
         "date_effet": declaration.date_effet,
+        "inactif_depuis": declaration.inactif_depuis,
+        "annees_interruption": (
+            annees_completes(declaration.inactif_depuis, declaration.date_effet) if declaration.inactif_depuis else None
+        ),
         "motif": declaration.motif,
         "libelle": libelle_statut(declaration),
         "reference": declaration.reference,
@@ -147,11 +153,17 @@ async def declarer(
     actif: bool,
     date_effet: date,
     motif: str,
+    inactif_depuis: date | None = None,
     reference: str | None = None,
     observation: str | None = None,
     piece: UploadFile | None = None,
 ) -> TableauStatutActif:
-    """Déclare le membre actif ou inactif ; la déclaration en vigueur est annulée."""
+    """Déclare le membre actif ou inactif ; la déclaration en vigueur est annulée.
+
+    Une réactivation dit depuis quand le membre était inactif : par défaut, la
+    date de la déclaration d'inactivité qu'elle remplace. Une année civile complète ou
+    plus d'interruption fait juger sa formation depuis son retour.
+    """
     cle = membre["numero_ordre"]
     if membre.get("actif") is actif:
         etat = "actif" if actif else "inactif"
@@ -163,11 +175,18 @@ async def declarer(
         raise _refus("Le motif est obligatoire.")
 
     precedente = await _en_vigueur(db, organisation_id, cle)
+    if (actif and inactif_depuis is None and precedente is not None and not precedente.actif
+            and precedente.date_effet < date_effet):
+        inactif_depuis = precedente.date_effet
+    if not actif:
+        inactif_depuis = None
+    if inactif_depuis is not None and inactif_depuis >= date_effet:
+        raise _refus("La date « inactif depuis » doit précéder la date de reprise.")
     maintenant = datetime.now(timezone.utc)
     if precedente is not None:
         precedente.annule_le = maintenant
         precedente.annule_par = user.id
-        precedente.motif_annulation = "Remplacée par une nouvelle déclaration"
+        precedente.motif_annulation = MOTIF_REMPLACEE
         # L'index unique ne vaut que pour la déclaration en vigueur : l'annulation doit partir avant.
         await db.flush()
 
@@ -179,6 +198,7 @@ async def declarer(
         actif=actif,
         actif_fichier=membre.get("actif_fichier"),
         date_effet=date_effet,
+        inactif_depuis=inactif_depuis,
         motif=texte_motif,
         reference=_texte(reference, 200),
         observation=(observation or "").strip()[:2000] or None,
@@ -202,10 +222,16 @@ async def declarer(
             "actif": actif,
             "actif_fichier": membre.get("actif_fichier"),
             "date_effet": date_effet,
+            "inactif_depuis": inactif_depuis,
             "motif": texte_motif,
             "remplace": precedente.id if precedente else None,
         },
     )
+    if inactif_depuis is not None:
+        # Un retour peut changer la règle de formation : chaque exercice est à recalculer.
+        from .service import invalider_tous_exercices
+
+        await invalider_tous_exercices(db, organisation_id)
     await db.commit()
     await db.refresh(declaration)
     return declaration
@@ -239,6 +265,10 @@ async def annuler(db: AsyncSession, user: User, organisation_id: int, declaratio
         target_id=declaration.numero_ordre,
         metadata_json={"actif": declaration.actif, "motif": texte_motif},
     )
+    if declaration.inactif_depuis is not None:
+        from .service import invalider_tous_exercices
+
+        await invalider_tous_exercices(db, organisation_id)
     await db.commit()
 
 

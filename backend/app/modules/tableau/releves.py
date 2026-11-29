@@ -233,7 +233,9 @@ def _periode_formation(
         annees = verdict_engine.PERIODE_FORMATION_ANCIENS_ANS
     else:
         annees = len(palier["colonnes"])
-    return " sur la dernière année" if annees == 1 else f" sur les {annees} dernières années"
+    periode = " sur la dernière année" if annees == 1 else f" sur les {annees} dernières années"
+    retour = reglages.annee_retour(membre.get("numero_ordre"), exercice_annee)
+    return f"{periode} (de retour au Tableau en {retour})" if retour is not None else periode
 
 
 LIBELLE_FORMATION = "Formation (NHV)"

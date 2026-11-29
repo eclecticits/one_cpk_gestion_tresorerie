@@ -608,6 +608,9 @@ class TableauSortieMembre(Base):
     motif_cessation: Mapped[str | None] = mapped_column(String(20), nullable=True)
     societe_absorbante: Mapped[str | None] = mapped_column(String(300), nullable=True)
     reference_decision: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    #: Retour au Tableau (omis, démissionnaire, radié) : la sortie cesse de valoir à partir de cette année.
+    date_retour: Mapped[Date | None] = mapped_column(Date, nullable=True)
+    reference_retour: Mapped[str | None] = mapped_column(String(200), nullable=True)
     observation: Mapped[str | None] = mapped_column(Text, nullable=True)
     piece_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     piece_nom: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -696,6 +699,9 @@ class TableauStatutActif(Base):
     #: Ce que disait le fichier des personnes physiques au moment de déclarer (None pour une société).
     actif_fichier: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     date_effet: Mapped[Date] = mapped_column(Date, nullable=False)
+    #: Réactivation : depuis quand le membre était inactif. Une année civile complète ou
+    #: plus d'interruption fait juger sa formation depuis son retour.
+    inactif_depuis: Mapped[Date | None] = mapped_column(Date, nullable=True)
     motif: Mapped[str] = mapped_column(Text, nullable=False)
     reference: Mapped[str | None] = mapped_column(String(200), nullable=True)
     observation: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -37,9 +37,20 @@ class TableauSortieOut(BaseModel):
     motif_cessation: str | None = None
     societe_absorbante: str | None = None
     reference_decision: str | None = None
+    #: Retour au Tableau : la sortie cesse de valoir à partir de cette année.
+    date_retour: date | None = None
+    reference_retour: str | None = None
+    #: Années civiles complètes entre la sortie et le retour.
+    annees_interruption: int | None = None
     observation: str | None = None
     piece_path: str | None = None
     piece_nom: str | None = None
+
+
+class TableauRetourIn(BaseModel):
+    """Retour au Tableau d'un membre sorti ; sans date, le retour est retiré."""
+    date_retour: date | None = None
+    reference_retour: str | None = Field(default=None, max_length=200)
 
 
 class TableauStatutActifOut(BaseModel):
@@ -48,6 +59,9 @@ class TableauStatutActifOut(BaseModel):
     actif: bool
     actif_fichier: bool | None = None
     date_effet: date
+    inactif_depuis: date | None = None
+    #: Années civiles complètes d'inactivité avant la reprise.
+    annees_interruption: int | None = None
     motif: str
     libelle: str
     reference: str | None = None
@@ -130,6 +144,8 @@ class TableauDossierOut(BaseModel):
     # de la tranche « de … à … heures » où tombe son NHV : pour colorer le NHV.
     formation_minimum: float | None = None
     formation_tranche: str | None = None
+    # De retour au Tableau après une interruption : l'année du retour (formation jugée depuis).
+    annee_retour: int | None = None
     # Sortie du Tableau qui vaut pour l'exercice : le membre n'est alors plus jugé.
     sortie: TableauSortieOut | None = None
     deliberation: TableauDeliberationOut | None = None
@@ -363,6 +379,8 @@ class TableauMembreACompleterOut(BaseModel):
     formation_etat: str | None = None
     formation_minimum: float | None = None
     formation_tranche: str | None = None
+    # De retour au Tableau après une interruption : l'année du retour (formation jugée depuis).
+    annee_retour: int | None = None
     email: str | None = None
     telephone: str | None = None
     assurance: bool | None = None
@@ -470,6 +488,10 @@ class TableauReglagesIn(BaseModel):
     # `total_min` (40) exige un total fixé de la ligne quand `cumul` est faux.
     # Une liste vide revient à l'exemption « nouveau membre » et au minimum général.
     formation_paliers: list[dict[str, Any]] | None = Field(default=None, max_length=20)
+    # Ligne « De retour » : {"colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": null, "cumul": false, "total_min": 40}.
+    formation_retour: dict[str, Any] | None = None
+    # Interruption minimale, en années civiles complètes, pour être « de retour ».
+    retour_annees_min: int | None = Field(default=None, ge=1, le=20)
 
 
 class TableauAssistantIn(BaseModel):

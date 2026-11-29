@@ -10,7 +10,7 @@ import StatutActifModal, { type MembreStatutActif } from '../components/StatutAc
 import ReleveSituationModal, { type MembreReleve } from '../components/ReleveSituationModal'
 import RelevesLotModal from '../components/RelevesLotModal'
 import ImportsParSource from '../components/ImportsParSource'
-import PaliersFormation, { PALIERS_PAR_DEFAUT } from '../components/PaliersFormation'
+import PaliersFormation, { PALIERS_PAR_DEFAUT, RETOUR_PAR_DEFAUT, RETOUR_ANNEES_PAR_DEFAUT } from '../components/PaliersFormation'
 import TableauDashboardCharts from '../components/TableauDashboardCharts'
 import BackButton from '../components/BackButton'
 import { ApiError } from '../lib/apiClient'
@@ -1568,6 +1568,7 @@ export default function TableauModulePage() {
     formation_etat?: string | null
     formation_minimum?: number | null
     formation_tranche?: TrancheFormationAction | null
+    annee_retour?: number | null
     cotisation: React.ReactNode
     assurance: boolean | null
     conclusion: React.ReactNode
@@ -1622,6 +1623,10 @@ export default function TableauModulePage() {
           {ligne.anciennete || '—'}
           {ligne.annee_inscription != null && ligne.anciennete !== 'À vérifier' && (
             <div style={{ color: '#6b7280', fontSize: '12px' }}>inscrit en {ligne.annee_inscription}</div>
+          )}
+          {ligne.annee_retour != null && (
+            <div style={{ color: '#1f6b5c', fontSize: '12px', fontWeight: 600 }}
+              title="Formation jugée depuis le retour (réglage « De retour »)">de retour en {ligne.annee_retour}</div>
           )}
         </td>
       ),
@@ -2166,6 +2171,7 @@ export default function TableauModulePage() {
                           nhv: dossier.heures_forco,
                           formation_etat: dossier.formation_etat,
                           formation_minimum: dossier.formation_minimum,
+                          annee_retour: dossier.annee_retour,
                           formation_tranche: dossier.formation_tranche,
                           cotisation: cotisationStatus(dossier.cotisation_notes, dossier.cotisation_payee),
                           assurance: dossier.assurance_valide !== undefined ? dossier.assurance_valide : dossier.assurance,
@@ -2215,6 +2221,7 @@ export default function TableauModulePage() {
                           nhv: membre.nhv,
                           formation_etat: membre.formation_etat,
                           formation_minimum: membre.formation_minimum,
+                          annee_retour: membre.annee_retour,
                           formation_tranche: membre.formation_tranche,
                           cotisation: cotisationStatus(membre.cotisation_notes, null),
                           assurance: membre.assurance_valide !== undefined ? membre.assurance_valide : membre.assurance,
@@ -3000,6 +3007,10 @@ export default function TableauModulePage() {
                   heuresMin={reglages.heures_formation_min ?? 120}
                   modifiable={canSettings}
                   onChange={formation_paliers => setReglages(r => ({ ...r, formation_paliers }))}
+                  retour={reglages.formation_retour ?? RETOUR_PAR_DEFAUT}
+                  onChangeRetour={formation_retour => setReglages(r => ({ ...r, formation_retour }))}
+                  anneesMin={reglages.retour_annees_min ?? RETOUR_ANNEES_PAR_DEFAUT}
+                  onChangeAnneesMin={retour_annees_min => setReglages(r => ({ ...r, retour_annees_min }))}
                 />
 
                 <p style={{ fontSize: '12px', color: '#6b7280', marginTop: '14px' }}>

@@ -40,13 +40,21 @@ export interface TableauReglages {
   definitions_par_categorie?: Record<string, DefinitionsCategorie>
   /** Formation exigée selon l'ancienneté ; liste vide = exemption « nouveau membre » seule. */
   formation_paliers?: PalierFormation[]
+  /** Ligne « De retour » : l'exercice qui suit le retour au Tableau. */
+  formation_retour?: ExigenceFormation
+  /** Interruption minimale, en années civiles complètes, pour être « de retour ». */
+  retour_annees_min?: number
   /** Seules les colonnes de situation de la catégorie y figurent. */
   bareme?: Record<string, Partial<Record<CritereTableau, ModeCritere>>>
 }
 
-export interface PalierFormation {
+export interface PalierFormation extends ExigenceFormation {
   /** Ancienneté en années (exercice − année du N° d'ordre) à partir de laquelle la ligne vaut. */
   anciennete: number
+}
+
+/** Ce qu'exige une ligne de formation : celle d'une ancienneté, ou la ligne « De retour ». */
+export interface ExigenceFormation {
   /** Colonnes d'heures validées du bilan Forco jugées ; aucune = non applicable. */
   colonnes: string[]
   /** Minimum exigé de chacune des colonnes. */
@@ -126,6 +134,11 @@ export interface TableauSortie {
   motif_cessation: 'DISSOLUTION' | 'FUSION' | 'RADIATION' | null
   societe_absorbante: string | null
   reference_decision: string | null
+  /** Retour au Tableau : la sortie cesse de valoir à partir de cette année. */
+  date_retour?: string | null
+  reference_retour?: string | null
+  /** Années civiles complètes entre la sortie et le retour. */
+  annees_interruption?: number | null
   observation: string | null
   piece_path: string | null
   piece_nom: string | null
@@ -138,6 +151,9 @@ export interface TableauStatutActif {
   /** Ce que disait le fichier des personnes physiques en déclarant (rien pour une société). */
   actif_fichier: boolean | null
   date_effet: string
+  /** Réactivation : depuis quand le membre était inactif. */
+  inactif_depuis?: string | null
+  annees_interruption?: number | null
   motif: string
   libelle: string
   reference: string | null
@@ -224,6 +240,8 @@ export interface TableauDossier {
   formation_etat?: string | null
   /** Minimum d'heures opposable au membre, palier d'ancienneté compris. */
   formation_minimum?: number | null
+  /** De retour au Tableau après une interruption : l'année du retour. */
+  annee_retour?: number | null
   /** Conclusion de la tranche « de … à … heures » où tombe le NHV, s'il y tombe. */
   formation_tranche?: TrancheFormationAction | null
   assurance: boolean | null
@@ -439,6 +457,8 @@ export interface TableauMembreACompleter {
   formation_etat?: string | null
   /** Minimum d'heures opposable au membre, palier d'ancienneté compris. */
   formation_minimum?: number | null
+  /** De retour au Tableau après une interruption : l'année du retour. */
+  annee_retour?: number | null
   /** Conclusion de la tranche « de … à … heures » où tombe le NHV, s'il y tombe. */
   formation_tranche?: TrancheFormationAction | null
   email: string | null
@@ -551,6 +571,10 @@ export const declarerSortieMembre = (saisie: SortieSaisie) => {
   return apiRequest<TableauSortie>('POST', `${BASE}/sorties`, form)
 }
 
+/** Retour au Tableau d'un membre omis, démissionnaire ou radié ; sans date, le retour est retiré. */
+export const enregistrerRetourMembre = (sortieId: number, saisie: { date_retour: string | null; reference_retour?: string }) =>
+  apiRequest<TableauSortie>('PUT', `${BASE}/sorties/${sortieId}/retour`, saisie)
+
 /** Annule une sortie déclarée à tort : le membre est réintégré. */
 export const annulerSortieMembre = (sortieId: number) =>
   apiRequest<void>('DELETE', `${BASE}/sorties/${sortieId}`)
@@ -623,6 +647,8 @@ export interface StatutActifSaisie {
   exercice?: string
   actif: boolean
   date_effet: string
+  /** Réactivation : depuis quand le membre était inactif. */
+  inactif_depuis?: string
   motif: string
   reference?: string
   observation?: string
