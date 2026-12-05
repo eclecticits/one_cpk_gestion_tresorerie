@@ -1149,7 +1149,7 @@
   width: 100%;
   font-size: 12px;
   table-layout: fixed;
-  min-width: 1170px;
+  min-width: 1260px;
   border-collapse: separate;
   border-spacing: 0;
 }
@@ -1179,16 +1179,18 @@
   text-overflow: ellipsis;
 }
 
-.table th:nth-child(1) { width: 100px; }
-.table th:nth-child(2) { width: 80px; }
+/* N° de note, Date et Statut resserrés ; leur place va au Libellé et à la
+   Description, les deux textes libres de la ligne. */
+.table th:nth-child(1) { width: 86px; }
+.table th:nth-child(2) { width: 74px; }
 .table th:nth-child(3) { width: 90px; }
 .table th:nth-child(4) { width: 140px; }
 .table th:nth-child(5) { width: 110px; }
-.table th:nth-child(6) { width: 150px; }
-.table th:nth-child(7) { width: 100px; }
+.table th:nth-child(6) { width: 210px; }
+.table th:nth-child(7) { width: 170px; }
 .table th:nth-child(8) { width: 90px; }
 .table th:nth-child(9) { width: 80px; }
-.table th:nth-child(10) { width: 90px; }
+.table th:nth-child(10) { width: 78px; }
 /* Actions : le bouton « Compléter » en entier, plus le menu « ⋮ ». */
 .table th:nth-child(11) { width: 150px; }
 
@@ -1201,6 +1203,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   vertical-align: middle;
+}
+
+/* N°, Libellé et Description passent à la ligne au lieu d'être coupés. */
+.table td:nth-child(1),
+.table td:nth-child(6),
+.table td:nth-child(7) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  line-height: 1.35;
 }
 
 .table th:nth-child(11),
