@@ -289,6 +289,10 @@ export default function Dashboard() {
     customDateFin,
     dashboardCanal,
     dashboardCompteId,
+    // La devise du compte décide des requêtes (USD, CDF ou les deux) : elle
+    // fait partie de la clé, pour qu'un résultat ne serve jamais à un autre
+    // compte, même si la liste des comptes arrive après le premier calcul.
+    selectedAccount?.devise ?? null,
   ] as const
 
   const dashboardStatsQuery = useQuery({
@@ -296,6 +300,11 @@ export default function Dashboard() {
     enabled: !permissionsLoading,
     refetchInterval: 300_000,
     refetchOnWindowFocus: true,
+    // Revenir sur un canal ou un compte déjà affiché relance le calcul : le
+    // montant gardé en mémoire peut dater d'avant un encaissement ou une
+    // sortie. Il reste affiché le temps du rechargement, puis est remplacé.
+    staleTime: 0,
+    refetchOnMount: 'always',
     queryFn: async () => {
       const { dateDebut, dateFin } = getPeriodDates()
 
