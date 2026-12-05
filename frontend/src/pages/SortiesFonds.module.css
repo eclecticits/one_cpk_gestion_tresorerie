@@ -1316,8 +1316,10 @@
   border-spacing: 0;
 }
 
+/* La ligne des libellés de colonnes prend la couleur du thème de
+   l'organisation, titres en blanc, comme sur Validation et Réquisitions. */
 .table thead {
-  background: #ffffff;
+  background: var(--tenant-primary, #1f6b5c);
 }
 
 .table th {
@@ -1327,9 +1329,9 @@
   padding: 10px 8px;
   text-align: left;
   font-weight: 600;
-  color: #334155;
-  background: #ffffff;
-  border-bottom: 1px solid #dbe4ee;
+  color: #ffffff;
+  background: var(--tenant-primary, #1f6b5c);
+  border-bottom: 2px solid color-mix(in srgb, var(--tenant-primary, #1f6b5c) 75%, #000000);
   box-shadow: 0 8px 14px -14px rgba(15, 23, 42, 0.55);
   font-size: 11px;
   text-transform: uppercase;
@@ -1438,7 +1440,7 @@
 }
 
 .table th:last-child {
-  background: #ffffff;
+  background: var(--tenant-primary, #1f6b5c);
   z-index: 4;
 }
 

@@ -7,9 +7,7 @@ import { getBudgetPostes } from '../api/budget'
 import { listComptesBancaires } from '../api/banques'
 import { getPrintSettings } from '../api/settings'
 import { getServices } from '../api/services'
-import { scoreRequisitions } from '../api/ai'
 import { useAuth } from '../contexts/AuthContext'
-import { useOrganisationSettings } from '../contexts/OrganisationSettingsContext'
 import { useConfirm } from '../contexts/ConfirmContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { useTreeBranchReveal } from '../hooks/useTreeBranchReveal'
@@ -30,7 +28,7 @@ import type { BudgetPosteSummary } from '../types/budget'
 import type { CompteBancaire } from '../types/banque'
 import FiltresMobileToggle from '../components/FiltresMobileToggle'
 import { format, subDays } from 'date-fns'
-import { Inbox, Sparkles, CheckCircle2, ReceiptText, Clock, Search, Paperclip, Printer, Download, Send, Trash2, Eye, Pencil, X, MoreHorizontal, Loader2, Copy, RotateCcw, AlertTriangle, ArrowRightLeft, FolderKanban, Landmark } from 'lucide-react'
+import { Inbox, CheckCircle2, ReceiptText, Clock, Search, Paperclip, Printer, Download, Send, Trash2, Eye, Pencil, X, MoreHorizontal, Loader2, Copy, RotateCcw, AlertTriangle, ArrowRightLeft, FolderKanban, Landmark } from 'lucide-react'
 // jsPDF/jspdf-autotable sont lourds : on charge ../utils/pdfGenerator dynamiquement,
 // au moment de l'action (impression/téléchargement), plutôt qu'au chargement de la page.
 type PdfGeneratorModule = typeof import('../utils/pdfGenerator')
@@ -353,8 +351,6 @@ export default function Requisitions() {
   const queryClient = useQueryClient()
   const { user } = useAuth()
   const confirm = useConfirm()
-  const { settings: orgSettings } = useOrganisationSettings()
-  const aiEnabled = Boolean(orgSettings?.is_ai_enabled)
   const { hasPermission, isAdmin, loading: permissionsLoading } = usePermissions()
   const [searchParams, setSearchParams] = useSearchParams()
   const serviceParam = searchParams.get('service_id')
@@ -412,7 +408,6 @@ export default function Requisitions() {
     validateur?: { prenom: string; nom: string }
     approbateur?: { prenom: string; nom: string }
   }>({})
-  const [aiScores, setAiScores] = useState<Record<string, any>>({})
   const [filterBudgetOptions, setFilterBudgetOptions] = useState<BudgetPosteSummary[]>([])
   const [draftDossiers, setDraftDossiers] = useState<Array<{ id: string; reference: string; created_at: string; description?: string | null; status?: string }>>([])
   const [loading, setLoading] = useState(true)
@@ -1082,33 +1077,6 @@ export default function Requisitions() {
     if (devise === 'USD') return numericAmount
     if (!exchangeRate) return numericAmount
     return numericAmount / exchangeRate
-  }
-
-  const getAiBadge = (reqId: string) => {
-    if (!aiEnabled) return null
-    const score = aiScores[String(reqId)]
-    if (!score) {
-      return (
-        <span className={`${styles.aiBadge} ${styles.aiBadgeLoading}`} title="Analyse IA en cours">
-          <Sparkles size={12} />IA…
-        </span>
-      )
-    }
-
-    const levelClass =
-      score.level === 'ELEVE'
-        ? styles.aiBadgeHigh
-        : score.level === 'MOYEN'
-        ? styles.aiBadgeMedium
-        : styles.aiBadgeLow
-
-    const reasons = Array.isArray(score.reasons) ? score.reasons.join(' ') : ''
-    const tooltip = `Score ${score.risk_score}/100 • ${score.explanation}${reasons ? ` ${reasons}` : ''}`
-    return (
-      <span className={`${styles.aiBadge} ${levelClass}`} title={tooltip}>
-        <Sparkles size={12} />IA {score.risk_score}
-      </span>
-    )
   }
 
   const calculateTotalUsd = () => {
@@ -2529,34 +2497,6 @@ export default function Requisitions() {
   const allPageSelected =
     selectablePageIds.length > 0 && selectablePageIds.every((rid) => selectedIds.includes(rid))
 
-  useEffect(() => {
-    if (!aiEnabled) return
-    const ids = paginatedRequisitions.map((req) => String(req.id))
-    const missing = ids.filter((id) => id && !aiScores[id])
-    if (missing.length === 0) return
-
-    let cancelled = false
-    const loadScores = async () => {
-      try {
-        const res = await scoreRequisitions({ requisition_ids: missing })
-        if (cancelled) return
-        setAiScores((prev) => {
-          const next = { ...prev }
-          res.forEach((score) => {
-            next[String(score.requisition_id)] = score
-          })
-          return next
-        })
-      } catch (error) {
-        console.error('Error loading AI scores:', error)
-      }
-    }
-    loadScores()
-    return () => {
-      cancelled = true
-    }
-  }, [paginatedRequisitions, aiScores, aiEnabled])
-
   const clearFilters = () => {
     setSearchQuery('')
     setFilterStatut(STATUT_PAR_DEFAUT)
@@ -3818,7 +3758,6 @@ export default function Requisitions() {
                   <td className={styles.colMontant}>
                     <div>
                       <div className={styles.amountRow}>
-                        {getAiBadge(req.id)}
                         <span className={styles.amountValue}>{formatCurrency(req.montant_total)}</span>
                       </div>
                       {exchangeRate > 0 && (
@@ -4021,7 +3960,6 @@ export default function Requisitions() {
                 <div className={styles.cardBadges}>
                   {getPaymentStatusBadge(req)}
                   {getVisaBadge(req)}
-                  {getAiBadge(req.id)}
                 </div>
               </div>
 

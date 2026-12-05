@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
-import { Download, Eye, Paperclip, Sparkles, X } from 'lucide-react'
+import { Download, Eye, Paperclip, X } from 'lucide-react'
 import { apiRequest } from '../lib/apiClient'
-import { scoreRequisitions } from '../api/ai'
 import { useNotification } from '../contexts/NotificationContext'
-import { useOrganisationSettings } from '../contexts/OrganisationSettingsContext'
 import BudgetDecisionTable from '../components/BudgetDecisionTable'
 import ReimputationBudgetaire from '../components/ReimputationBudgetaire'
 import RattachementActivite from '../components/RattachementActivite'
@@ -51,8 +49,6 @@ export default function RequisitionDetail() {
   const navigate = useNavigate()
   const location = useLocation()
   const { showError } = useNotification()
-  const { settings: orgSettings } = useOrganisationSettings()
-  const aiEnabled = Boolean(orgSettings?.is_ai_enabled)
 
   // Le clic depuis la liste passe la réquisition déjà chargée : la fiche
   // s'affiche sans attendre. Au rechargement direct de l'URL, on la relit.
@@ -65,7 +61,6 @@ export default function RequisitionDetail() {
   const [chargementFiche, setChargementFiche] = useState(!requisition)
   const [chargementLignes, setChargementLignes] = useState(true)
   const [introuvable, setIntrouvable] = useState(false)
-  const [aiScore, setAiScore] = useState<any>(null)
   const [annexes, setAnnexes] = useState<Annexe[]>([])
   const [chargementAnnexes, setChargementAnnexes] = useState(true)
 
@@ -165,20 +160,6 @@ export default function RequisitionDetail() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id])
 
-  useEffect(() => {
-    if (!aiEnabled || !id) return
-    let annule = false
-    const charger = async () => {
-      try {
-        const res = await scoreRequisitions({ requisition_ids: [String(id)] })
-        if (!annule && res?.length) setAiScore(res[0])
-      } catch (error) {
-        console.error('Error loading AI score:', error)
-      }
-    }
-    charger()
-    return () => { annule = true }
-  }, [id, aiEnabled])
 
   const validations = useMemo(() => {
     if (!requisition) return { rejetee: false, autorisee: false, approuvee: false }
@@ -221,16 +202,6 @@ export default function RequisitionDetail() {
       </div>
     )
   }
-
-  const risk = aiScore?.risk_score ?? null
-  const reasons = Array.isArray(aiScore?.reasons) ? aiScore.reasons : []
-  const reasonText = reasons.length > 0 ? reasons.join(' ') : ''
-  const progressClass =
-    risk !== null && risk >= 71
-      ? styles.aiProgressHigh
-      : risk !== null && risk >= 41
-      ? styles.aiProgressMedium
-      : styles.aiProgressLow
 
   return (
     <div className={styles.page}>
@@ -293,41 +264,6 @@ export default function RequisitionDetail() {
             </div>
           </div>
         </section>
-
-        {aiEnabled && (
-          <section className={`${styles.section} ${styles.areaIa}`}>
-            <h2>Analyse de conformité IA</h2>
-            {!aiScore ? (
-              <p className={styles.aiHint}>Analyse IA en cours…</p>
-            ) : (
-              <div className={styles.aiPanel}>
-                <div className={styles.aiPanelHeader}>
-                  <span className={styles.aiPanelTitle}>Score global</span>
-                  <span className={styles.aiPanelScore}>
-                    <Sparkles size={12} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
-                    {risk}/100
-                  </span>
-                </div>
-                <div className={styles.aiProgressTrack}>
-                  <div className={`${styles.aiProgressFill} ${progressClass}`} style={{ width: `${risk}%` }} />
-                </div>
-                <div className={styles.aiPanelMeta}>
-                  <span>Échantillon : {aiScore.sample_size ?? 0}</span>
-                  {aiScore.z_score !== null && aiScore.z_score !== undefined && (
-                    <span>Écart : {Math.abs(Number(aiScore.z_score)).toFixed(1)} σ</span>
-                  )}
-                  {aiScore.duplicate_candidates > 0 && (
-                    <span>Doublons potentiels : {aiScore.duplicate_candidates}</span>
-                  )}
-                </div>
-                <div className={styles.aiPanelBody}>
-                  <p>{aiScore.explanation}</p>
-                  {reasonText && <p className={styles.aiPanelReasons}>{reasonText}</p>}
-                </div>
-              </div>
-            )}
-          </section>
-        )}
 
         <section className={`${styles.section} ${styles.areaLignes}`}>
           <h2>Lignes de dépense</h2>

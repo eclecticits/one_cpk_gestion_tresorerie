@@ -98,15 +98,11 @@
        six colonnes de montants, il défilait horizontalement dans la colonne
        étroite de droite. */
     grid-template-areas:
-      'infos   ia'
+      'infos   infos'
       'lignes  pieces'
       'reperes reperes';
     align-items: stretch;
     gap: 14px 18px;
-  }
-
-  .areaIa {
-    grid-area: ia;
   }
 
   .areaInfos {
@@ -255,83 +251,6 @@
   margin: 0;
   font-size: 13px;
   color: #64748b;
-}
-
-.aiPanel {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  background: #ffffff;
-}
-
-.aiPanelHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.aiPanelTitle {
-  font-size: 13px;
-  font-weight: 700;
-  color: #0f172a;
-}
-
-.aiPanelScore {
-  font-size: 14px;
-  font-weight: 800;
-  color: #0f172a;
-}
-
-.aiProgressTrack {
-  height: 8px;
-  border-radius: 999px;
-  background: #f1f5f9;
-  overflow: hidden;
-}
-
-.aiProgressFill {
-  height: 100%;
-  border-radius: 999px;
-  transition: width 0.4s ease;
-}
-
-.aiProgressLow {
-  background: #16a34a;
-}
-
-.aiProgressMedium {
-  background: #f97316;
-}
-
-.aiProgressHigh {
-  background: #dc2626;
-}
-
-.aiPanelMeta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  font-size: 12px;
-  color: #64748b;
-}
-
-.aiPanelBody {
-  font-size: 13px;
-  color: #334155;
-  line-height: 1.5;
-}
-
-.aiPanelBody p {
-  margin: 0;
-}
-
-.aiPanelReasons {
-  margin-top: 6px;
-  color: #475569;
 }
 
 .state {

@@ -111,6 +111,10 @@ type RequisitionItem = {
   demandeur?: { id?: string; prenom?: string | null; nom?: string | null; email?: string | null }
 }
 
+/** Prénom et nom d'une personne, « — » si personne. */
+const nomPersonne = (personne?: { prenom?: string | null; nom?: string | null } | null) =>
+  (personne ? `${personne.prenom ?? ''} ${personne.nom ?? ''}`.trim() : '') || '—'
+
 type TransportDocument = {
   id?: string
   numero_remboursement?: string | null
@@ -1290,6 +1294,9 @@ export default function DossiersExamen() {
         <div className={styles.sectionTitle}>Dossiers d'examen</div>
         <div className={styles.tableWrap}>
           <table className={styles.table}>
+            {/* Sans dossier, les titres de colonnes n'annoncent rien : seul le
+                message « Aucun dossier trouvé » reste. */}
+            {(loading || pagedDossiers.length > 0) && (
             <thead className={styles.thead}>
               <tr>
                 <th className={styles.checkboxCell}>
@@ -1308,13 +1315,14 @@ export default function DossiersExamen() {
                   />
                 </th>
                 <th>Référence</th>
-                <th>Statut</th>
+                <th className={styles.colStatut}>Statut</th>
                 <th>Réquisitions</th>
                 <th className={styles.amountHeader}>Montant total</th>
                 <th>Créé le</th>
                 <th className={styles.actionsHeader}>Actions</th>
               </tr>
             </thead>
+            )}
             <tbody>
               {loading ? (
                 <tr>
@@ -1342,7 +1350,7 @@ export default function DossiersExamen() {
                         />
                       </td>
                       <td className={styles.refCell}>{dossier.reference}</td>
-                      <td data-label="Statut">
+                      <td className={styles.colStatut} data-label="Statut">
                         <span
                           className={`${styles.badgePill} ${
                             status === 'EXAMINE'
@@ -1420,6 +1428,7 @@ export default function DossiersExamen() {
         <div className={styles.sectionTitle}>Documents individuels à examiner</div>
         <div className={styles.tableWrap}>
           <table className={styles.table}>
+            {(loading || pagedRequisitions.length > 0) && (
             <thead className={styles.thead}>
               <tr>
                 <th className={styles.checkboxCell}>
@@ -1438,22 +1447,27 @@ export default function DossiersExamen() {
                   />
                 </th>
                 <th>Référence</th>
-                <th>Type</th>
-                <th>Objet</th>
-                <th>Statut examen</th>
+                <th className={styles.colType}>Type</th>
+                <th className={styles.objetHeader}>Objet</th>
+                <th>Demandeur</th>
+                <th>Examinateur</th>
+                <th>Validation 1/2</th>
+                <th>Validation 2/2</th>
+                <th className={styles.colStatut}>Statut examen</th>
                 <th className={styles.amountHeader}>Montant</th>
                 <th>Créé le</th>
                 <th className={styles.actionsHeader}>Actions</th>
               </tr>
             </thead>
+            )}
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={8} className={styles.empty}>Chargement...</td>
+                  <td colSpan={12} className={styles.empty}>Chargement...</td>
                 </tr>
               ) : pagedRequisitions.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className={styles.empty}>Aucun document à examiner</td>
+                  <td colSpan={12} className={styles.empty}>Aucun document à examiner</td>
                 </tr>
               ) : (
                 pagedRequisitions.map((req) => {
@@ -1526,9 +1540,34 @@ export default function DossiersExamen() {
                         />
                       </td>
                       <td className={styles.refCell}>{getDocumentReference(req)}</td>
-                      <td data-label="Type">{getDocumentTypeLabel(req)}</td>
+                      <td className={styles.colType} data-label="Type">{getDocumentTypeLabel(req)}</td>
                       <td className={styles.objetCell}>{req.objet}</td>
-                      <td data-label="Statut examen">
+                      <td className={`${styles.personneCell} ${styles.personneEtroite}`} data-label="Demandeur">
+                        {nomPersonne(req.demandeur)}
+                      </td>
+                      {/* Qui a examiné la pièce : vide tant que l'examen n'est pas fait. */}
+                      <td className={`${styles.personneCell} ${styles.personneEtroite}`} data-label="Examinateur">
+                        {nomPersonne(req.examinateur)}
+                      </td>
+                      {/* Les deux validateurs, avec la date de leur décision ;
+                          « — » tant que l'étape n'est pas franchie. */}
+                      <td className={styles.personneCell} data-label="Validation 1/2">
+                        {nomPersonne(req.validateur)}
+                        {req.validateur && req.validee_le && (
+                          <span className={styles.validateurDate}>
+                            {format(new Date(req.validee_le), 'dd/MM/yyyy')}
+                          </span>
+                        )}
+                      </td>
+                      <td className={styles.personneCell} data-label="Validation 2/2">
+                        {nomPersonne(req.approbateur)}
+                        {req.approbateur && req.approuvee_le && (
+                          <span className={styles.validateurDate}>
+                            {format(new Date(req.approuvee_le), 'dd/MM/yyyy')}
+                          </span>
+                        )}
+                      </td>
+                      <td className={styles.colStatut} data-label="Statut examen">
                         <span
                           className={`${styles.badgePill} ${
                             exam === 'EXAMINE'

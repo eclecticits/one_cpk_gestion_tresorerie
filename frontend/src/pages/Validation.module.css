@@ -336,11 +336,13 @@
   scrollbar-gutter: stable;
 }
 
+/* Les titres restent visibles au défilement ; leur fond doit être opaque,
+   et c'est celui du thème (voir `.table thead`). */
 .tableContainer .table thead th {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: #f1f5f9;
+  background: var(--tenant-primary, #1f6b5c);
 }
 
 @media (max-width: 900px) {
@@ -354,14 +356,16 @@
 .table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 980px;
+  min-width: 1410px;
   table-layout: fixed;
   font-size: 0.85rem;
 }
 
+/* La ligne des libellés de colonnes prend la couleur du thème de
+   l'organisation (Paramètres) ; elle se détache des réquisitions dessous. */
 .table thead {
-  background: #f1f5f9;
-  border-bottom: 2px solid #e2e8f0;
+  background: var(--tenant-primary, #1f6b5c);
+  border-bottom: 2px solid color-mix(in srgb, var(--tenant-primary, #1f6b5c) 75%, #000000);
 }
 
 .table th {
@@ -369,9 +373,40 @@
   text-align: left;
   font-size: 11px;
   font-weight: 700;
-  color: #475569;
+  color: #ffffff;
   text-transform: uppercase;
   letter-spacing: 0.4px;
+}
+
+/* `.table th` aligne à gauche et l'emporte sur `.colMontant` : le titre doit
+   suivre les montants, à droite. */
+.table th.colMontant,
+.table th.colActions {
+  text-align: right;
+}
+
+/* Type et Statut : colonnes resserrées, pastilles plus petites ; un libellé
+   long (« Attente signature commission ») passe à la ligne dans sa pastille. */
+.table td.colType,
+.table td.colStatut {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.table td.colType .badge,
+.table td.colStatut .badge {
+  padding: 1px 6px;
+  font-size: 10px;
+  line-height: 1.3;
+  white-space: normal;
+  text-align: center;
+}
+
+.validateurDate {
+  display: block;
+  margin-top: 2px;
+  color: #64748b;
+  font-size: 11px;
 }
 
 .table tbody tr {
@@ -400,20 +435,19 @@
    son contenu (une date « 06/09/2026 14:30 » en 11 px tient dans 104,
    un badge « Op. banc. » dans 92). */
 .colNumero { width: 112px; }
-.colType { width: 92px; text-align: center; }
-.colObjet { width: 220px; }
-.colDemandeur { width: 150px; }
+.colType { width: 74px; text-align: center; }
+.colObjet { width: 320px; }
+/* Demandeur, Examinateur : un nom tient sur deux lignes, en 12 px. */
+.colDemandeur { width: 118px; font-size: 12px; }
+.colExaminateur { width: 118px; font-size: 12px; }
+.colValidateur { width: 140px; }
 .colMontant {
   width: 132px;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-/* Quand le scoring IA est actif, la cellule porte le montant ET sa
-   pastille : a 132 px le montant se faisait tronquer par une pastille en
-   flex-shrink: 0. La classe n'est posee que si l'organisation a l'IA. */
-.tableWithAi .colMontant { width: 168px; }
 .colModePaiement { width: 92px; }
-.colStatut { width: 118px; }
+.colStatut { width: 100px; }
 .colDate { width: 104px; font-size: 11px; }
 /* Un seul declencheur dans la cellule, consultation comprise : la largeur
    n'est plus dictee que par l'en-tete. « ACTIONS » en 11px gras majuscule
@@ -431,7 +465,7 @@
 }
 
 .table th.colActions {
-  background: #f1f5f9;
+  background: var(--tenant-primary, #1f6b5c);
 }
 
 /* row-reverse : le montant reste colle au bord droit de la colonne (donc
@@ -450,78 +484,6 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-}
-
-.aiBadgeWrapper {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.aiBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 6px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  border: 1px solid transparent;
-  background: #f1f5f9;
-  color: #475569;
-  cursor: pointer;
-}
-
-.aiBadgeLow {
-  background: #ecfdf3;
-  color: #166534;
-  border-color: #86efac;
-}
-
-.aiBadgeMedium {
-  background: #fff7ed;
-  color: #9a3412;
-  border-color: #fdba74;
-}
-
-/* Pas de clignotement : sur un ecran de controle consulte toute la
-   journee, une pastille qui pulse attire l'oeil loin des montants. */
-.aiBadgeHigh {
-  background: #fef2f2;
-  color: #b91c1c;
-  border-color: #fca5a5;
-}
-
-.aiBadgeLoading {
-  background: #f1f5f9;
-  color: #64748b;
-  border-color: #e2e8f0;
-}
-
-.aiPopover {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  width: 260px;
-  background: white;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  box-shadow: 0 12px 24px rgba(15, 23, 42, 0.12);
-  padding: 10px 12px;
-  z-index: 20;
-}
-
-.aiPopoverTitle {
-  font-size: 12px;
-  font-weight: 700;
-  color: #0f172a;
-  margin-bottom: 6px;
-}
-
-.aiPopoverBody {
-  font-size: 12px;
-  color: #475569;
-  line-height: 1.4;
 }
 
 .badge {
@@ -592,6 +554,19 @@
   border: none;
   padding: 0;
   border-radius: 0;
+}
+
+/* La référence, l'objet et les noms peuvent être longs : ils passent à la ligne
+   plutôt que d'être coupés par « … ». */
+.table td.colNumero,
+.table td.colObjet,
+.table td.colDemandeur,
+.table td.colExaminateur,
+.table td.colValidateur {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  line-height: 1.35;
 }
 
 .table td.colActions {

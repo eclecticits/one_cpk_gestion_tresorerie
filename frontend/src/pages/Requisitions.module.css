@@ -1612,42 +1612,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.aiBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 500;
-  border: 1px solid transparent;
-  white-space: nowrap;
-}
-
-.aiBadgeLow {
-  background: #ecfdf3;
-  color: #166534;
-  border-color: #86efac;
-}
-
-.aiBadgeMedium {
-  background: #fff7ed;
-  color: #9a3412;
-  border-color: #fdba74;
-}
-
-.aiBadgeHigh {
-  background: #fef2f2;
-  color: #b91c1c;
-  border-color: #fca5a5;
-}
-
-.aiBadgeLoading {
-  background: #f1f5f9;
-  color: #64748b;
-  border-color: #e2e8f0;
-}
-
 .exportExcel {
   background: #ffffff;
   color: #15803d;
@@ -1763,8 +1727,10 @@
   border-spacing: 0;
 }
 
+/* La ligne des libellés de colonnes prend la couleur du thème de
+   l'organisation (Paramètres), comme sur la page Validation. */
 .table thead {
-  background: #ffffff;
+  background: var(--tenant-primary, #1f6b5c);
 }
 
 .table th {
@@ -1774,9 +1740,9 @@
   padding: 7px 8px;
   text-align: left;
   font-weight: 600;
-  color: #334155;
-  background: #ffffff;
-  border-bottom: 1px solid #dbe4ee;
+  color: #ffffff;
+  background: var(--tenant-primary, #1f6b5c);
+  border-bottom: 2px solid color-mix(in srgb, var(--tenant-primary, #1f6b5c) 75%, #000000);
   box-shadow: 0 8px 14px -14px rgba(15, 23, 42, 0.55);
   font-size: 11px;
   text-transform: uppercase;
@@ -1787,7 +1753,7 @@
 }
 
 /* Largeurs calées sur le contenu réel : un numéro tient en 120 px, une date
-   en 100 px, un montant + son badge en 150 px. Les 104 px repris à la colonne
+   en 100 px, un montant (USD et son équivalent CDF) en 150 px. Les 104 px repris à la colonne
    Actions (menu « … ») vont à l'objet et au service, les deux colonnes qui
    étaient tronquées. */
 .colSelect { width: 42px; text-align: center; }
@@ -1815,8 +1781,15 @@
 }
 
 .table th.colActions {
-  background: #ffffff;
+  background: var(--tenant-primary, #1f6b5c);
   z-index: 4;
+}
+
+/* `.table th` aligne à gauche et l'emporte sur `.colMontant` / `.colActions` :
+   le titre doit suivre le contenu de sa colonne, à droite. */
+.table th.colMontant,
+.table th.colActions {
+  text-align: right;
 }
 
 .table td {
@@ -1912,7 +1885,7 @@
   justify-content: center;
   height: 36px;
   padding: 0 14px;
-  background: #0b5d43;
+  background: var(--tenant-primary, #1f6b5c);
   color: #fff;
   border: 1px solid #0b5d43;
   border-radius: 6px;
@@ -1949,6 +1922,16 @@
   font-size: 11.5px;
   font-weight: 600;
   color: #1e293b;
+}
+
+/* L'objet et le numéro peuvent être longs : ils passent à la ligne plutôt
+   que d'être coupés. */
+.table td.colObjet,
+.table td.colNumero {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  line-height: 1.35;
 }
 
 .table td.colMontant {
@@ -2259,10 +2242,12 @@
   text-align: left;
 }
 
+/* Même ligne de libellés que la liste : couleur du thème, titres en blanc. */
 .dossierTable th {
   font-size: 11px;
   text-transform: uppercase;
-  color: #64748b;
+  color: #ffffff;
+  background: var(--tenant-primary, #1f6b5c);
   letter-spacing: 0.4px;
 }
 
@@ -2880,12 +2865,12 @@
 }
 
 .sortableHeader:hover {
-  background: #f1f5f9;
-  color: #0d9488;
+  background: color-mix(in srgb, var(--tenant-primary, #1f6b5c) 85%, #ffffff);
+  color: #ffffff;
 }
 
 .sortIcon {
-  color: #0d9488;
+  color: color-mix(in srgb, #ffffff 75%, transparent);
   font-size: 11px;
   margin-left: 4px;
 }

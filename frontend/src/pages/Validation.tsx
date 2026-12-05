@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Sparkles, Search, Printer, Download, Eye, Check, ShieldCheck, Ban, Lock, Banknote, Smartphone, CreditCard, Landmark, Loader2, X, ChevronDown } from 'lucide-react'
+import { Search, Printer, Download, Eye, Check, ShieldCheck, Ban, Lock, Banknote, Smartphone, CreditCard, Landmark, Loader2, X, ChevronDown } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
-import { useOrganisationSettings } from '../contexts/OrganisationSettingsContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { apiRequest, apiRequestWithTotal, ApiError } from '../lib/apiClient'
-import { scoreRequisitions } from '../api/ai'
 import { useNotification } from '../contexts/NotificationContext'
 import { differenceInHours, format, subDays } from 'date-fns'
 import { formatAmount, toNumber } from '../utils/amount'
@@ -129,14 +127,9 @@ interface Participant {
 export default function Validation() {
   const navigate = useNavigate()
   const { user } = useAuth()
-  const { settings: orgSettings } = useOrganisationSettings()
-  const aiEnabled = Boolean(orgSettings?.is_ai_enabled)
   const { hasPermission, loading: permissionsLoading } = usePermissions()
   const { showSuccess, showError } = useNotification()
   const [requisitions, setRequisitions] = useState<any[]>([])
-  const [aiScores, setAiScores] = useState<Record<string, any>>({})
-  const [aiPopoverId, setAiPopoverId] = useState<string | null>(null)
-  const aiCacheRef = useRef<Record<string, any>>({})
   const [loading, setLoading] = useState(true)
   const [filterType, setFilterType] = useState<string>('all')
   // La page s'ouvre sur tous les statuts, bornée aux 7 derniers jours
@@ -241,10 +234,6 @@ export default function Validation() {
   useEffect(() => {
     setPageIndex(0)
   }, [filterType, filterStatus, dateDebut, dateFin, pageSize])
-
-  useEffect(() => {
-    setAiPopoverId(null)
-  }, [filterType, searchQuery])
 
   const loadRequisitions = async () => {
     setLoading(true)
@@ -662,11 +651,6 @@ export default function Validation() {
     return req?.numero_requisition || '-'
   }
 
-  const filteredIds = useMemo(
-    () => filteredRequisitions.map((req) => String(req.id)).filter(Boolean),
-    [filteredRequisitions]
-  )
-
   const selectedRemboursementBudgetSummary = useMemo(
     () => buildBudgetDecisionSummary(selectedRemboursementBudgetLines, selectedRemboursementDetails?.montant_total),
     [selectedRemboursementBudgetLines, selectedRemboursementDetails]
@@ -690,94 +674,6 @@ export default function Validation() {
     })
     return map
   }, [dossiers])
-
-  useEffect(() => {
-    if (!aiEnabled) return
-    if (!canValidate || filteredIds.length === 0) return
-    const missing = filteredIds.filter((id) => id && !aiCacheRef.current[id])
-    if (missing.length === 0) return
-
-    let cancelled = false
-    const loadScores = async () => {
-      try {
-        const res = await scoreRequisitions({ requisition_ids: missing })
-        if (cancelled) return
-        const next = { ...aiCacheRef.current }
-        res.forEach((score) => {
-          next[String(score.requisition_id)] = score
-        })
-        aiCacheRef.current = next
-        setAiScores(next)
-      } catch (error) {
-        console.error('Error loading AI scores:', error)
-      }
-    }
-    loadScores()
-    return () => {
-      cancelled = true
-    }
-  }, [filteredIds, canValidate, aiEnabled])
-
-  const getAiBadge = (reqId: string) => {
-    if (!aiEnabled) return null
-    const score = aiScores[String(reqId)]
-    if (!score) {
-      return (
-        <span className={`${styles.aiBadge} ${styles.aiBadgeLoading}`} title="Analyse IA en cours">
-          <Sparkles size={12} />IA…
-        </span>
-      )
-    }
-
-    const levelClass =
-      score.risk_score >= 71
-        ? styles.aiBadgeHigh
-        : score.risk_score >= 41
-        ? styles.aiBadgeMedium
-        : styles.aiBadgeLow
-
-    const baseLines = [
-      `Score ${score.risk_score}/100`,
-      `Basé sur ${score.sample_size ?? 0} réquisition(s) comparables`,
-    ]
-    if (score.mean_amount) {
-      baseLines.push(`Moyenne: ${formatCurrency(score.mean_amount)}`)
-    }
-    if (score.z_score !== null && score.z_score !== undefined) {
-      baseLines.push(`Écart: ${Math.abs(Number(score.z_score)).toFixed(1)} écarts-types`)
-    }
-    const reasonText = Array.isArray(score.reasons) && score.reasons.length > 0 ? score.reasons.join(' ') : ''
-    const body = `${baseLines.join(' • ')}${reasonText ? ` • ${reasonText}` : ''}`
-
-    return (
-      <span className={styles.aiBadgeWrapper}>
-        <button
-          type="button"
-          className={`${styles.aiBadge} ${levelClass}`}
-          onClick={(e) => {
-            e.stopPropagation()
-            setAiPopoverId((prev) => (prev === reqId ? null : reqId))
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault()
-              setAiPopoverId((prev) => (prev === reqId ? null : reqId))
-            }
-          }}
-          aria-expanded={aiPopoverId === reqId}
-          title={body}
-        >
-          <Sparkles size={12} />IA {score.risk_score}
-        </button>
-        {aiPopoverId === reqId && (
-          <div className={styles.aiPopover} role="dialog">
-            <div className={styles.aiPopoverTitle}>Scoring IA</div>
-            <div className={styles.aiPopoverBody}>{body}</div>
-          </div>
-        )}
-      </span>
-    )
-  }
 
   if (permissionsLoading) {
     return <div className={styles.loading}>Chargement...</div>
@@ -983,6 +879,9 @@ export default function Validation() {
         className={`${styles.tableContainer} ${styles.dossierTableContainer} ${dossiersMobileOuverts ? styles.dossierTableOpen : ''}`}
       >
         <table className={styles.table}>
+          {/* Sans dossier, les titres de colonnes n'annoncent rien : seul le
+              message « Aucun dossier » reste. */}
+          {(dossiersLoading || filteredDossiers.length > 0) && (
           <thead>
             <tr>
               <th className={styles.colDossierRef}>Référence</th>
@@ -993,6 +892,7 @@ export default function Validation() {
               <th className={styles.colActions}>Actions</th>
             </tr>
           </thead>
+          )}
           <tbody>
             {dossiersLoading ? (
               <tr>
@@ -1048,13 +948,16 @@ export default function Validation() {
         <div className={styles.tableContainer}>
           {/* La colonne Montant s'elargit quand le scoring IA est actif :
               la pastille partage la cellule avec le montant. */}
-          <table className={`${styles.table} ${aiEnabled ? styles.tableWithAi : ''}`}>
+          <table className={styles.table}>
             <thead>
               <tr>
                 <th className={styles.colNumero}>Référence</th>
                 <th className={styles.colType}>Type</th>
                 <th className={styles.colObjet}>Objet</th>
                 <th className={styles.colDemandeur}>Demandeur</th>
+                <th className={styles.colExaminateur}>Examinateur</th>
+                <th className={styles.colValidateur}>Validation 1/2</th>
+                <th className={styles.colValidateur}>Validation 2/2</th>
                 <th className={styles.colMontant}>Montant</th>
                 <th className={styles.colModePaiement}>Mode paiement</th>
                 <th className={styles.colStatut}>Statut</th>
@@ -1183,10 +1086,41 @@ export default function Validation() {
                     <td className={styles.colType}>{getTypeBadge(req.type_requisition)}</td>
                     <td className={styles.colObjet} title={req.objet}>{req.objet}</td>
                     <td className={styles.colDemandeur}>{req.demandeur ? `${req.demandeur.prenom} ${req.demandeur.nom}` : 'N/A'}</td>
+                    {/* Qui a examiné la pièce : vide tant que l'examen n'est pas fait. */}
+                    <td className={styles.colExaminateur}>
+                      {(req as any).examinateur
+                        ? `${(req as any).examinateur.prenom ?? ''} ${(req as any).examinateur.nom ?? ''}`.trim() || '—'
+                        : '—'}
+                    </td>
+                    {/* Les deux validateurs, avec la date de leur décision ; « — »
+                        tant que l'étape n'est pas franchie. */}
+                    <td className={styles.colValidateur}>
+                      {(req as any).validateur ? (
+                        <>
+                          {`${(req as any).validateur.prenom ?? ''} ${(req as any).validateur.nom ?? ''}`.trim() || '—'}
+                          {(req as any).validee_le && (
+                            <span className={styles.validateurDate}>
+                              {format(new Date((req as any).validee_le), 'dd/MM/yyyy')}
+                            </span>
+                          )}
+                        </>
+                      ) : '—'}
+                    </td>
+                    <td className={styles.colValidateur}>
+                      {(req as any).approbateur ? (
+                        <>
+                          {`${(req as any).approbateur.prenom ?? ''} ${(req as any).approbateur.nom ?? ''}`.trim() || '—'}
+                          {(req as any).approuvee_le && (
+                            <span className={styles.validateurDate}>
+                              {format(new Date((req as any).approuvee_le), 'dd/MM/yyyy')}
+                            </span>
+                          )}
+                        </>
+                      ) : '—'}
+                    </td>
                     <td className={styles.colMontant}>
                       <div className={styles.amountRow}>
                         <strong>${formatAmount(req.montant_total)}</strong>
-                        {getAiBadge(req.id)}
                       </div>
                     </td>
                     <td className={styles.colModePaiement}>
@@ -1307,7 +1241,6 @@ export default function Validation() {
                 <div className={styles.cardBody}>
                   <div className={styles.cardAmountRow}>
                     <div className={styles.cardAmount}>{formatAmount(req.montant_total)}</div>
-                    {getAiBadge(req.id)}
                   </div>
                   <div className={styles.cardGrid}>
                     <div>
