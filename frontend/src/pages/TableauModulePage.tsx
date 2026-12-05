@@ -7,6 +7,7 @@ import RowActionsMenu, { type ActionLigne } from '../components/RowActionsMenu'
 import DeliberationMembreModal, { type MembreDeliberation } from '../components/DeliberationMembreModal'
 import DeliberationLotModal from '../components/DeliberationLotModal'
 import StatutActifModal, { type MembreStatutActif } from '../components/StatutActifModal'
+import CorrectionMembreModal, { type MembreCorrection } from '../components/CorrectionMembreModal'
 import ReleveSituationModal, { type MembreReleve } from '../components/ReleveSituationModal'
 import RelevesLotModal from '../components/RelevesLotModal'
 import ImportsParSource from '../components/ImportsParSource'
@@ -34,6 +35,7 @@ import {
   type TableauSortie,
   type TableauDeliberation,
   type TableauStatutActif,
+  type TableauCorrectionChamp,
   runTableauAnalyseBase,
   getTableauStats,
   FILTRE_STATS_DEFAUT,
@@ -862,6 +864,7 @@ export default function TableauModulePage() {
   const [sortieMembre, setSortieMembre] = useState<MembreSortie | null>(null)
   const [deliberationMembre, setDeliberationMembre] = useState<MembreDeliberation | null>(null)
   const [statutActifMembre, setStatutActifMembre] = useState<MembreStatutActif | null>(null)
+  const [correctionMembre, setCorrectionMembre] = useState<MembreCorrection | null>(null)
   const [releveMembre, setReleveMembre] = useState<MembreReleve | null>(null)
   const [derniersReleves, setDerniersReleves] = useState<Record<string, TableauDernierReleve>>({})
   const [relevesRefresh, setRelevesRefresh] = useState(0)
@@ -1481,6 +1484,15 @@ export default function TableauModulePage() {
     const items: ActionLigne[] = []
     if (dossier && canCorrect) {
       items.push({ cle: 'corriger', libelle: 'Corriger le dossier', icone: <Pencil size={15} />, onSelect: () => openCorrection(dossier) })
+    } else if (canCorrect) {
+      items.push({
+        cle: 'modifier',
+        libelle: 'Modifier les informations',
+        icone: <Pencil size={15} />,
+        onSelect: () => setCorrectionMembre(designation),
+        disabled: !numero,
+        description: sansNumero ?? "Nom, contacts, catégorie… sauf le N° d'ordre",
+      })
     }
     if (canNotify && !membre.sortie) {
       items.push({
@@ -1574,8 +1586,16 @@ export default function TableauModulePage() {
     conclusion: React.ReactNode
     date_situation: string | null | undefined
     source_file_name: string | null | undefined
+    corrections?: Record<string, TableauCorrectionChamp>
     action: React.ReactNode
   }): Record<ColonneBase, React.ReactNode> => {
+    // Valeur corrigée à la main : signalée sous la valeur, le détail au survol.
+    const corrige = (champ: string) => {
+      const correction = ligne.corrections?.[champ]
+      if (!correction?.applique) return null
+      const detail = `Corrigé le ${new Date(correction.le).toLocaleDateString('fr-FR')}${correction.par ? ` par ${correction.par}` : ''} : ${correction.motif}\nFichier : ${correction.valeur_fichier || 'vide'}`
+      return <span title={detail} style={{ display: 'block', fontSize: '11px', color: '#1f6b5c' }}>corrigé</span>
+    }
     const aCompleter = <span style={{ color: '#b91c1c' }}>à compléter</span>
     const sansObjet = nhvSansObjet(ligne.categorie, ligne.anciennete)
     const minimumNhv = ligne.formation_minimum ?? nhvMinimumDe(ligne.categorie)
@@ -1594,13 +1614,14 @@ export default function TableauModulePage() {
       nom: (
         <td style={baseTdStyle}>
           {ligne.nom ? nomComplet(ligne.nom, ligne.prenom) : aCompleter}
+          {corrige('nom')}
           {signale && <div style={{ color: '#991b1b', fontSize: '12px' }}>{ligne.signalements!.join(' ; ')}</div>}
         </td>
       ),
       conseil: <td style={baseTdStyle}>{ligne.organisation}</td>,
-      categorie: <td style={baseTdStyle}>{ligne.categorie}</td>,
-      province: <td style={baseTdStyle}>{ligne.province || '—'}</td>,
-      sexe: <td style={baseTdStyle}>{ligne.sexe || '—'}</td>,
+      categorie: <td style={baseTdStyle}>{ligne.categorie}{corrige('categorie')}</td>,
+      province: <td style={baseTdStyle}>{ligne.province || '—'}{corrige('province')}</td>,
+      sexe: <td style={baseTdStyle}>{ligne.sexe || '—'}{corrige('sexe')}</td>,
       actif: (
         <td style={baseTdStyle} title={ligne.statut_actif?.libelle}>
           {booleanStatus(ligne.actif)}
@@ -1610,14 +1631,15 @@ export default function TableauModulePage() {
       telephone: (
         <td style={{ ...baseTdStyle, whiteSpace: 'nowrap' }}>
           {ligne.telephone ? <a href={`tel:${ligne.telephone.replace(/[^\d+]/g, '')}`}>{ligne.telephone}</a> : '—'}
+          {corrige('telephone')}
         </td>
       ),
-      email: <td style={baseTdStyle}>{ligne.email ? <a href={`mailto:${ligne.email}`}>{ligne.email}</a> : '—'}</td>,
-      cabinet: <td style={baseTdStyle}>{ligne.cabinet || '—'}</td>,
-      nif: <td style={{ ...baseTdStyle, whiteSpace: 'nowrap' }}>{ligne.nif || '—'}</td>,
+      email: <td style={baseTdStyle}>{ligne.email ? <a href={`mailto:${ligne.email}`}>{ligne.email}</a> : '—'}{corrige('email')}</td>,
+      cabinet: <td style={baseTdStyle}>{ligne.cabinet || '—'}{corrige('cabinet')}</td>,
+      nif: <td style={{ ...baseTdStyle, whiteSpace: 'nowrap' }}>{ligne.nif || '—'}{corrige('nif')}</td>,
       chiffre_affaires: <td style={baseTdStyle}>{ligne.chiffre_affaires}</td>,
-      raison_sociale: <td style={baseTdStyle}>{ligne.raison_sociale || '—'}</td>,
-      associe_gerant: <td style={baseTdStyle}>{ligne.associe_gerant || '—'}</td>,
+      raison_sociale: <td style={baseTdStyle}>{ligne.raison_sociale || '—'}{corrige('raison_sociale')}</td>,
+      associe_gerant: <td style={baseTdStyle}>{ligne.associe_gerant || '—'}{corrige('associe_gerant')}</td>,
       anciennete: (
         <td style={baseTdStyle}>
           {ligne.anciennete || '—'}
@@ -2236,6 +2258,7 @@ export default function TableauModulePage() {
                             : <span style={{ color: '#92400e', fontWeight: 600 }}>À compléter</span>,
                           date_situation: membre.date_situation,
                           source_file_name: membre.source_file_name,
+                          corrections: membre.corrections,
                           action: celluleActions(membre),
                         })
                         return (
@@ -3069,6 +3092,18 @@ export default function TableauModulePage() {
           exercice={base?.exercice || undefined}
           onClose={() => setReleveMembre(null)}
           onSent={rafraichirReleves}
+        />
+      )}
+
+      {correctionMembre && (
+        <CorrectionMembreModal
+          membre={correctionMembre}
+          exercice={base?.exercice || undefined}
+          onClose={() => setCorrectionMembre(null)}
+          onSaved={() => {
+            setCorrectionMembre(null)
+            setBaseRefresh(valeur => valeur + 1)
+          }}
         />
       )}
 

@@ -357,6 +357,18 @@ class TableauPVCreate(BaseModel):
     instructions: str | None = None
 
 
+class TableauCorrectionChampOut(BaseModel):
+    """Correction à la main d'un champ ; `applique` est faux quand un fichier plus récent l'a remplacée."""
+    id: int
+    valeur: str | None = None
+    valeur_fichier: Any = None
+    valeur_fichier_a_la_correction: str | None = None
+    motif: str
+    par: str | None = None
+    le: datetime
+    applique: bool
+
+
 class TableauMembreACompleterOut(BaseModel):
     """Membre connu par un fichier personnes physiques ou morales, encore sans dossier."""
     id: str
@@ -396,6 +408,8 @@ class TableauMembreACompleterOut(BaseModel):
     sortie: TableauSortieOut | None = None
     deliberation: TableauDeliberationOut | None = None
     statut_actif: TableauStatutActifOut | None = None
+    #: Champ → correction à la main en vigueur (voir `corrections.payload_corrections`).
+    corrections: dict[str, TableauCorrectionChampOut] = Field(default_factory=dict)
 
 
 class TableauBaseOut(BaseModel):

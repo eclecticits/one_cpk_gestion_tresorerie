@@ -714,6 +714,45 @@ class TableauStatutActif(Base):
     motif_annulation: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class TableauCorrectionMembre(Base):
+    """Information d'un membre corrigée à la main : nom, contacts, catégorie…
+
+    Les membres viennent des fichiers des personnes physiques et morales :
+    corriger la ligne du fichier serait perdu au réimport suivant. La correction
+    tient au membre (conseil + n° d'ordre) et au champ, vaut pour tous les
+    exercices, et s'applique à la lecture. Un fichier dont la date de situation
+    est postérieure à la correction la remplace, sauf s'il laisse le champ vide.
+    Le n° d'ordre ne se corrige pas ici. Une seule est en vigueur par champ.
+    """
+
+    __tablename__ = "tableau_corrections_membres"
+    __table_args__ = (
+        CheckConstraint("personne IN ('PP', 'PM')", name="ck_tableau_correction_personne"),
+        Index("ix_tableau_corrections_membre", "organisation_id", "numero_ordre"),
+        Index(
+            "uq_tableau_correction_en_vigueur", "organisation_id", "numero_ordre", "champ",
+            unique=True, postgresql_where=text("annule_le IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    organisation_id: Mapped[int] = mapped_column(Integer, ForeignKey("organisations.id", ondelete="RESTRICT"), nullable=False, index=True)
+    # N° d'ordre normalisé (majuscules, sans espaces), comme `_norm_numero_ordre`.
+    numero_ordre: Mapped[str] = mapped_column(String(50), nullable=False)
+    personne: Mapped[str] = mapped_column(String(2), nullable=False)
+    champ: Mapped[str] = mapped_column(String(30), nullable=False)
+    #: None : le champ est effacé.
+    valeur: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Ce que disait le fichier au moment de corriger.
+    valeur_fichier: Mapped[str | None] = mapped_column(Text, nullable=True)
+    motif: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    annule_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    annule_par: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    motif_annulation: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class TableauReleve(Base):
     """Un relevé de situation envoyé à un membre, sur un canal.
 

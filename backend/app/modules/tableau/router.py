@@ -70,6 +70,7 @@ from .service import (
 from .actualisation_service import get_current_tableau_actualisation
 from .import_lignes import lignes_import
 from .sorties import annuler_sortie, declarer_sortie, enregistrer_retour, sortie_payload
+from . import corrections as corrections_service
 from . import deliberations as deliberations_service
 from . import statuts_actifs as statuts_actifs_service
 from . import releves as releves_service
@@ -778,6 +779,63 @@ async def annuler_statut_actif(
     tenant_id: int = Depends(get_current_tenant_id),
 ) -> Response:
     await statuts_actifs_service.annuler(db, user, tenant_id, declaration_id, payload.motif)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+class TableauCorrectionMembreIn(BaseModel):
+    numero_ordre: str = Field(..., min_length=1, max_length=50)
+    exercice: str | None = Field(default=None, max_length=20)
+    #: Champ → nouvelle valeur ; null ou vide efface le champ.
+    changes: dict[str, str | None] = Field(default_factory=dict)
+    motif: str = Field(..., min_length=3, max_length=2000)
+
+
+@router.get(
+    "/membres/corrections",
+    summary="Informations d'un membre : ce qui est retenu, ce que disent ses fichiers, les corrections",
+    dependencies=[Depends(has_permission("tableau.correct"))],
+)
+async def corrections_du_membre(
+    numero_ordre: str = Query(..., min_length=1, max_length=50),
+    exercice: str | None = Query(default=None, max_length=20),
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+) -> dict[str, Any]:
+    membre = await corrections_service.situation_du_membre(db, tenant_id, exercice, numero_ordre)
+    return {**membre, "historique": await corrections_service.historique(db, tenant_id, numero_ordre)}
+
+
+@router.post(
+    "/membres/corrections",
+    summary="Corriger les informations d'un membre (sauf le n° d'ordre) : vaut pour tous les exercices",
+    dependencies=[Depends(has_permission("tableau.correct"))],
+)
+async def corriger_membre(
+    payload: TableauCorrectionMembreIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant_id),
+) -> dict[str, Any]:
+    # Valeurs retenues et valeurs des fichiers relues dans la Base, jamais prises du client.
+    membre = await corrections_service.situation_du_membre(db, tenant_id, payload.exercice, payload.numero_ordre)
+    return await corrections_service.corriger(db, user, tenant_id, membre=membre, changes=payload.changes, motif=payload.motif)
+
+
+@router.post(
+    "/membres/corrections/{correction_id}/annulation",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="Annuler une correction : la valeur du fichier revient",
+    dependencies=[Depends(has_permission("tableau.correct"))],
+)
+async def annuler_correction_membre(
+    correction_id: int,
+    payload: TableauRevocationIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant_id),
+) -> Response:
+    await corrections_service.annuler(db, user, tenant_id, correction_id, payload.motif)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

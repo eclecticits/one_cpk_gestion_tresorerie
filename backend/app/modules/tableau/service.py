@@ -20,6 +20,7 @@ from sqlalchemy.orm.attributes import flag_modified, set_committed_value
 
 from app.models.user import User
 from app.models.organisation import Organisation
+from . import corrections as corrections_service
 from . import deliberations as deliberations_service
 from . import statuts_actifs as statuts_actifs_service
 from . import verdict as verdict_engine
@@ -2065,6 +2066,11 @@ async def get_base_tableau(
         dossier.annee_retour = (reglages_dossier or verdict_engine.TableauReglages()).annee_retour(dossier.numero_ordre, annee_exercice)
     await _conclure_dossiers(dossiers)
     membres_a_completer: list[dict[str, Any]] = []
+    corrections_par_membre = await corrections_service.en_vigueur_par_membre(db, {
+        (ligne.organisation_id, cle)
+        for ligne in lignes_a_completer
+        if (cle := _norm_numero_ordre(ligne.numero_ordre))
+    })
     for ligne in lignes_a_completer:
         membre = {
             "id": f"{ligne.genre}-{ligne.id}",
@@ -2095,6 +2101,9 @@ async def get_base_tableau(
                 str(erreur.get("message")) for erreur in (ligne.erreurs or []) if erreur.get("message")
             )),
         }
+        membre["corrections"] = corrections_service.payload_corrections(
+            ligne, corrections_par_membre.get((ligne.organisation_id, _norm_numero_ordre(ligne.numero_ordre) or ""), []),
+        )
         membre["sortie"] = _sortie(ligne.organisation_id, ligne.numero_ordre)
         membre["statut_actif"] = statuts_actifs_service.statut_payload(
             statuts_declares.get((ligne.organisation_id, _norm_numero_ordre(ligne.numero_ordre) or "")),

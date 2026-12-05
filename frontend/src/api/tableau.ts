@@ -476,6 +476,20 @@ export interface TableauMembreACompleter {
   sortie?: TableauSortie | null
   deliberation?: TableauDeliberation | null
   statut_actif?: TableauStatutActif | null
+  /** Champ → correction à la main en vigueur. */
+  corrections?: Record<string, TableauCorrectionChamp>
+}
+
+/** Correction à la main d'un champ ; `applique` est faux quand un fichier plus récent l'a remplacée. */
+export interface TableauCorrectionChamp {
+  id: number
+  valeur: string | null
+  valeur_fichier: string | null
+  valeur_fichier_a_la_correction: string | null
+  motif: string
+  par: string | null
+  le: string
+  applique: boolean
 }
 
 export interface TableauBase {
@@ -669,6 +683,50 @@ export const declarerStatutActif = (saisie: StatutActifSaisie) => {
 /** Annule la déclaration : le fichier fait de nouveau foi (une société redevient active). */
 export const annulerStatutActif = (declarationId: number, motif: string) =>
   apiRequest<void>('POST', `${BASE}/statuts-actifs/${declarationId}/annulation`, { motif })
+
+/** Informations d'un membre : valeurs retenues, valeurs de ses fichiers, corrections. */
+export interface TableauSituationCorrections {
+  exercice: string
+  numero_ordre: string
+  personne: 'PP' | 'PM'
+  champs: Array<{ champ: string; libelle: string }>
+  categories: string[]
+  valeurs: Record<string, string | null>
+  valeurs_fichier: Record<string, string | null>
+  corrections: Record<string, TableauCorrectionChamp>
+  date_situation: string | null
+  source_file_name: string | null
+  historique: Array<{
+    id: number
+    champ: string
+    libelle: string
+    valeur: string | null
+    valeur_fichier: string | null
+    motif: string
+    par: string | null
+    le: string
+    annule_le: string | null
+    motif_annulation: string | null
+  }>
+}
+
+export const getCorrectionsMembre = (numeroOrdre: string, exercice?: string) => {
+  const qs = new URLSearchParams({ numero_ordre: numeroOrdre })
+  if (exercice) qs.set('exercice', exercice)
+  return apiRequest<TableauSituationCorrections>('GET', `${BASE}/membres/corrections?${qs}`)
+}
+
+/** Corrige les informations d'un membre (sauf le n° d'ordre) ; vaut pour tous les exercices. */
+export const corrigerMembre = (saisie: {
+  numero_ordre: string
+  exercice?: string
+  changes: Record<string, string | null>
+  motif: string
+}) => apiRequest<{ numero_ordre: string; champs: string[] }>('POST', `${BASE}/membres/corrections`, saisie)
+
+/** Annule une correction : la valeur du fichier revient. */
+export const annulerCorrectionMembre = (correctionId: number, motif: string) =>
+  apiRequest<void>('POST', `${BASE}/membres/corrections/${correctionId}/annulation`, { motif })
 
 /** Révoque une délibération : le calcul automatique reprend la main. */
 export const revoquerDeliberation = (deliberationId: number, motif: string) =>

@@ -36,6 +36,7 @@ from .models import (
     TableauSortieMembre,
     TableauSourceRow,
     TableauStatutActif,
+    TableauCorrectionMembre,
 )
 
 
@@ -683,6 +684,8 @@ def _membres_a_completer(
             cast(literal(None), JSONB),
         ),
     ).subquery()
+    union = _avec_province_connue(union, organisation_ids, exercice)
+    union = _avec_corrections(union, organisation_ids)
 
     a_un_dossier = (
         select(TableauDossier.id)
@@ -726,6 +729,94 @@ def _membres_a_completer(
     if organisation_id is not None:
         filtres.append(union.c.organisation_id == organisation_id)
     return union, filtres
+
+
+#: Champ corrigeable → colonne de la ligne des fichiers personnes physiques et morales.
+COLONNES_CORRIGEABLES: dict[str, str] = {
+    "nom": "nom",
+    "categorie": "categorie",
+    "sexe": "sexe",
+    "email": "email",
+    "telephone": "telephone",
+    "province": "province",
+    "nif": "nif",
+    "cabinet": "cabinet",
+    "raison_sociale": "raison_sociale",
+    "associe_gerant": "gerant",
+}
+
+
+def correction_applicable_sql(corrigee_le, date_situation, valeur_fichier):
+    """La correction vaut tant qu'aucun fichier de date de situation postérieure
+    ne donne de valeur ; un fichier qui laisse le champ vide ne la remplace pas."""
+    return or_(
+        cast(corrigee_le, Date) >= date_situation,
+        func.coalesce(func.trim(cast(valeur_fichier, String)), "") == "",
+    )
+
+
+def _avec_province_connue(lignes, organisation_ids: list[int], exercice: str):
+    """La province d'une ligne sans province : la dernière connue du membre dans l'exercice.
+
+    Un fichier sans colonne Province (les fichiers récents portent « Ville ») ne
+    l'efface pas. C'est la province que voient déjà les dossiers et la liste du
+    filtre : sans cela, le filtre proposait une province qui ne trouvait personne.
+    """
+    connue = _provinces_membres(organisation_ids, exercice)
+    colonnes = [
+        func.coalesce(func.nullif(colonne, ""), connue.c.province).label("province") if colonne.name == "province" else colonne
+        for colonne in lignes.c
+    ]
+    return (
+        select(*colonnes)
+        .select_from(lignes.outerjoin(connue, and_(
+            connue.c.organisation_id == lignes.c.organisation_id,
+            connue.c.numero_ordre == lignes.c.numero_ordre,
+        )))
+        .subquery()
+    )
+
+
+def _avec_corrections(lignes, organisation_ids: list[int]):
+    """Les lignes des fichiers, les corrections à la main appliquées par-dessus.
+
+    La valeur du fichier reste lisible sous `<colonne>_fichier`.
+    """
+    c = TableauCorrectionMembre
+    pivot_colonnes = []
+    for champ in COLONNES_CORRIGEABLES:
+        pivot_colonnes += [
+            func.bool_or(c.champ == champ).label(f"a_{champ}"),
+            func.max(c.valeur).filter(c.champ == champ).label(f"v_{champ}"),
+            func.max(c.created_at).filter(c.champ == champ).label(f"d_{champ}"),
+        ]
+    pivot = (
+        select(c.organisation_id, c.numero_ordre, *pivot_colonnes)
+        .where(c.organisation_id.in_(organisation_ids), c.annule_le.is_(None))
+        .group_by(c.organisation_id, c.numero_ordre)
+        .subquery()
+    )
+    par_colonne = {colonne: champ for champ, colonne in COLONNES_CORRIGEABLES.items()}
+    colonnes = []
+    for colonne in lignes.c:
+        champ = par_colonne.get(colonne.name)
+        if champ is None:
+            colonnes.append(colonne)
+            continue
+        applicable = and_(
+            pivot.c[f"a_{champ}"].is_(True),
+            correction_applicable_sql(pivot.c[f"d_{champ}"], lignes.c.date_situation, colonne),
+        )
+        colonnes.append(case((applicable, pivot.c[f"v_{champ}"]), else_=colonne).label(colonne.name))
+        colonnes.append(colonne.label(f"{colonne.name}_fichier"))
+    return (
+        select(*colonnes)
+        .select_from(lignes.outerjoin(pivot, and_(
+            pivot.c.organisation_id == lignes.c.organisation_id,
+            pivot.c.numero_ordre == cle_numero_sql(lignes.c.numero_ordre),
+        )))
+        .subquery()
+    )
 
 
 async def list_membres_a_completer(
