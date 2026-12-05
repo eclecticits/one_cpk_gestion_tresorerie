@@ -163,7 +163,9 @@ async def test_une_ligne_seule_emporte_sa_part_et_laisse_la_voisine(db_session, 
     enc = await _encaisser(
         db, monkeypatch, org, user, service, cotisations,
         [("Cotisation", Decimal("300"), cotisations), ("Inscription", Decimal("100"), frais)],
-        payer=Decimal("200"),
+        # La première ligne se paie d'abord : 300 sur la cotisation, 50 sur
+        # l'inscription. C'est ce payé-là que la ligne emporte.
+        payer=Decimal("350"),
     )
     inscription = (await _articles(db, enc))[1]
 
@@ -179,7 +181,7 @@ async def test_une_ligne_seule_emporte_sa_part_et_laisse_la_voisine(db_session, 
     )
     await db.commit()
 
-    assert await _paye(db, cotisations) == Decimal("150")
+    assert await _paye(db, cotisations) == Decimal("300")
     assert await _paye(db, frais) == Decimal("0")
     assert await _paye(db, droits) == Decimal("50")
     enc = await _lire(db, enc.id)

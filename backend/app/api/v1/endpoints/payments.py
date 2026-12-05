@@ -21,14 +21,19 @@ from app.services.encaissement_payments import (
     record_encaissement_payment,
 )
 from app.api.v1.endpoints.encaissements import _notify_paiement_whatsapp
+from app.services.encaissement_ventilation import parts_des_versements
 from app.services.notifications import PAYMENT_COMPLEMENT
+from app.services.report_cache import invalidate_report_summary_cache
 
 router = APIRouter(dependencies=[Depends(has_permission("encaissements"))])
 
 
-def _payment_to_response(payment: PaymentHistory) -> dict:
+def _payment_to_response(payment: PaymentHistory, parts: dict[uuid.UUID, Decimal] | None = None) -> dict:
     """Convertit un modèle PaymentHistory en dict pour la réponse."""
     return {
+        "ventilation": [
+            {"article_id": str(article_id), "montant": montant} for article_id, montant in (parts or {}).items()
+        ],
         "id": str(payment.id),
         "encaissement_id": str(payment.encaissement_id),
         "montant": payment.montant,
@@ -84,8 +89,9 @@ async def list_payments(
         .order_by(PaymentHistory.created_at.desc())
     )
     payments = result.scalars().all()
+    parts = await parts_des_versements(db, [p.id for p in payments])
 
-    return [_payment_to_response(p) for p in payments]
+    return [_payment_to_response(p, parts.get(p.id)) for p in payments]
 
 
 @router.post("", response_model=PaymentHistoryResponse, status_code=status.HTTP_201_CREATED)
@@ -111,10 +117,17 @@ async def create_payment(
         canal=payload.canal,
         compte_bancaire_id=payload.compte_bancaire_id,
         ip_address=get_request_ip(request),
+        ventilation=(
+            {ligne.article_id: ligne.montant for ligne in payload.ventilation} if payload.ventilation else None
+        ),
     )
 
     await db.commit()
+    # Le tableau de bord et les rapports gardent leurs totaux en cache : un
+    # versement les change, ils doivent être recalculés.
+    await invalidate_report_summary_cache(tenant_id)
     await db.refresh(payment)
+    parts = (await parts_des_versements(db, [payment.id])).get(payment.id)
     encaissement = await db.get(Encaissement, payload.encaissement_id)
 
     # Note de débit par email au client : montant payé cumulé et reste à payer.
@@ -149,7 +162,7 @@ async def create_payment(
             entity_id=str(payment.id),
         )
 
-    return _payment_to_response(payment)
+    return _payment_to_response(payment, parts)
 
 
 @router.post(
@@ -180,6 +193,9 @@ async def cancel_payment(
         ip_address=get_request_ip(request),
     )
     await db.commit()
+    # Le tableau de bord et les rapports gardent leurs totaux en cache : un
+    # versement les change, ils doivent être recalculés.
+    await invalidate_report_summary_cache(tenant_id)
     await db.refresh(payment)
     return _payment_to_response(payment)
 

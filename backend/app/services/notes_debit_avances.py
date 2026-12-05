@@ -43,6 +43,7 @@ from app.models.payment_history import PaymentHistory
 from app.modules.comptabilite.services.integration_mode import get_accounting_integration_mode
 from app.services.audit_service import log_action
 from app.services.encaissement_repartition import repartir
+from app.services.encaissement_ventilation import enregistrer_parts, postes_des_parts, preparer_ventilation
 from app.services.mouvements_budgetaires import (
     active_imputations_for_source,
     cancel_budget_imputations,
@@ -192,7 +193,13 @@ async def _deplacer(
 ) -> PaymentHistory:
     """Déplace `montant` du versement `versement` (note `source`) vers la note `cible`."""
     lignes, defaut = await lignes_de_recouvrement(db, organisation_id=organisation_id, encaissement=cible)
-    repartition = repartir(lignes, montant, poste_par_defaut=defaut)
+    # Même règle qu'un versement de caisse : la ligne la plus ancienne de la
+    # note cible d'abord, et le budget suit les lignes.
+    lignes_cible, parts_lignes = await preparer_ventilation(db, note=cible, montant=montant)
+    if defaut is not None and len(lignes_cible) >= 2:
+        repartition = postes_des_parts(lignes_cible, parts_lignes, montant, defaut)
+    else:
+        repartition = repartir(lignes, montant, poste_par_defaut=defaut)
     await verifier_postes_ouverts(
         db,
         organisation_id=organisation_id,
@@ -246,6 +253,14 @@ async def _deplacer(
         cible.message_comptabilisation = destination.message_comptabilisation
     db.add(destination)
     await db.flush()
+    enregistrer_parts(
+        db,
+        organisation_id=organisation_id,
+        versement_id=destination.id,
+        lignes=lignes_cible,
+        parts=parts_lignes,
+        saisie=False,
+    )
     await _imputer(db, organisation_id=organisation_id, versement=destination, parts=repartition, user_id=user_id)
 
     cible.montant_paye = _money(_money(cible.montant_paye) + montant)

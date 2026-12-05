@@ -16,9 +16,10 @@ Un reçu peut mêler plusieurs natures — une cotisation et des frais
 d'inscription —, donc plusieurs postes. `article_ids` désigne les lignes qui
 bougent ; omis, toute la note suit.
 
-Une imputation de versement ne sait pas de quel article elle vient : elle est
-née d'un prorata (`repartir`). Elle cède donc au prorata des articles de SON
-poste qui partent. Quand tous partent, elle part entière. L'imputation d'origine
+Une imputation de versement ne sait pas de quel article elle vient : elle
+cède donc la part de SON poste que les articles qui partent ont réellement
+reçue (`encaissement_ventilation`) — à défaut de payé connu, leur part du
+montant. Quand tous partent, elle part entière. L'imputation d'origine
 n'est jamais réécrite : elle passe ANNULEE et deux ACTIVE la remplacent, une par
 poste. Le total du réalisé est invariant.
 
@@ -56,6 +57,7 @@ from app.models.payment_history import PaymentHistory
 from app.models.service_rubrique import ServiceRubrique
 from app.modules.comptabilite.models import ComptaEcriture
 from app.modules.comptabilite.services.generation_service import reecrire_produits_ecriture_brouillon
+from app.services.encaissement_ventilation import payes_par_article
 from app.services.report_creances import reports_actifs, verifier_postes_ouverts
 
 CENTIME = Decimal("0.01")
@@ -182,12 +184,21 @@ def _designer_articles(
     return [article for article in articles if article.id in demandes]
 
 
-def _ratios(plan_articles: list[EncaissementArticle], deplaces: list[EncaissementArticle], poste_de) -> dict[int, Decimal]:
-    """Pour chaque poste, la part de ses articles qui s'en va.
+def _ratios(
+    plan_articles: list[EncaissementArticle],
+    deplaces: list[EncaissementArticle],
+    poste_de,
+    payes: dict[uuid.UUID, Decimal] | None = None,
+) -> dict[int, Decimal]:
+    """Pour chaque poste, la part de son réalisé qui s'en va.
 
-    À montants tous nuls, la proportion se prend sur le nombre d'articles : un
-    rapport de montants n'a alors rien à dire, mais la part reste définie.
+    Le réalisé d'un poste est ce qui a été payé sur ses articles : la part qui
+    part est celle des articles qui partent. Rien de payé sur le poste : la
+    part de leur montant. À montants tous nuls, la proportion se prend sur le
+    nombre d'articles : un rapport de montants n'a alors rien à dire, mais la
+    part reste définie.
     """
+    payes = payes or {}
     ids_deplaces = {article.id for article in deplaces}
     par_poste: dict[int, list[EncaissementArticle]] = {}
     for article in plan_articles:
@@ -197,6 +208,10 @@ def _ratios(plan_articles: list[EncaissementArticle], deplaces: list[Encaissemen
     ratios: dict[int, Decimal] = {}
     for poste_id, du_poste in par_poste.items():
         partants = [a for a in du_poste if a.id in ids_deplaces]
+        paye_poste = sum((_montant(payes.get(a.id)) for a in du_poste), ZERO)
+        if paye_poste > 0:
+            ratios[poste_id] = sum((_montant(payes.get(a.id)) for a in partants), ZERO) / paye_poste
+            continue
         somme = sum((_montant(a.montant) for a in du_poste), ZERO)
         if somme <= 0:
             ratios[poste_id] = Decimal(len(partants)) / Decimal(len(du_poste))
@@ -353,7 +368,7 @@ async def _etablir_plan(
         deplaces=deplaces,
         complete=complete,
         postes_avant=postes_avant,
-        ratio_par_poste=_ratios(articles, deplaces, poste_de),
+        ratio_par_poste=_ratios(articles, deplaces, poste_de, await payes_par_article(db, [encaissement.id])),
         paiements=paiements,
         imputations=imputations,
         # Un versement sans imputation est antérieur au registre — sauf si la

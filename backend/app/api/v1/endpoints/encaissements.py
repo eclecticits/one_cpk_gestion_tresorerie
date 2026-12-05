@@ -65,6 +65,7 @@ from app.services.client_receipt_email import (
     schedule_client_payment_email,
 )
 from app.services.encaissement_payments import record_encaissement_payment, cancel_encaissement_payment
+from app.services.encaissement_ventilation import payes_par_article
 from app.services.report_creances import (
     annuler_reports_encaissement,
     arrieres_des_notes,
@@ -679,8 +680,18 @@ def _encaissement_to_response(
     montant_affecte_budget: Decimal | None = None,
     fonds_tiers_display_name: str | None = None,
     fonds_tiers_type: str | None = None,
+    payes_lignes: dict[uuid.UUID, Decimal] | None = None,
 ) -> dict[str, Any]:
     articles = enc.__dict__.get("articles") or []
+
+    def paye_de(article: EncaissementArticle) -> Decimal:
+        # Une seule ligne : tout le payé de la note y est, sans rien à lire.
+        if payes_lignes is not None and article.id in payes_lignes:
+            return payes_lignes[article.id]
+        if len(articles) == 1:
+            return min(_clean_money(enc.montant_paye or 0), _clean_money(article.montant or 0))
+        return Decimal("0.00")
+
     return {
         "id": str(enc.id),
         "numero_recu": enc.numero_recu,
@@ -765,6 +776,7 @@ def _encaissement_to_response(
                 "budget_poste_id": article.budget_poste_id,
                 "sort_order": article.sort_order,
                 "created_at": article.created_at,
+                "montant_paye": paye_de(article),
             }
             for article in sorted(articles, key=lambda item: item.sort_order)
         ],
@@ -827,12 +839,20 @@ async def _encaissement_response(
             encaissement_ids=[enc.id],
         )
         display_name, tiers_type = noms.get(enc.id) or (None, None)
+    kwargs.setdefault("payes_lignes", await _payes_lignes(db, [enc]))
     return _encaissement_to_response(
         enc,
         expert,
         fonds_tiers_display_name=display_name,
         fonds_tiers_type=tiers_type,
         **kwargs,
+    )
+
+
+async def _payes_lignes(db: AsyncSession, encaissements: list[Encaissement]) -> dict[uuid.UUID, Decimal]:
+    """Payé de chaque ligne, pour les notes à plusieurs lignes déjà chargées."""
+    return await payes_par_article(
+        db, [enc.id for enc in encaissements if len(enc.__dict__.get("articles") or []) >= 2]
     )
 
 
@@ -873,6 +893,8 @@ def _normalize_article_payloads(payload: EncaissementCreate, montant_total: Deci
                 "exercice": article.exercice or payload.exercice,
                 "reference_decision": article.reference_decision,
                 "sort_order": idx,
+                # Payé sur cette ligne à la création : la caisse a dit où va l'argent.
+                "montant_paye": _clean_money(article.montant_paye) if article.montant_paye is not None else None,
             }
         )
 
@@ -981,9 +1003,10 @@ def _add_encaissement_articles(
     encaissement: Encaissement,
     tenant_id: int,
     articles: list[dict[str, Any]],
-) -> None:
+) -> list[EncaissementArticle]:
+    crees: list[EncaissementArticle] = []
     for article in articles:
-        db.add(
+        crees.append(
             EncaissementArticle(
                 organisation_id=tenant_id,
                 encaissement_id=encaissement.id,
@@ -1006,6 +1029,8 @@ def _add_encaissement_articles(
                 sort_order=article["sort_order"],
             )
         )
+        db.add(crees[-1])
+    return crees
 
 
 async def _get_or_create_caisse(db: AsyncSession, tenant_id: int) -> CaisseCentrale:
@@ -1770,6 +1795,7 @@ async def list_encaissements(
             tenant_id=tenant_id,
             encaissement_ids=[enc.id for enc, _ in rows if _est_fonds_de_tiers(enc)],
         )
+        payes_lignes = await _payes_lignes(db, [enc for enc, _ in rows])
         items = [
             _encaissement_to_response(
                 enc,
@@ -1779,6 +1805,7 @@ async def list_encaissements(
                 montant_affecte_budget=affectations.get(enc.id),
                 fonds_tiers_display_name=fonds_tiers_names.get(enc.id, (None, None))[0],
                 fonds_tiers_type=fonds_tiers_names.get(enc.id, (None, None))[1],
+                payes_lignes=payes_lignes,
             )
             for enc, expert in rows
         ]
@@ -1809,6 +1836,7 @@ async def list_encaissements(
             tenant_id=tenant_id,
             encaissement_ids=[enc.id for enc in encaissements if _est_fonds_de_tiers(enc)],
         )
+        payes_lignes = await _payes_lignes(db, list(encaissements))
         items = [
             _encaissement_to_response(
                 enc,
@@ -1817,6 +1845,7 @@ async def list_encaissements(
                 montant_affecte_budget=affectations.get(enc.id),
                 fonds_tiers_display_name=fonds_tiers_names.get(enc.id, (None, None))[0],
                 fonds_tiers_type=fonds_tiers_names.get(enc.id, (None, None))[1],
+                payes_lignes=payes_lignes,
             )
             for enc in encaissements
         ]
@@ -2543,7 +2572,21 @@ async def create_encaissement(
                     piece_justificative=payload.fonds_tiers.piece_justificative,
                     created_by=current_user_id,
                 )
-            _add_encaissement_articles(db, encaissement, tenant_id, article_payloads)
+            articles_crees = _add_encaissement_articles(db, encaissement, tenant_id, article_payloads)
+            # Le payé saisi ligne par ligne, s'il l'a été : `record_encaissement_payment`
+            # contrôle que les lignes totalisent le montant payé.
+            ventilation_initiale = None
+            if any(item.get("montant_paye") for item in article_payloads):
+                if initial_montant_paye <= 0:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Un payé par ligne est saisi alors que le montant payé est nul.",
+                    )
+                await db.flush()
+                ventilation_initiale = {
+                    article.id: item.get("montant_paye") or Decimal("0.00")
+                    for article, item in zip(articles_crees, article_payloads)
+                }
             # Forcer un tarif est permis, mais jamais silencieux : l'écart au
             # prix réglé est ce qu'un contrôleur cherchera plus tard.
             if ecarts_tarifaires:
@@ -2583,6 +2626,7 @@ async def create_encaissement(
                     identification_source_id=payload.identification_source_id,
                     # En francs, l'argent reçu fait foi (cf. facteur_devise).
                     montant_devise=montant_percu if devise == "CDF" else None,
+                    ventilation=ventilation_initiale,
                 )
 
             await db.commit()

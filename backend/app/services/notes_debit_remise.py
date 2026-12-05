@@ -5,9 +5,9 @@ partiellement payée et ce qui reste ne doit plus être réclamé. Annuler toute
 note effacerait aussi les versements ; annuler le reste ramène seulement la note
 à ce qui a été payé.
 
-Les lignes de la note sont réduites en partant de la dernière : c'est l'ordre
-où la Situation des membres impute les versements (la dette la plus ancienne
-d'abord), donc les lignes qui portent le reste dû sont les dernières. La
+Chaque ligne de la note est ramenée à ce qui a été payé SUR ELLE
+(`encaissement_ventilation`) : si la caisse a réparti un versement à la main,
+c'est son reste à elle qu'on retire, pas celui de la dernière ligne. La
 Situation et le Tableau voient ainsi chaque nature soldée.
 
 Ce que l'annulation entraîne :
@@ -33,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.encaissement import Encaissement, EncaissementArticle
 from app.modules.comptabilite.services.creances_service import synchroniser_creance_note
 from app.services.audit_service import log_action
+from app.services.encaissement_ventilation import payes_par_article
 from app.services.report_creances import SEUIL_RESTE, annuler_reports_encaissement
 
 CENT = Decimal("0.01")
@@ -106,12 +107,13 @@ async def annuler_reste_du(
         {"id": str(a.id), "libelle": a.libelle, "categorie": a.categorie, "exercice": a.exercice, "montant": str(_argent(a.montant))}
         for a in ordre
     ]
+    paye_lignes = await payes_par_article(db, [note.id])
     a_retirer = reste
     for article in reversed(ordre):
         if a_retirer <= 0:
             break
         montant = _argent(article.montant)
-        retrait = min(montant, a_retirer)
+        retrait = min(max(montant - paye_lignes.get(article.id, Decimal("0")), Decimal("0")), a_retirer)
         if retrait <= 0:
             continue
         article.montant = montant - retrait

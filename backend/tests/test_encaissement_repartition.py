@@ -1,9 +1,12 @@
 """Un reçu peut mêler deux natures : chaque poste reçoit sa part, à l'exact.
 
 Un encaissement n'imputait qu'un poste. Ses articles portent désormais le leur,
-et chaque versement — un encaissement se règle parfois en plusieurs fois — se
-répartit entre eux au prorata. Ce qui doit tenir : la somme des parts vaut le
-versement au centime près, et l'annulation rend à chaque poste ce qu'il a reçu.
+et chaque versement — un encaissement se règle parfois en plusieurs fois — va
+aux lignes que la caisse désigne, à défaut à la plus ancienne d'abord
+(`encaissement_ventilation`, testée dans `test_encaissement_ventilation.py`).
+`repartir` reste le prorata des notes reportées en arriérés. Ce qui doit tenir :
+la somme des parts vaut le versement au centime près, et l'annulation rend à
+chaque poste ce qu'il a reçu.
 """
 
 from __future__ import annotations
@@ -148,7 +151,8 @@ async def test_deux_articles_deux_postes_chacun_sa_part(db_session, monkeypatch)
     await db.commit()
     encaissement_id = uuid.UUID(str(encaissement["id"]))
 
-    # Un acompte de 200 : la moitié du reçu, donc la moitié de chaque poste.
+    # Un acompte de 200, sans répartition saisie : la première ligne se paie
+    # d'abord (même exercice, ordre de la note). Plus de prorata.
     acompte = await record_encaissement_payment(
         db, organisation_id=org.id, encaissement_id=encaissement_id, montant=Decimal("200"),
         mode_paiement="cash", reference=None, notes=None, user_id=user.id,
@@ -156,8 +160,8 @@ async def test_deux_articles_deux_postes_chacun_sa_part(db_session, monkeypatch)
     await db.commit()
     await db.refresh(cotisations)
     await db.refresh(frais)
-    assert Decimal(cotisations.montant_paye) == Decimal("150")
-    assert Decimal(frais.montant_paye) == Decimal("50")
+    assert Decimal(cotisations.montant_paye) == Decimal("200")
+    assert Decimal(frais.montant_paye) == Decimal("0")
 
     # Le solde : chaque poste atteint exactement le montant de son article.
     # La référence distingue ce second versement du premier — sans elle, le
@@ -181,8 +185,8 @@ async def test_deux_articles_deux_postes_chacun_sa_part(db_session, monkeypatch)
     await db.commit()
     await db.refresh(cotisations)
     await db.refresh(frais)
-    assert Decimal(cotisations.montant_paye) == Decimal("150")
-    assert Decimal(frais.montant_paye) == Decimal("50")
+    assert Decimal(cotisations.montant_paye) == Decimal("100")
+    assert Decimal(frais.montant_paye) == Decimal("100")
 
     imputations = (
         await db.execute(
@@ -194,7 +198,7 @@ async def test_deux_articles_deux_postes_chacun_sa_part(db_session, monkeypatch)
     ).scalars().all()
     # Le registre dit la même chose que les postes : deux parts vivantes, une
     # par poste, pour le seul versement qui reste.
-    assert sorted(Decimal(str(i.montant_budget)) for i in imputations) == [Decimal("50"), Decimal("150")]
+    assert sorted(Decimal(str(i.montant_budget)) for i in imputations) == [Decimal("100"), Decimal("100")]
 
 
 @pytest.mark.asyncio

@@ -1149,13 +1149,15 @@
   width: 100%;
   font-size: 12px;
   table-layout: fixed;
-  min-width: 1080px;
+  min-width: 1170px;
   border-collapse: separate;
   border-spacing: 0;
 }
 
+/* La ligne des libellés de colonnes prend la couleur du thème de
+   l'organisation, titres en blanc, comme sur Validation et Réquisitions. */
 .table thead {
-  background: #ffffff;
+  background: var(--tenant-primary, #1f6b5c);
 }
 
 .table th {
@@ -1165,9 +1167,9 @@
   padding: 10px 6px;
   text-align: left;
   font-weight: 600;
-  color: #334155;
-  background: #ffffff;
-  border-bottom: 1px solid #dbe4ee;
+  color: #ffffff;
+  background: var(--tenant-primary, #1f6b5c);
+  border-bottom: 2px solid color-mix(in srgb, var(--tenant-primary, #1f6b5c) 75%, #000000);
   box-shadow: 0 8px 14px -14px rgba(15, 23, 42, 0.55);
   font-size: 11px;
   text-transform: uppercase;
@@ -1187,7 +1189,8 @@
 .table th:nth-child(8) { width: 90px; }
 .table th:nth-child(9) { width: 80px; }
 .table th:nth-child(10) { width: 90px; }
-.table th:nth-child(11) { width: 64px; }
+/* Actions : le bouton « Compléter » en entier, plus le menu « ⋮ ». */
+.table th:nth-child(11) { width: 150px; }
 
 .table td {
   padding: 6px 6px;
@@ -1211,7 +1214,7 @@
 }
 
 .table th:nth-child(11) {
-  background: #ffffff;
+  background: var(--tenant-primary, #1f6b5c);
 }
 
 .table tbody tr:hover {
@@ -1623,6 +1626,51 @@
 .articleTable th:nth-child(3) { width: 17%; }
 .articleTable th:nth-child(4) { width: 17%; }
 .articleTable th:nth-child(5) { width: 9%; }
+
+/* Note à plusieurs lignes : deux colonnes de plus, Payé et Reste. Même
+   spécificité redoublée que les règles ci-dessus pour les remplacer. */
+.articleTable.articleTableAvecPaye { min-width: 920px; }
+.articleTable.articleTableAvecPaye th:nth-child(1) { width: 32%; }
+.articleTable.articleTableAvecPaye th:nth-child(2) { width: 9%; }
+.articleTable.articleTableAvecPaye th:nth-child(3) { width: 13%; }
+.articleTable.articleTableAvecPaye th:nth-child(4) { width: 12%; }
+.articleTable.articleTableAvecPaye th:nth-child(5) { width: 14%; }
+.articleTable.articleTableAvecPaye th:nth-child(6) { width: 12%; }
+.articleTable.articleTableAvecPaye th:nth-child(7) { width: 8%; }
+
+/* Poste d'une ligne, sous son libellé : discret, pleine largeur de la cellule. */
+.lignePoste {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid #dbe4ee;
+  border-radius: 8px;
+  background: #fff;
+  color: #334155;
+  font-size: 12px;
+}
+
+.articleReste {
+  color: #64748b;
+}
+
+/* Barre sous le tableau : bouton de répartition et écart à combler. */
+.ventilationBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: #475569;
+}
+
+.ventilationEcart {
+  color: #b45309;
+  font-weight: 700;
+}
 
 .articleTable td {
   padding: 7px 8px;
@@ -2129,20 +2177,32 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
+  height: 30px;
+  padding: 0 11px;
   margin-right: 6px;
-  background: #f59e0b;
-  color: #fff;
-  border: none;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
+  /* Ambre foncé : le blanc s'y lit (contraste 5:1), ce que l'ambre clair
+     d'avant ne permettait pas. */
+  background: #b45309;
+  color: #ffffff;
+  border: 1px solid #92400e;
+  border-radius: 7px;
+  box-shadow: 0 1px 2px rgba(146, 64, 14, 0.25);
+  font-size: 12.5px;
+  font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.2s;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+.completeBtn svg {
+  flex: 0 0 auto;
 }
 .completeBtn:hover {
-  background: #d97706;
+  background: #92400e;
+  box-shadow: 0 2px 6px rgba(146, 64, 14, 0.3);
+}
+.completeBtn:focus-visible {
+  outline: 2px solid #f59e0b;
+  outline-offset: 2px;
 }
 
 .paymentBtn:hover {

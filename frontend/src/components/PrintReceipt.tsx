@@ -14,6 +14,7 @@ import {
 import { Money, TypeClient } from '../types'
 import { toNumber } from '../utils/amount'
 import { buildUploadUrl } from '../utils/uploads'
+import { apiRequest } from '../lib/apiClient'
 import styles from './PrintReceipt.module.css'
 
 interface Encaissement {
@@ -58,6 +59,8 @@ interface Encaissement {
     quantite?: Money
     prix_unitaire?: Money
     montant: Money
+    /** Payé sur cette ligne (USD), tous versements actifs confondus. */
+    montant_paye?: Money
   }>
 }
 
@@ -89,16 +92,31 @@ export default function PrintReceipt({ encaissement, onClose, autoPrint = false 
   const [hasPrintedOriginal, setHasPrintedOriginal] = useState(false)
   const [autoPrinted, setAutoPrinted] = useState(false)
   const receiptRef = useRef<HTMLDivElement | null>(null)
+  /** Lignes relues sur la note : la liste des encaissements ne les porte pas,
+   *  et sans elles le reçu ne peut pas dire ce qui a été payé sur chacune. */
+  const [lignesRelues, setLignesRelues] = useState<Encaissement['articles'] | null>(null)
+  const lignesConnues = Array.isArray(encaissement.articles) && encaissement.articles.length > 0
+  const [lignesPretes, setLignesPretes] = useState(lignesConnues || !encaissement.id)
+
+  useEffect(() => {
+    if (lignesConnues || !encaissement.id) return
+    let actif = true
+    apiRequest<Encaissement>('GET', `/encaissements/${encaissement.id}`)
+      .then((note) => { if (actif) setLignesRelues(note?.articles || null) })
+      .catch(() => undefined)
+      .finally(() => { if (actif) setLignesPretes(true) })
+    return () => { actif = false }
+  }, [encaissement.id, lignesConnues])
 
   useEffect(() => {
     loadSettings()
   }, [])
 
   useEffect(() => {
-    if (!autoPrint || !settings || autoPrinted || isPrinting) return
+    if (!autoPrint || !settings || !lignesPretes || autoPrinted || isPrinting) return
     setAutoPrinted(true)
     handlePrint()
-  }, [autoPrint, settings, autoPrinted, isPrinting])
+  }, [autoPrint, settings, lignesPretes, autoPrinted, isPrinting])
 
   useEffect(() => {
     const root = document.documentElement
@@ -249,9 +267,13 @@ export default function PrintReceipt({ encaissement, onClose, autoPrint = false 
   const montantPaye = toNumber(encaissement.montant_paye)
   const soldeRestant = totalMontant - montantPaye
   const montantPercu = toNumber(encaissement.montant_percu || 0)
-  const articles = Array.isArray(encaissement.articles) && encaissement.articles.length > 0
-    ? encaissement.articles
+  const articlesNote = lignesConnues ? encaissement.articles : lignesRelues
+  const articles = Array.isArray(articlesNote) && articlesNote.length > 0
+    ? articlesNote
     : [{ libelle: encaissement.libelle || 'Encaissement', quantite: 1, prix_unitaire: totalMontant, montant: totalMontant }]
+  // Plusieurs lignes : le reçu dit ce qui a été payé sur chacune et ce qu'il
+  // y reste, pour qu'un paiement partiel se lise ligne par ligne.
+  const detailParLigne = !isProforma && articles.length >= 2
   const devisePercu = (encaissement.devise_perception || 'USD').toUpperCase()
   const docNumero = isProforma ? encaissement.numero_proforma : encaissement.numero_recu
   const documentTitle = titreDocumentEncaissement(encaissement)
@@ -427,6 +449,8 @@ export default function PrintReceipt({ encaissement, onClose, autoPrint = false 
                   <td className={styles.labelCell}>Qté</td>
                   <td className={styles.labelCell}>Prix unitaire</td>
                   <td className={styles.labelCell}>Montant</td>
+                  {detailParLigne && <td className={styles.labelCell}>Payé</td>}
+                  {detailParLigne && <td className={styles.labelCell}>Reste</td>}
                 </tr>
               </thead>
               <tbody>
@@ -436,6 +460,14 @@ export default function PrintReceipt({ encaissement, onClose, autoPrint = false 
                     <td className={styles.valueCell}>{toNumber(article.quantite || 1).toLocaleString()}</td>
                     <td className={styles.valueCell}>{formatCurrency(article.prix_unitaire || article.montant)} USD</td>
                     <td className={styles.valueCell}>{formatCurrency(article.montant)} USD</td>
+                    {detailParLigne && (
+                      <td className={styles.valueCell}>{formatCurrency(article.montant_paye || 0)} USD</td>
+                    )}
+                    {detailParLigne && (
+                      <td className={styles.valueCell}>
+                        {formatCurrency(Math.max(0, toNumber(article.montant) - toNumber(article.montant_paye || 0)))} USD
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

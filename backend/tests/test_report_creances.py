@@ -319,17 +319,19 @@ async def test_deux_articles_reportent_chacun_leur_part(db_session):
             ),
         ],
     )
-    await _payer(db, org, user, note, "200")  # 150 + 50 en 2026
+    # 200 en 2026 : la première ligne se paie d'abord, la cotisation reçoit
+    # 200 et l'inscription rien. Chaque ligne reporte SON reste : 100 et 100.
+    await _payer(db, org, user, note, "200")
     await _cloturer(db, org, user)
 
     reports = {r.poste_cible_id: Decimal(r.montant) for r in await _reports(db, note)}
-    assert reports == {p["arr_cot27"].id: Decimal("150"), p["arr_ins27"].id: Decimal("50")}
+    assert reports == {p["arr_cot27"].id: Decimal("100"), p["arr_ins27"].id: Decimal("100")}
 
     await _payer(db, org, user, note, "200")
-    assert await _paye(db, p["arr_cot27"]) == Decimal("150")
-    assert await _paye(db, p["arr_ins27"]) == Decimal("50")
-    assert await _paye(db, p["cot26"]) == Decimal("150")
-    assert await _paye(db, p["ins26"]) == Decimal("50")
+    assert await _paye(db, p["arr_cot27"]) == Decimal("100")
+    assert await _paye(db, p["arr_ins27"]) == Decimal("100")
+    assert await _paye(db, p["cot26"]) == Decimal("200")
+    assert await _paye(db, p["ins26"]) == Decimal("0")
 
 
 @pytest.mark.asyncio

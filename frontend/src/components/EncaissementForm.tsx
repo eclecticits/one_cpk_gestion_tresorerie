@@ -133,6 +133,10 @@ type ArticleDraft = {
   budget_poste_id?: number | null
   /** L'utilisateur a demandé à sortir du prix tarifé sur CETTE ligne. */
   force?: boolean
+  /** Le poste a été choisi à la main sur la ligne (aucun tarif ne l'impose). */
+  poste_manuel?: boolean
+  /** Payé sur cette ligne, en USD (unité de la note), tel que la caisse l'a tapé. */
+  paye?: string
 }
 
 /** Clé de reconnaissance d'un libellé : mêmes règles que le serveur
@@ -399,7 +403,8 @@ export default function EncaissementForm({
       const suivant = prev.map((article) => {
         const tarif = tarifParLibelle.get(normaliserLibelle(article.libelle || ''))
         if (!tarif) return article
-        const poste = tarif.budget_poste_id ?? null
+        // Un tarif sans poste laisse celui que la caisse a choisi sur la ligne.
+        const poste = tarif.budget_poste_id ?? article.budget_poste_id ?? null
         const prix =
           tarif.montant !== null && tarif.montant !== undefined && !article.force
             ? String(tarif.montant)
@@ -516,6 +521,51 @@ export default function EncaissementForm({
     }
     return raw
   }, [formData.montant_paye, formData.devise_perception, tauxChange])
+
+  const ligneValide = (row: { libelle: string; quantite: number; prixUnitaire: number }) =>
+    !!row.libelle.trim() && row.quantite > 0 && row.prixUnitaire >= 0
+
+  /** Le payé se tape ligne par ligne : la personne dit ce qu'elle règle sur
+   *  chaque ligne (50 sur l'une, 260 sur l'autre). En USD, unité de la note. */
+  const payesLignes = useMemo(
+    () => articles.map((article) => roundMoney(toNumber(article.paye || 0))),
+    [articles],
+  )
+
+  /** Au moins deux lignes à payer : le payé de chacune part au serveur. */
+  const plusieursLignes = useMemo(
+    () => articleRows.filter((row) => ligneValide(row) && row.montant > 0).length >= 2,
+    [articleRows],
+  )
+
+  /** Le montant payé de la note : la somme des lignes, rien d'autre. */
+  const montantPayeNoteUSD = useMemo(
+    () => roundMoney(articleRows.reduce(
+      (total, row, index) => (ligneValide(row) ? total + payesLignes[index] : total),
+      0,
+    )),
+    [articleRows, payesLignes],
+  )
+
+  // Le champ « Montant payé » suit les lignes, dans la devise perçue : des
+  // francs au taux du jour pour un paiement en francs. Seule exception : une
+  // recette bancaire à identifier, dont le montant est déjà connu ; les lignes
+  // doivent alors le totaliser.
+  useEffect(() => {
+    if (recetteSource) return
+    const valeur = formData.devise_perception === 'CDF'
+      ? roundMoney(montantPayeNoteUSD * tauxChange)
+      : montantPayeNoteUSD
+    const texte = String(valeur)
+    setFormData((prev) => (prev.montant_paye === texte ? prev : { ...prev, montant_paye: texte }))
+  }, [montantPayeNoteUSD, formData.devise_perception, tauxChange, recetteSource])
+
+  /** Recette à identifier : ce que les lignes laissent de côté de son montant. */
+  const ecartRecette = recetteSource ? roundMoney(getMontantPayeUSD() - montantPayeNoteUSD) : 0
+
+  const saisirPayeLigne = (index: number, valeur: string) => {
+    setArticles((prev) => prev.map((article, idx) => (idx === index ? { ...article, paye: valeur } : article)))
+  }
 
   useEffect(() => {
     if (isCashClosed && formData.canal === 'CAISSE') {
@@ -853,6 +903,27 @@ export default function EncaissementForm({
     return filterNodes(budgetTree)
   }, [budgetTree, budgetSearch])
 
+  /** Postes imputables (les feuilles de l'arbre), pour le choix par ligne. */
+  const postesImputables = useMemo(() => {
+    const feuilles: Array<{ id: number; code: string; libelle: string }> = []
+    const parcourir = (nodes: any[]) => {
+      for (const node of nodes || []) {
+        if ((node.children?.length || 0) > 0) parcourir(node.children)
+        else feuilles.push({ id: Number(node.id), code: String(node.code || ''), libelle: String(node.libelle || '') })
+      }
+    }
+    parcourir(budgetTree)
+    return feuilles
+  }, [budgetTree])
+
+  /** Nom du poste que les lignes désignent, qu'il vienne d'un tarif ou d'un
+   *  choix fait sur la ligne. */
+  const libellePosteDesLignes = useMemo(() => {
+    if (postePrincipalLibelle) return postePrincipalLibelle
+    const poste = postesImputables.find((p) => p.id === postePrincipalDesLignes)
+    return poste ? `${poste.code} - ${poste.libelle}` : null
+  }, [postePrincipalLibelle, postesImputables, postePrincipalDesLignes])
+
   const selectBudgetPoste = (line: any) => {
     if ((line.children?.length || 0) > 0) return
     setFormData((prev) => ({ ...prev, budget_poste_id: String(line.id) }))
@@ -870,7 +941,11 @@ export default function EncaissementForm({
       // n'a plus de raison de rester sur une ligne qui parle d'autre chose.
       const tarif = tarifParLibelle.get(normaliserLibelle(value))
       suivant.force = false
-      suivant.budget_poste_id = tarif?.budget_poste_id ?? null
+      // Le poste choisi à la main reste, sauf si le nouveau libellé est un
+      // tarif qui impose le sien.
+      suivant.budget_poste_id = tarif?.budget_poste_id
+        ?? (article.poste_manuel ? article.budget_poste_id ?? null : null)
+      if (tarif?.budget_poste_id) suivant.poste_manuel = false
       if (tarif?.montant !== null && tarif?.montant !== undefined) {
         suivant.prix_unitaire = String(tarif.montant)
       } else if (article.budget_poste_id || tarifDeLigne(article)) {
@@ -881,12 +956,24 @@ export default function EncaissementForm({
     }))
   }
 
+  /** Poste choisi pour UNE ligne : une note peut mêler deux natures, chacune
+   *  sur son poste. Vide : la ligne suit le poste de l'encaissement. */
+  const choisirPosteLigne = (index: number, valeur: string) => {
+    setArticles((prev) => prev.map((article, idx) => (
+      idx === index
+        ? { ...article, budget_poste_id: valeur ? Number(valeur) : null, poste_manuel: !!valeur }
+        : article
+    )))
+  }
+
   /** Rouvre le prix d'une ligne tarifée. Le serveur exige le même droit :
    *  ce bouton annonce la porte, il ne l'ouvre pas à lui seul. */
   const forcerMontant = (index: number) => {
     setArticles((prev) => prev.map((article, idx) => (idx === index ? { ...article, force: true } : article)))
   }
 
+  // Ajouter ou retirer une ligne déplace les index : la répartition saisie
+  // ne correspondrait plus. On revient à la règle par défaut.
   const addArticle = () => {
     setArticles((prev) => [...prev, { libelle: '', quantite: '1', prix_unitaire: '' }])
   }
@@ -938,17 +1025,24 @@ export default function EncaissementForm({
     if (index === articles.length - 1) addArticle()
   }
 
-  const buildArticlePayload = () => {
-    return validArticleRows.map((article) => ({
-      libelle: article.libelle.trim(),
-      quantite: article.quantite,
-      prix_unitaire: article.prixUnitaire,
-      montant: article.montant,
-      // Le poste du tarif, quand il en impose un : c'est lui qui rend possible
-      // un reçu mêlant deux natures. Sinon la ligne suit le poste choisi plus
-      // haut pour l'encaissement.
-      budget_poste_id: article.budget_poste_id ?? null,
-    }))
+  const buildArticlePayload = (proforma = false) => {
+    // Le payé de chaque ligne part dès que la note a plusieurs lignes : c'est
+    // ce que la caisse a tapé, le serveur l'impute tel quel.
+    const envoyerPayes = !proforma && plusieursLignes && montantPayeNoteUSD > 0
+    return articleRows
+      .map((article, index) => ({ article, index }))
+      .filter(({ article }) => ligneValide(article))
+      .map(({ article, index }) => ({
+        libelle: article.libelle.trim(),
+        quantite: article.quantite,
+        prix_unitaire: article.prixUnitaire,
+        montant: article.montant,
+        // Le poste du tarif, quand il en impose un : c'est lui qui rend possible
+        // un reçu mêlant deux natures. Sinon la ligne suit le poste choisi plus
+        // haut pour l'encaissement.
+        budget_poste_id: article.budget_poste_id ?? null,
+        ...(envoyerPayes ? { montant_paye: payesLignes[index] } : {}),
+      }))
   }
 
   const getMainLibelle = () => {
@@ -1112,7 +1206,7 @@ export default function EncaissementForm({
         canal: formData.canal,
         compte_bancaire_id: formData.compte_bancaire_id ? Number(formData.compte_bancaire_id) : null,
         created_by: user?.id,
-        articles: buildArticlePayload(),
+        articles: buildArticlePayload(true),
       })
 
       const proCreated = Array.isArray(created) ? created[0] : created
@@ -1192,6 +1286,27 @@ export default function EncaissementForm({
         "Un encaissement fait entrer de l'argent. Pour en faire sortir, passez par une sortie de fonds ou un retour en trésorerie.",
       )
       return false
+    }
+
+    if (!isProforma) {
+      const depasse = articleRows.findIndex(
+        (row, index) => ligneValide(row) && payesLignes[index] - row.montant > 0.009,
+      )
+      if (depasse >= 0) {
+        onError(
+          'Payé par ligne',
+          `Le payé de la ligne « ${articleRows[depasse].libelle.trim()} » dépasse son total.`,
+        )
+        return false
+      }
+      if (Math.abs(ecartRecette) > 0.009) {
+        onError(
+          'Payé par ligne',
+          `Les lignes totalisent ${formatCurrency(montantPayeNoteUSD)} USD `
+          + `pour une recette de ${formatCurrency(getMontantPayeUSD())} USD. Corrigez le payé des lignes.`,
+        )
+        return false
+      }
     }
 
     if (formData.canal === 'BANQUE' && !formData.compte_bancaire_id) {
@@ -2053,13 +2168,17 @@ export default function EncaissementForm({
                 .map((l) => <option key={l} value={l} />)}
             </datalist>
             <div className={styles.articleTableWrap}>
-              <table className={styles.articleTable}>
+              <table
+                className={`${styles.articleTable} ${styles.articleTableAvecPaye}`}
+              >
                 <thead>
                   <tr>
                     <th>Libellé</th>
                     <th>Quantité</th>
                     <th>Prix unitaire</th>
                     <th>Total</th>
+                    <th>Payé (USD)</th>
+                    <th>Reste</th>
                     <th>Action</th>
                   </tr>
                 </thead>
@@ -2090,6 +2209,23 @@ export default function EncaissementForm({
                         <span className={styles.tarifPoste}>
                           → {tarifLigne.budget_poste_libelle}
                         </span>
+                      )}
+                      {/* Plusieurs lignes : chacune peut tomber sur son poste.
+                          Un tarif qui impose le sien l'affiche ci-dessus. */}
+                      {impacteLeBudget && articles.length >= 2 && !tarifLigne?.budget_poste_id && (
+                        <select
+                          className={styles.lignePoste}
+                          value={article.budget_poste_id ? String(article.budget_poste_id) : ''}
+                          onChange={(e) => choisirPosteLigne(index, e.target.value)}
+                          aria-label={`Poste budgétaire de la ligne ${article.libelle || index + 1}`}
+                        >
+                          <option value="">Poste : celui de l'encaissement</option>
+                          {postesImputables.map((poste) => (
+                            <option key={poste.id} value={poste.id}>
+                              {poste.code} - {poste.libelle}
+                            </option>
+                          ))}
+                        </select>
                       )}
                       {tarifLigne?.project_activity_id && libelleProjet(String(tarifLigne.project_activity_id)) && (
                         <span className={styles.tarifPoste}>
@@ -2137,6 +2273,26 @@ export default function EncaissementForm({
                       )}
                         </td>
                         <td data-label="Total"><strong>{formatCurrency(row?.montant || 0)}</strong></td>
+                        {(
+                          <td data-label="Payé">
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              step="0.01"
+                              value={article.paye ?? ''}
+                              placeholder="0"
+                              onChange={(e) => saisirPayeLigne(index, e.target.value)}
+                              disabled={!row || !ligneValide(row) || row.montant <= 0}
+                              aria-label={`Payé sur la ligne ${article.libelle || index + 1} (USD)`}
+                            />
+                          </td>
+                        )}
+                        {(
+                          <td data-label="Reste" className={styles.articleReste}>
+                            {formatCurrency(Math.max(0, roundMoney((row?.montant || 0) - payesLignes[index])))}
+                          </td>
+                        )}
                         <td data-label="Action">
                     <button
                       type="button"
@@ -2157,11 +2313,28 @@ export default function EncaissementForm({
                   <tr>
                     <td colSpan={3} className={styles.articleTotalLabel}>Total général</td>
                     <td className={styles.articleTotalValue} data-label="Total général">{formatCurrency(montantTotalArticles)}</td>
+                    <td className={styles.articleTotalValue} data-label="Payé">
+                      {formatCurrency(montantPayeNoteUSD)}
+                    </td>
+                    <td className={styles.articleTotalValue} data-label="Reste">
+                      {formatCurrency(Math.max(0, roundMoney(montantTotalArticles - montantPayeNoteUSD)))}
+                    </td>
                     <td className={styles.articleTotalSpacer} />
                   </tr>
                 </tfoot>
               </table>
             </div>
+            {/* Le payé se tape sur chaque ligne ; le montant payé en découle. */}
+            <p className={styles.ventilationBar}>
+              Saisissez dans la colonne « Payé » ce que la personne règle sur chaque ligne.
+              Le montant payé de l'encaissement en est la somme.
+              {formData.devise_perception === 'CDF' ? ' Montants en USD, convertis au taux de la note.' : ''}
+              {recetteSource && Math.abs(ecartRecette) > 0.009 && (
+                <span className={styles.ventilationEcart} role="status">
+                  {' '}Reste à répartir sur les lignes : {formatCurrency(ecartRecette)} USD
+                </span>
+              )}
+            </p>
           </div>
           </div>
 
@@ -2178,8 +2351,8 @@ export default function EncaissementForm({
                 Poste budgétaire *
                 {!formData.budget_poste_id && postePrincipalDesLignes && (
                   <span className={styles.tarifPoste}>
-                    {postePrincipalLibelle
-                      ? `Défini par les lignes : ${postePrincipalLibelle}`
+                    {libellePosteDesLignes
+                      ? `Défini par les lignes : ${libellePosteDesLignes}`
                       : 'Défini par les libellés tarifés'}
                   </span>
                 )}
@@ -2196,8 +2369,8 @@ export default function EncaissementForm({
                   onFocus={() => setShowBudgetDropdown(true)}
                   onBlur={() => setTimeout(() => setShowBudgetDropdown(false), 120)}
                   placeholder={
-                    postePrincipalLibelle && !formData.budget_poste_id
-                      ? `Déduit des lignes : ${postePrincipalLibelle}`
+                    libellePosteDesLignes && !formData.budget_poste_id
+                      ? `Déduit des lignes : ${libellePosteDesLignes}`
                       : 'Rechercher par code, libellé ou catégorie'
                   }
                 />
@@ -2225,7 +2398,7 @@ export default function EncaissementForm({
               <div className={`${styles.field} ${styles.col6}`}>
                 <small className={styles.warningText}>
                   Les lignes portent {postesDistinctsDesLignes} postes différents. Chacune garde le sien ;
-                  l'encaissement, lui, sera rattaché à {postePrincipalLibelle || 'celui qui porte le plus gros montant'}.
+                  l'encaissement, lui, sera rattaché à {libellePosteDesLignes || 'celui qui porte le plus gros montant'}.
                 </small>
               </div>
             )}
@@ -2265,7 +2438,9 @@ export default function EncaissementForm({
                 step="0.01"
                 min="0"
                 value={formData.montant_paye}
-                onChange={e => setFormData(prev => ({ ...prev, montant_paye: e.target.value }))}
+                onChange={e => recetteSource && setFormData(prev => ({ ...prev, montant_paye: e.target.value }))}
+                readOnly={!recetteSource}
+                title={recetteSource ? 'Montant de la recette à identifier' : 'Somme du payé des lignes'}
                 required
               />
             </div>

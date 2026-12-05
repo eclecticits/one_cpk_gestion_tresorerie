@@ -21,6 +21,14 @@ export interface PaymentHistoryItem {
   statut?: 'ACTIF' | 'ANNULE'
   annule_le?: string | null
   motif_annulation?: string | null
+  /** Part de ce versement sur chaque ligne de la note (USD, unité de la note). */
+  ventilation?: VentilationLigne[]
+}
+
+/** Part d'un versement sur une ligne de la note. */
+export interface VentilationLigne {
+  article_id: string
+  montant: number | string
 }
 
 export interface CreatePaymentRequest {
@@ -35,6 +43,8 @@ export interface CreatePaymentRequest {
   compte_bancaire_id?: number
   reference?: string
   notes?: string
+  /** Où va ce versement, ligne par ligne. Absent : la ligne la plus ancienne d'abord. */
+  ventilation?: VentilationLigne[]
 }
 
 // Liste des paiements pour un encaissement

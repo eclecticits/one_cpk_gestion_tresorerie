@@ -46,7 +46,7 @@ from app.services.export_jobs import serialiser_job, soumettre, types_asynchrone
 from app.services.export_queue import publier
 from app.db.session import get_db
 from app.utils.excel_io import save_workbook
-from app.models.encaissement import Encaissement, EncaissementArticle
+from app.models.encaissement import Encaissement, EncaissementArticle, EncaissementArticleReglement
 from app.models.client import Client
 from app.models.expert_comptable import ExpertComptable
 from app.models.organisation import Organisation
@@ -58,6 +58,7 @@ from app.services.encaissement_flux import (
     versements_numerotes,
 )
 from app.services.entrees_caisse import list_entrees_internes_caisse, list_entrees_internes_banque
+from app.services.encaissement_ventilation import payes_par_article
 from app.services.tenant_identity import tenant_display_name
 from app.services.tranches_decaissement import libelle_tranche, tranches_par_sortie
 from app.models.budget import BudgetExercice, BudgetPoste
@@ -2047,10 +2048,16 @@ async def _articles_avec_poste(
         )
         .order_by(EncaissementArticle.encaissement_id, EncaissementArticle.sort_order, EncaissementArticle.id)
     )
+    lignes = res.all()
+    # Le payé réel de chaque ligne (ventilation des versements), et non un
+    # prorata recalculé ici : l'export dit la même chose que le reçu et le budget.
+    payes = await payes_par_article(db, list({article.encaissement_id for article, _c, _l in lignes}))
     par_note: dict[Any, list[dict[str, Any]]] = defaultdict(list)
-    for article, code, libelle in res.all():
+    for article, code, libelle in lignes:
         par_note[article.encaissement_id].append(
             {
+                "id": article.id,
+                "paye": payes.get(article.id),
                 "libelle": article.libelle or "",
                 "montant": Decimal(str(article.montant or 0)),
                 "poste_id": article.budget_poste_id,
@@ -2070,12 +2077,15 @@ def _parts_par_article(
     montant_paye: Decimal,
     montant_percu: Decimal,
 ) -> list[dict[str, Any]]:
-    """Une part par article : poste, libellé et montants de la note au prorata.
+    """Une part par article : poste, libellé et montants de la note.
 
     Les montants de la note font foi (ils portent la conversion en USD et le
-    paiement) ; l'article ne donne que sa proportion. La dernière part absorbe
-    l'arrondi, si bien que les parts d'une note somment toujours à la note.
-    Une note sans article, ou dont les articles ne pèsent rien, reste une ligne.
+    paiement). Le total se répartit selon le montant de chaque article ; le
+    payé et le perçu selon ce qui a réellement été payé sur chaque article
+    (`encaissement_ventilation`) : 50 sur la ligne de 100, 260 sur celle de
+    400, et non 62 / 248. La dernière part absorbe l'arrondi, si bien que les
+    parts d'une note somment toujours à la note. Une note sans article, ou
+    dont les articles ne pèsent rien, reste une ligne.
     """
     poids_total = sum((a["montant"] for a in articles), Decimal("0"))
     if not articles or poids_total <= 0:
@@ -2096,9 +2106,17 @@ def _parts_par_article(
         "montant_paye": _round_money(montant_paye),
         "montant_percu": _round_money(montant_percu),
     }
+    payes_lignes = [a.get("paye") for a in articles]
+    poids_paye = (
+        sum((Decimal(p) for p in payes_lignes), Decimal("0"))
+        if all(p is not None for p in payes_lignes)
+        else Decimal("0")
+    )
     for index, article in enumerate(articles):
         dernier = index == len(articles) - 1
         ratio = article["montant"] / poids_total
+        # Payé réel de la ligne ; à défaut (aucun payé connu), la proportion du montant.
+        ratio_paye = Decimal(article["paye"]) / poids_paye if poids_paye > 0 else ratio
         part: dict[str, Any] = {
             # Une note d'un seul article garde son libellé de note, comme avant.
             "libelle": article["libelle"] if plusieurs else libelle_note,
@@ -2106,16 +2124,114 @@ def _parts_par_article(
             # Article sans poste : il suit l'en-tête, comme à l'imputation.
             "poste_label": article["poste_label"] if article["poste_id"] else poste_entete_label,
         }
-        for cle, montant in (
-            ("montant_total", montant_total),
-            ("montant_paye", montant_paye),
-            ("montant_percu", montant_percu),
+        for cle, montant, proportion in (
+            ("montant_total", montant_total, ratio),
+            ("montant_paye", montant_paye, ratio_paye),
+            ("montant_percu", montant_percu, ratio_paye),
         ):
-            valeur = restes[cle] if dernier else _round_money(Decimal(montant or 0) * ratio)
+            valeur = restes[cle] if dernier else _round_money(Decimal(montant or 0) * proportion)
             part[cle] = valeur
             restes[cle] -= valeur
         parts.append(part)
     return parts
+
+
+ORIGINES_VENTILATION = {
+    "SAISIE": "Saisi à la caisse",
+    "AUTO": "Ligne la plus ancienne d'abord",
+    "REPRISE": "Reprise au prorata (avant le suivi par ligne)",
+}
+
+
+def _feuille_versements_par_ligne(
+    wb: Workbook,
+    versements: list,
+    *,
+    parts_par_versement: dict[Any, list[tuple[Any, Decimal, str]]],
+    lignes_par_note: dict[Any, list[dict[str, Any]]],
+    periode: str,
+    organisation: str,
+) -> None:
+    """Une ligne par versement ET par ligne de note : ce que la personne a payé
+    sur chaque ligne, le poste qui l'a reçu, et ce qui reste dû sur la ligne.
+
+    Les montants sont en USD (unité de la note), y compris pour un versement en
+    francs : c'est l'unité des lignes et du budget.
+    """
+    ws = wb.create_sheet("Versements par ligne")
+    lignes_feuille: list[list[Any]] = []
+    total = Decimal("0")
+    for ligne in versements:
+        enc = ligne.Encaissement
+        expert = ligne.ExpertComptable
+        client = (
+            f"{expert.numero_ordre} - {expert.nom_denomination}" if expert is not None else (enc.client_nom or "")
+        )
+        facteur = Decimal(str(ligne.facteur or 1)) or Decimal("1")
+        verse_usd = _round_money(Decimal(str(ligne.montant or 0)) / facteur)
+        articles = lignes_par_note.get(enc.id, [])
+        par_id = {a["id"]: a for a in articles}
+        parts = parts_par_versement.get(ligne.versement_id, [])
+        if parts:
+            detail = [(par_id.get(article_id), montant, origine) for article_id, montant, origine in parts]
+        elif len(articles) == 1:
+            detail = [(articles[0], verse_usd, "")]
+        else:
+            # Versement que rien ne ventile (avance reportée, note sans ligne) :
+            # une seule ligne, au poste de la note.
+            detail = [(None, verse_usd, "")]
+        base = [
+            ligne.date_flux.strftime("%d/%m/%Y") if ligne.date_flux else "",
+            enc.numero_recu or "",
+            client,
+        ]
+        for article, montant, origine in detail:
+            poste_note = (
+                f"{enc.budget_poste_code} - {enc.budget_poste_libelle}"
+                if enc.budget_poste_code and enc.budget_poste_libelle
+                else (enc.budget_poste_code or enc.budget_poste_libelle or "")
+            )
+            montant_ligne = article["montant"] if article else None
+            paye_ligne = article.get("paye") if article else None
+            lignes_feuille.append(
+                base
+                + [
+                    (article["libelle"] if article else (enc.libelle or "")) or "",
+                    (article["poste_label"] if article and article["poste_id"] else poste_note) or "",
+                    ORIGINES_VENTILATION.get(origine, "") if len(articles) > 1 else "",
+                    float(montant_ligne) if montant_ligne is not None else "",
+                    float(_round_money(montant)),
+                    float(paye_ligne) if paye_ligne is not None else "",
+                    float(max(montant_ligne - Decimal(paye_ligne), Decimal("0")))
+                    if montant_ligne is not None and paye_ligne is not None
+                    else "",
+                ]
+            )
+            total += _round_money(montant)
+    _build_list_sheet(
+        ws,
+        title="VERSEMENTS PAR LIGNE",
+        subtitle=(
+            f"Période : {periode}  |  Chaque versement détaillé ligne par ligne : ce qui a été payé "
+            "sur chaque ligne de la note, et sur quel poste"
+        ),
+        headers=[
+            "Date du versement",
+            "N° Note de débit",
+            "Client",
+            "Ligne de la note",
+            "Poste budgétaire",
+            "Répartition",
+            "Montant de la ligne (USD)",
+            "Payé sur la ligne ce versement (USD)",
+            "Payé sur la ligne à ce jour (USD)",
+            "Reste dû sur la ligne (USD)",
+        ],
+        data_rows=lignes_feuille,
+        money_cols=(7, 8, 9, 10),
+        total_values={8: float(total)},
+        organisation=organisation,
+    )
 
 
 async def construire_classeur_encaissements(
@@ -2312,6 +2428,27 @@ async def construire_classeur_encaissements(
         versements_periode = (
             await db.execute(versements_query.order_by(v.c.date_flux.desc(), v.c.rang.desc()))
         ).all()
+
+    # Détail par ligne des versements : où chaque versement est allé, ligne par
+    # ligne, avec le poste. Préchargé ici, hors du bloc synchrone du classeur.
+    parts_par_versement: dict[Any, list[tuple[Any, Decimal, str]]] = defaultdict(list)
+    lignes_versements_notes: dict[Any, list[dict[str, Any]]] = {}
+    if versements_periode:
+        ids_versements = [l.versement_id for l in versements_periode if l.versement_id is not None]
+        if ids_versements:
+            res_parts = await db.execute(
+                select(
+                    EncaissementArticleReglement.payment_history_id,
+                    EncaissementArticleReglement.article_id,
+                    EncaissementArticleReglement.montant,
+                    EncaissementArticleReglement.origine,
+                ).where(EncaissementArticleReglement.payment_history_id.in_(ids_versements))
+            )
+            for versement_id, article_id, montant_part, origine in res_parts.all():
+                parts_par_versement[versement_id].append((article_id, Decimal(str(montant_part)), origine))
+        lignes_versements_notes = await _articles_avec_poste(
+            db, organisation_id, list({l.Encaissement.id for l in versements_periode})
+        )
 
     # Entrées internes (approvisionnements banque -> caisse et versements
     # caisse -> banque) : préchargées ici
@@ -2748,6 +2885,15 @@ async def construire_classeur_encaissements(
                     if any((l.devise or "USD").upper() != "USD" for l in versements_periode)
                     else None
                 ),
+            )
+
+            _feuille_versements_par_ligne(
+                wb,
+                versements_periode,
+                parts_par_versement=parts_par_versement,
+                lignes_par_note=lignes_versements_notes,
+                periode=periode,
+                organisation=organisation,
             )
 
         if inclure_annulations or traces:

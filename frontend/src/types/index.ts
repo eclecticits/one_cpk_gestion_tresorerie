@@ -131,6 +131,8 @@ export interface EncaissementArticle {
   budget_poste_id?: number | null
   sort_order: number
   created_at: string
+  /** Payé sur cette ligne, tous versements actifs confondus (USD, unité de la note). */
+  montant_paye?: Money
 }
 
 export interface Encaissement {

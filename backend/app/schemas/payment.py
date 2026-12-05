@@ -25,6 +25,13 @@ class PaymentHistoryBase(DecimalBaseModel):
     notes: str | None = None
 
 
+class VentilationLigne(DecimalBaseModel):
+    """Part d'un versement sur une ligne de la note, dans l'unité de la note."""
+
+    article_id: UUID
+    montant: Decimal = Field(ge=0)
+
+
 class PaymentHistoryCreate(PaymentHistoryBase):
     encaissement_id: UUID
     #: Destination de CE versement, indépendante de celle de la note : un
@@ -35,6 +42,9 @@ class PaymentHistoryCreate(PaymentHistoryBase):
     #: L'argent reçu, dans la devise de la note (des francs pour une note en
     #: francs). Donné, il fait foi et `montant` en est déduit au taux de la note.
     montant_devise: Decimal | None = Field(default=None, gt=0)
+    #: Où va ce versement, ligne par ligne. Vide = la ligne la plus ancienne
+    #: d'abord. Donnée, la somme des parts doit valoir le versement.
+    ventilation: list[VentilationLigne] | None = None
 
 
 class PaymentHistoryResponse(PaymentHistoryBase):
@@ -56,6 +66,8 @@ class PaymentHistoryResponse(PaymentHistoryBase):
     motif_annulation: str | None = None
     annulation_ip: str | None = None
     identification_source_id: UUID | None = None
+    #: Part de ce versement sur chaque ligne de la note (notes à plusieurs lignes).
+    ventilation: list[VentilationLigne] = []
 
     model_config = ConfigDict(from_attributes=True, json_encoders={Decimal: str})
 
@@ -81,7 +93,9 @@ class EncaissementArticleBase(DecimalBaseModel):
 
 
 class EncaissementArticleCreate(EncaissementArticleBase):
-    pass
+    #: Payé sur cette ligne à la création de la note. Donné sur une ligne au
+    #: moins, il fait foi ; la somme des lignes doit valoir le montant payé.
+    montant_paye: Decimal | None = Field(default=None, ge=0)
 
 
 class EncaissementArticleResponse(EncaissementArticleBase):
@@ -90,6 +104,9 @@ class EncaissementArticleResponse(EncaissementArticleBase):
     montant: Decimal = Field(ge=0)
     sort_order: int = 0
     created_at: datetime
+    #: Payé sur cette ligne, tous versements actifs confondus. Le reste de la
+    #: ligne est `montant - montant_paye`.
+    montant_paye: Decimal = Decimal("0")
 
     model_config = ConfigDict(from_attributes=True, json_encoders={Decimal: str})
 

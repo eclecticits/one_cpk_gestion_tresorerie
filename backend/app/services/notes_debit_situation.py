@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.budget import BudgetPoste
 from app.models.encaissement import Encaissement, EncaissementArticle
 from app.models.expert_comptable import ExpertComptable
+from app.services.encaissement_ventilation import payes_par_article
 from app.services.notes_debit_rattachements import Classeur, categorie_membre, classeur, colonne_situation
 
 COLONNES_SITUATION = (
@@ -122,7 +123,15 @@ def calculer_situation(
         for article in lignes_note:
             montant_article = max(Decimal(str(article.get("montant") or 0)), zero)
             exercice_article = int(article.get("exercice") or exercice_note)
-            paye_article = min(montant_article, a_imputer)
+            # Le payé de la ligne vient de la ventilation des versements
+            # (`encaissement_ventilation`), qui suit le même ordre quand la
+            # caisse n'a rien précisé. À défaut, l'imputation en cascade.
+            paye_connu = article.get("paye")
+            paye_article = min(
+                montant_article,
+                a_imputer,
+                max(Decimal(str(paye_connu)), zero) if paye_connu is not None else a_imputer,
+            )
             a_imputer -= paye_article
             reste_article = montant_article - paye_article
 
@@ -181,10 +190,13 @@ async def articles_par_note(db: AsyncSession, note_ids: list[uuid.UUID]) -> dict
             .order_by(EncaissementArticle.encaissement_id, EncaissementArticle.sort_order)
         )
     ).all()
+    payes = await payes_par_article(db, note_ids)
     resultat: dict[uuid.UUID, list[dict[str, Any]]] = {}
     for article, code in lignes:
         resultat.setdefault(article.encaissement_id, []).append(
             {
+                "id": str(article.id),
+                "paye": str(payes.get(article.id, Decimal("0.00"))),
                 "libelle": article.libelle,
                 "categorie": article.categorie or LEGACY,
                 "categorie_libelle": libelle_categorie(article.categorie, article.libelle),

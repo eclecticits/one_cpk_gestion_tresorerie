@@ -23,6 +23,7 @@ from app.modules.comptabilite.models import RUBRIQUE_RECETTE_A_IDENTIFIER
 from app.modules.comptabilite.services.integration_mode import get_accounting_integration_mode
 from app.services.audit_service import log_action
 from app.services.encaissement_repartition import repartir
+from app.services.encaissement_ventilation import enregistrer_parts, postes_des_parts, preparer_ventilation
 from app.services.mouvements_budgetaires import (
     cancel_budget_imputations,
     create_budget_imputation,
@@ -320,8 +321,13 @@ async def record_encaissement_payment(
     rubrique_produit_defaut: str | None = None,
     identification_source_id: uuid.UUID | None = None,
     montant_devise: Decimal | None = None,
+    ventilation: dict[uuid.UUID, Decimal] | None = None,
 ) -> PaymentHistory:
     """Enregistre un versement sur une note.
+
+    `ventilation` : la part de ce versement sur chaque ligne de la note, dans
+    l'unité de la note, telle que la caisse l'a saisie. Absente, la ligne la
+    plus ancienne se paie d'abord (`encaissement_ventilation`).
 
     `montant` est dans l'unité de la note (dollars pour une note en francs, cf.
     `facteur_devise`). `montant_devise`, s'il est donné, est l'argent réellement
@@ -420,16 +426,22 @@ async def record_encaissement_payment(
         else budget_poste_id is not None
     )
 
-    # Les articles portent chacun leur poste : un versement se répartit entre
-    # eux au prorata. Un encaissement mono-poste — le cas courant — donne une
-    # seule part, du montant exact du versement. Une note reportée à la clôture
-    # se recouvre sur ses postes d'arriérés, dans la proportion reportée.
+    # Où va l'argent, ligne par ligne : saisi par la caisse, ou la ligne la
+    # plus ancienne d'abord. Le budget suit ces parts, chacune au poste de sa
+    # ligne — sans prorata. Une note reportée à la clôture se recouvre sur ses
+    # postes d'arriérés, dans la proportion reportée.
+    lignes_note, parts_lignes = await preparer_ventilation(
+        db, note=encaissement, montant=montant, saisie=ventilation
+    )
     repartition: list[tuple[int, Decimal]] = []
     if impact_budgetaire:
         lignes, poste_par_defaut = await lignes_de_recouvrement(
             db, organisation_id=organisation_id, encaissement=encaissement
         )
-        repartition = repartir(lignes, montant, poste_par_defaut=poste_par_defaut)
+        if poste_par_defaut is not None and len(lignes_note) >= 2:
+            repartition = postes_des_parts(lignes_note, parts_lignes, montant, poste_par_defaut)
+        else:
+            repartition = repartir(lignes, montant, poste_par_defaut=poste_par_defaut)
         await verifier_postes_ouverts(
             db,
             organisation_id=organisation_id,
@@ -465,6 +477,14 @@ async def record_encaissement_payment(
     )
     db.add(payment)
     await db.flush()
+    enregistrer_parts(
+        db,
+        organisation_id=organisation_id,
+        versement_id=payment.id,
+        lignes=lignes_note,
+        parts=parts_lignes,
+        saisie=bool(ventilation),
+    )
     if source is not None:
         await recalculer_statut(db, organisation_id=organisation_id, source=source)
         await journaliser_identification(

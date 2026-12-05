@@ -18,7 +18,8 @@ Trois règles tiennent l'ensemble :
 
 Les montants reportés servent de poids : un versement sur une note reportée se
 répartit entre les postes d'arriérés dans leur proportion, comme un versement
-ordinaire entre les articles (`encaissement_repartition.repartir`).
+ordinaire entre les articles. Le reste reporté, lui, est le reste réel de
+chaque ligne (`encaissement_ventilation.restes_par_poste`).
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from app.models.mouvement_budget_imputation import MouvementBudgetImputation
 from app.models.payment_history import PaymentHistory
 from app.models.report_creance import REPORT_ACTIVE, REPORT_ANNULE, REPORT_REMPLACE, ReportCreance
 from app.services.encaissement_repartition import repartir
+from app.services.encaissement_ventilation import restes_par_poste
 
 #: En deçà, le reste dû est un arrondi, pas une créance.
 SEUIL_RESTE = Decimal("0.01")
@@ -233,7 +235,14 @@ async def reporter_creances_exercice(
                 )
             ).all()
         }
-        for poste_id, montant in repartir(lignes, reste, poste_par_defaut=defaut):
+        # Le reste de chaque ligne, tel que les versements l'ont laissé ; une
+        # note déjà reportée garde la proportion de ses reports.
+        parts_note = (
+            await restes_par_poste(db, note=enc, poste_par_defaut=defaut) if defaut is not None else None
+        )
+        if parts_note is None:
+            parts_note = repartir(lignes, reste, poste_par_defaut=defaut)
+        for poste_id, montant in parts_note:
             if poste_id in postes_source and poste_id not in deja:
                 parts.append((enc, poste_id, montant))
         remplaces.extend(

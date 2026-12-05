@@ -2,10 +2,10 @@ import { useMemo, useState, useEffect } from 'react'
 import { getPaymentHistory, createPayment, cancelPayment, annulerResteDu, CanalPaiement, PaymentHistoryItem } from '../api/payments'
 import { listComptesBancaires } from '../api/banques'
 import { apiRequest } from '../lib/apiClient'
-import { Encaissement, ModePaiement } from '../types'
+import { Encaissement, EncaissementArticle, ModePaiement } from '../types'
 import type { CompteBancaire } from '../types/banque'
 import { format } from 'date-fns'
-import { Ban, Banknote, Check, CreditCard, Inbox, Mail, Plus, Scissors } from 'lucide-react'
+import { Ban, Banknote, Check, CreditCard, Inbox, Mail, Plus, Scissors, Wand2 } from 'lucide-react'
 import { formatAmount, toNumber } from '../utils/amount'
 import styles from './PaymentManager.module.css'
 import { useToast } from '../hooks/useToast'
@@ -84,6 +84,20 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
     reference: '',
     notes: '',
   })
+  /** Part saisie de CE versement sur chaque ligne (USD), par id de ligne.
+   *  `null` : rien de saisi, la ligne la plus ancienne se paie d'abord. */
+  const [partsSaisies, setPartsSaisies] = useState<Record<string, string> | null>(null)
+  /** Lignes de la note avec leur payé : la liste des encaissements ne les
+   *  porte pas, on les relit sur la note elle-même. */
+  const [articlesNote, setArticlesNote] = useState<EncaissementArticle[]>(encaissement.articles || [])
+  const chargerLignes = async () => {
+    try {
+      const note = await apiRequest<Encaissement>('GET', `/encaissements/${encaissement.id}`)
+      setArticlesNote(note?.articles || [])
+    } catch {
+      // Sans les lignes, le versement suit la règle par défaut : rien ne bloque.
+    }
+  }
 
   const comptesEligibles = useMemo(
     () =>
@@ -118,6 +132,7 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
 
   useEffect(() => {
     loadHistory()
+    void chargerLignes()
   }, [encaissement.id])
 
   useEffect(() => {
@@ -166,6 +181,19 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
       return
     }
 
+    if (lignesMultiples && partsSaisies !== null) {
+      const depasse = lignesNote.find((l) => partDe(l.id) - l.reste > 0.009)
+      if (depasse) {
+        notifyWarning('Répartition par ligne', `La part de « ${depasse.libelle} » dépasse le reste de la ligne (${formatCurrency(depasse.reste)}).`)
+        return
+      }
+      const somme = arrondir(lignesNote.reduce((t, l) => t + partDe(l.id), 0))
+      if (Math.abs(somme - montant) > 0.009) {
+        notifyWarning('Répartition par ligne', `Les lignes totalisent ${formatCurrency(somme)} pour un versement de ${formatCurrency(montant)}.`)
+        return
+      }
+    }
+
     try {
       await createPayment({
         encaissement_id: encaissement.id,
@@ -176,11 +204,18 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
         compte_bancaire_id: destinationChoisie.compteId,
         reference: paymentData.reference || undefined,
         notes: paymentData.notes || undefined,
+        // Envoyée seulement si la caisse a réparti elle-même : sinon le
+        // serveur applique la règle que l'écran affiche.
+        ...(lignesMultiples && partsSaisies !== null
+          ? { ventilation: lignesNote.map((l) => ({ article_id: l.id, montant: partDe(l.id) })) }
+          : {}),
       })
 
       setPaymentData((prev) => ({ ...prev, montant: '', reference: '', notes: '' }))
+      setPartsSaisies(null)
       setShowAddPayment(false)
       await loadHistory()
+      await chargerLignes()
       onUpdate()
       notifySuccess('Paiement ajouté', 'Le paiement a été enregistré.')
     } catch (error: any) {
@@ -286,6 +321,50 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
   const deviseSaisie = saisieEnFrancs ? 'CDF' : 'USD'
   const restantSaisie = saisieEnFrancs ? Math.round(montantRestant * tauxNote * 100) / 100 : montantRestant
   const isCancelled = (encaissement.statut_operation || 'ACTIVE') === 'ANNULEE'
+
+  // Lignes de la note, dans l'ordre où la règle par défaut les paie : exercice,
+  // puis ordre de la note — le même ordre que le serveur.
+  const arrondir = (v: number) => Math.round(v * 100) / 100
+  const exerciceNote = Number((encaissement as any).exercice || 0)
+  const lignesNote = useMemo(
+    () => articlesNote
+      .filter((a) => toNumber(a.montant) > 0)
+      .map((a) => ({
+        id: a.id,
+        libelle: a.libelle,
+        montant: toNumber(a.montant),
+        paye: toNumber(a.montant_paye),
+        reste: Math.max(0, arrondir(toNumber(a.montant) - toNumber(a.montant_paye))),
+        exercice: Number(a.exercice || exerciceNote || 0),
+        ordre: Number(a.sort_order || 0),
+      }))
+      .sort((x, y) => x.exercice - y.exercice || x.ordre - y.ordre),
+    [articlesNote, exerciceNote],
+  )
+  const libelleLigne = (id: string) => lignesNote.find((l) => l.id === id)?.libelle || 'Ligne retirée'
+  const lignesMultiples = lignesNote.length >= 2
+  const montantVersementUSD = (() => {
+    const saisie = toNumber(paymentData.montant)
+    return arrondir(saisieEnFrancs ? saisie / tauxNote : saisie)
+  })()
+  const partsAuto = useMemo(() => {
+    let aPlacer = montantVersementUSD
+    const parts: Record<string, number> = {}
+    for (const ligne of lignesNote) {
+      const part = arrondir(Math.max(0, Math.min(ligne.reste, aPlacer)))
+      parts[ligne.id] = part
+      aPlacer = arrondir(aPlacer - part)
+    }
+    return parts
+  }, [lignesNote, montantVersementUSD])
+  const partDe = (id: string) => (partsSaisies ? arrondir(toNumber(partsSaisies[id] || 0)) : partsAuto[id] || 0)
+  const ecartParts = arrondir(montantVersementUSD - lignesNote.reduce((t, l) => t + partDe(l.id), 0))
+  const saisirPart = (id: string, valeur: string) => {
+    setPartsSaisies((prev) => {
+      const base = prev ?? Object.fromEntries(lignesNote.map((l) => [l.id, partsAuto[l.id] ? String(partsAuto[l.id]) : '']))
+      return { ...base, [id]: valeur }
+    })
+  }
 
   const statut = getStatutLabel()
 
@@ -587,6 +666,67 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
                 </div>
               )}
 
+              {/* Plusieurs lignes : où va ce versement. Sans rien saisir, la
+                  ligne la plus ancienne se paie d'abord ; la caisse corrige si
+                  la personne a dit autre chose. */}
+              {lignesMultiples && (
+                <div className={styles.field}>
+                  <label>Répartition par ligne (USD)</label>
+                  <table className={styles.lineTable}>
+                    <thead>
+                      <tr>
+                        <th>Ligne</th>
+                        <th>Total</th>
+                        <th>Déjà payé</th>
+                        <th>Reste</th>
+                        <th>Ce versement</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lignesNote.map((ligne) => (
+                        <tr key={ligne.id} className={ligne.reste <= 0 ? styles.lineSoldee : undefined}>
+                          <td>{ligne.libelle}</td>
+                          <td>{formatCurrency(ligne.montant)}</td>
+                          <td>{formatCurrency(ligne.paye)}</td>
+                          <td>{formatCurrency(ligne.reste)}</td>
+                          <td>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              max={ligne.reste}
+                              value={partsSaisies ? (partsSaisies[ligne.id] ?? '') : (partsAuto[ligne.id] ? String(partsAuto[ligne.id]) : '')}
+                              placeholder="0"
+                              onChange={(e) => saisirPart(ligne.id, e.target.value)}
+                              disabled={ligne.reste <= 0}
+                              aria-label={`Part de ce versement sur ${ligne.libelle}`}
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className={styles.lineBar}>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      onClick={() => setPartsSaisies(null)}
+                      disabled={partsSaisies === null}
+                    >
+                      <Wand2 size={15} aria-hidden="true" /> Répartir automatiquement
+                    </button>
+                    <span>
+                      {partsSaisies === null
+                        ? "Automatique : la ligne la plus ancienne se paie d'abord."
+                        : 'Répartition saisie à la main.'}
+                    </span>
+                    {partsSaisies !== null && Math.abs(ecartParts) > 0.009 && (
+                      <span className={styles.lineEcart} role="status">Écart : {formatCurrency(ecartParts)}</span>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className={styles.field}>
                 <label>Notes (optionnel)</label>
                 <textarea
@@ -603,6 +743,7 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
                   onClick={() => {
                     setShowAddPayment(false)
                     setPaymentData((prev) => ({ ...prev, montant: '', reference: '', notes: '' }))
+                    setPartsSaisies(null)
                   }}
                   className={styles.secondaryBtn}
                 >
@@ -674,6 +815,14 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
                   </div>
                   {payment.notes && (
                     <div className={styles.historyNotes}>{payment.notes}</div>
+                  )}
+                  {/* Où ce versement est allé, ligne par ligne. */}
+                  {(payment.ventilation || []).length > 1 && (
+                    <div className={styles.historyNotes}>
+                      {(payment.ventilation || [])
+                        .map((part) => `${libelleLigne(part.article_id)} : ${formatCurrency(part.montant)}`)
+                        .join(' · ')}
+                    </div>
                   )}
                   {annule ? (
                     <div className={styles.historyNotes} style={{ color: '#b91c1c' }}>

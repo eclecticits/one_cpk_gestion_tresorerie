@@ -294,3 +294,52 @@ class EncaissementArticle(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     encaissement = relationship("Encaissement", back_populates="articles")
+
+
+class EncaissementArticleReglement(Base):
+    """Part d'un versement portée sur une ligne de la note.
+
+    Quelqu'un paie 50 sur une ligne de 100 et 260 sur une ligne de 400 : la
+    note ne retient que 310, ceci retient où ils sont allés. Le budget, le reçu,
+    l'export et la Situation lisent ces parts au lieu de les recalculer chacun
+    à sa façon.
+
+    Montant dans l'unité de la note (dollars, même pour un versement en
+    francs). Seul compte le versement encore ACTIF : annulé, ses parts ne
+    pèsent plus, sans avoir à les effacer. Ligne supprimée par un réimport :
+    ses parts disparaissent avec elle, et l'argent retourne à la règle par
+    défaut (`encaissement_ventilation`).
+    """
+
+    __tablename__ = "encaissement_article_reglements"
+    __table_args__ = (
+        UniqueConstraint("payment_history_id", "article_id", name="uq_enc_art_regl_versement_ligne"),
+        CheckConstraint("montant >= 0", name="ck_enc_art_regl_montant_nonneg"),
+        CheckConstraint("origine IN ('SAISIE','AUTO','REPRISE')", name="ck_enc_art_regl_origine"),
+        Index("ix_enc_art_regl_organisation_id", "organisation_id"),
+        Index("ix_enc_art_regl_payment_history_id", "payment_history_id"),
+        Index("ix_enc_art_regl_article_id", "article_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organisation_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("organisations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    payment_history_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("payment_history.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    article_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("encaissement_articles.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    montant: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    #: SAISIE : la caisse a dit où va l'argent. AUTO : la règle par défaut l'a
+    #: placé (ligne la plus ancienne d'abord). REPRISE : versement antérieur à
+    #: ce suivi, reconstitué au prorata, comme le budget l'avait imputé.
+    origine: Mapped[str] = mapped_column(String(10), nullable=False, default="AUTO")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
