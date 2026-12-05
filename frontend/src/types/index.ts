@@ -173,6 +173,10 @@ export interface Encaissement {
   statut_paiement: StatutPaiement
   statut_operation?: 'ACTIVE' | 'ANNULEE'
   motif_annulation?: string | null
+  /** Reste dû annulé après réclamation (cumulé), avec la date et le motif de la dernière annulation. */
+  reste_annule_montant?: Money | null
+  reste_annule_le?: string | null
+  reste_annule_motif?: string | null
   annulee_le?: string | null
   annulee_par_id?: string | null
   annulation_ip?: string | null

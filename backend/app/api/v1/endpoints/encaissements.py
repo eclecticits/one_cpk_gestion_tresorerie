@@ -728,6 +728,9 @@ def _encaissement_to_response(
         "annulee_par_id": str(enc.annulee_par_id) if enc.annulee_par_id else None,
         "annulation_ip": enc.annulation_ip,
         "ancien_statut_operation": enc.ancien_statut_operation,
+        "reste_annule_montant": getattr(enc, "reste_annule_montant", None),
+        "reste_annule_le": getattr(enc, "reste_annule_le", None),
+        "reste_annule_motif": getattr(enc, "reste_annule_motif", None),
         "mode_paiement": enc.mode_paiement,
         "reference": enc.reference,
         "canal": enc.canal,
@@ -3416,6 +3419,37 @@ async def cancel_proforma(
     await db.commit()
     await db.refresh(encaissement)
     return await _encaissement_response(db, encaissement)
+
+
+@router.post("/{encaissement_id}/annuler-reste", response_model=EncaissementResponse)
+async def annuler_reste_encaissement(
+    encaissement_id: str,
+    payload: EncaissementCancelPayload,
+    request: Request,
+    user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant_id),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Annule le reste dû d'une note partiellement payée (réclamation) : les versements restent."""
+    if not await _user_has_permission(db, user, "cancel_encaissement"):
+        raise HTTPException(status_code=403, detail="Privilèges insuffisants (cancel_encaissement)")
+    try:
+        uid = uuid.UUID(encaissement_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid UUID")
+    from app.services.notes_debit_remise import annuler_reste_du
+
+    note = await annuler_reste_du(
+        db,
+        organisation_id=tenant_id,
+        encaissement_id=uid,
+        motif=payload.motif_annulation,
+        user_id=user.id,
+        ip_address=get_request_ip(request),
+    )
+    await db.commit()
+    await db.refresh(note)
+    return await _encaissement_response(db, note)
 
 
 @router.post("/{encaissement_id}/cancel-operation", response_model=EncaissementResponse)

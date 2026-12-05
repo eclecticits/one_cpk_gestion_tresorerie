@@ -152,7 +152,12 @@ async def create_payment(
     return _payment_to_response(payment)
 
 
-@router.post("/{payment_id}/cancel", response_model=PaymentHistoryResponse)
+@router.post(
+    "/{payment_id}/cancel",
+    response_model=PaymentHistoryResponse,
+    # Annuler un versement rend l'argent : même droit qu'annuler un encaissement.
+    dependencies=[Depends(has_permission("cancel_encaissement"))],
+)
 async def cancel_payment(
     payment_id: str,
     payload: PaymentHistoryCancelPayload,

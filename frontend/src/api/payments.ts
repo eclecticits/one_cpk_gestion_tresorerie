@@ -17,6 +17,10 @@ export interface PaymentHistoryItem {
   notes?: string
   created_by?: string
   created_at: string
+  /** ACTIF ou ANNULE : un versement annulé reste dans l'historique. */
+  statut?: 'ACTIF' | 'ANNULE'
+  annule_le?: string | null
+  motif_annulation?: string | null
 }
 
 export interface CreatePaymentRequest {
@@ -41,4 +45,14 @@ export async function getPaymentHistory(encaissementId: string): Promise<Payment
 // Ajouter un paiement
 export async function createPayment(data: CreatePaymentRequest): Promise<PaymentHistoryItem> {
   return apiRequest<PaymentHistoryItem>('POST', '/payment-history', data)
+}
+
+/** Annule un seul versement : l'argent sort d'où il était entré, la note redevient due de ce montant. */
+export async function cancelPayment(paymentId: string, motif: string): Promise<PaymentHistoryItem> {
+  return apiRequest<PaymentHistoryItem>('POST', `/payment-history/${paymentId}/cancel`, { motif_annulation: motif })
+}
+
+/** Annule le reste dû d'une note partiellement payée (réclamation) : les versements restent. */
+export async function annulerResteDu(encaissementId: string, motif: string) {
+  return apiRequest('POST', `/encaissements/${encaissementId}/annuler-reste`, { motif_annulation: motif })
 }

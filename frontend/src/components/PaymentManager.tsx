@@ -1,15 +1,17 @@
 import { useMemo, useState, useEffect } from 'react'
-import { getPaymentHistory, createPayment, CanalPaiement, PaymentHistoryItem } from '../api/payments'
+import { getPaymentHistory, createPayment, cancelPayment, annulerResteDu, CanalPaiement, PaymentHistoryItem } from '../api/payments'
 import { listComptesBancaires } from '../api/banques'
 import { apiRequest } from '../lib/apiClient'
 import { Encaissement, ModePaiement } from '../types'
 import type { CompteBancaire } from '../types/banque'
 import { format } from 'date-fns'
-import { Banknote, Check, CreditCard, Inbox, Mail, Plus } from 'lucide-react'
+import { Ban, Banknote, Check, CreditCard, Inbox, Mail, Plus, Scissors } from 'lucide-react'
 import { formatAmount, toNumber } from '../utils/amount'
 import styles from './PaymentManager.module.css'
 import { useToast } from '../hooks/useToast'
 import { useTreasuryLock } from '../hooks/useTreasuryLock'
+import { usePermissions } from '../hooks/usePermissions'
+import { useConfirmWithInput } from '../contexts/ConfirmContext'
 
 /** Un endroit où l'argent peut entrer, et le moyen qui va avec.
  *
@@ -34,6 +36,11 @@ interface PaymentManagerProps {
 
 export default function PaymentManager({ encaissement, onClose, onUpdate }: PaymentManagerProps) {
   const { notifyError, notifyWarning, notifySuccess } = useToast()
+  const { hasPermission } = usePermissions()
+  const confirmWithInput = useConfirmWithInput()
+  // Même droit que « Annuler l'opération » : rendre de l'argent ou effacer une dette.
+  const canCancel = hasPermission('cancel_encaissement')
+  const [annulationEnCours, setAnnulationEnCours] = useState(false)
   const [history, setHistory] = useState<PaymentHistoryItem[]>([])
   const [loading, setLoading] = useState(true)
   const [showAddPayment, setShowAddPayment] = useState(false)
@@ -182,6 +189,62 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
     }
   }
 
+  // Annuler un seul versement mal saisi : la note reste, et redevient due de ce montant.
+  const handleCancelPayment = async (payment: PaymentHistoryItem) => {
+    if (annulationEnCours) return
+    const result = await confirmWithInput({
+      title: 'Annuler ce versement ?',
+      description: `Le versement de ${formatCurrency(payment.montant, payment.devise)} du ${format(new Date(payment.created_at), 'dd/MM/yyyy')} sera annulé : l'argent sort de ${libelleDestination(payment).toLowerCase() === 'caisse' ? 'la caisse' : libelleDestination(payment)} et la note redevient due de ce montant. Les autres versements ne bougent pas.`,
+      confirmText: 'Annuler le versement',
+      variant: 'danger',
+      inputLabel: 'Motif (obligatoire)',
+      inputPlaceholder: 'Ex : montant mal saisi, versement enregistré deux fois',
+      inputRequired: true,
+      inputMultiline: true,
+      inputRows: 3,
+    })
+    if (!result.confirmed || !result.value?.trim()) return
+    setAnnulationEnCours(true)
+    try {
+      await cancelPayment(payment.id, result.value.trim())
+      notifySuccess('Versement annulé', 'Ressaisissez le bon montant si nécessaire.')
+      onUpdate()
+      onClose()
+    } catch (error: any) {
+      notifyError('Annulation impossible', error?.message || "Le versement n'a pas pu être annulé.")
+    } finally {
+      setAnnulationEnCours(false)
+    }
+  }
+
+  // Réclamation : la note est ramenée à ce qui a été payé, les versements restent.
+  const handleAnnulerReste = async () => {
+    if (annulationEnCours) return
+    const result = await confirmWithInput({
+      title: 'Annuler le reste dû ?',
+      description: `Le reste de ${formatCurrency(montantRestant)} ne sera plus réclamé : la note est ramenée à ce qui a été payé (${formatCurrency(montantPaye)}) et passe à « Payé ». Les versements ne bougent pas ; aucun mouvement de caisse ni de banque.`,
+      confirmText: 'Annuler le reste dû',
+      variant: 'danger',
+      inputLabel: 'Motif (obligatoire)',
+      inputPlaceholder: 'Ex : réclamation du membre acceptée, pénalité contestée',
+      inputRequired: true,
+      inputMultiline: true,
+      inputRows: 3,
+    })
+    if (!result.confirmed || !result.value?.trim()) return
+    setAnnulationEnCours(true)
+    try {
+      await annulerResteDu(encaissement.id, result.value.trim())
+      notifySuccess('Reste dû annulé', 'La note est soldée.')
+      onUpdate()
+      onClose()
+    } catch (error: any) {
+      notifyError('Annulation impossible', error?.message || "Le reste dû n'a pas pu être annulé.")
+    } finally {
+      setAnnulationEnCours(false)
+    }
+  }
+
   // Où cet argent est entré. Deux versements d'une même note peuvent viser deux
   // endroits : le lire sur la note effacerait justement ce qu'on cherche ici.
   const libelleDestination = (payment: PaymentHistoryItem) => {
@@ -249,6 +312,16 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
             <span className={styles.label}>Description:</span>
             <span className={styles.value}>{encaissement.description}</span>
           </div>
+          {toNumber(encaissement.reste_annule_montant) > 0 && (
+            <div className={styles.infoRow}>
+              <span className={styles.label}>Reste annulé:</span>
+              <span className={styles.value}>
+                {formatCurrency(encaissement.reste_annule_montant)}
+                {encaissement.reste_annule_le ? ` le ${format(new Date(encaissement.reste_annule_le), 'dd/MM/yyyy')}` : ''}
+                {encaissement.reste_annule_motif ? ` · ${encaissement.reste_annule_motif}` : ''}
+              </span>
+            </div>
+          )}
           {isCancelled && (
             <div className={styles.infoRow}>
               <span className={styles.label}>État:</span>
@@ -283,6 +356,20 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
             </div>
           </div>
         </div>
+
+        {canCancel && !isCancelled && montantRestant > 0 && montantPaye > 0 && !showAddPayment && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '12px' }}>
+            <button
+              type="button"
+              onClick={() => void handleAnnulerReste()}
+              disabled={annulationEnCours}
+              title="Réclamation acceptée : le reste ne sera plus réclamé, les versements restent"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 12px', fontSize: '13px', fontWeight: 600, color: '#b91c1c', background: '#fff', border: '1px solid #fecaca', borderRadius: '6px', cursor: 'pointer' }}
+            >
+              <Scissors size={15} aria-hidden="true" /> Annuler le reste dû ({formatCurrency(montantRestant)})
+            </button>
+          </div>
+        )}
 
         {!isCancelled && montantRestant > 0 && !showAddPayment && (
           <div style={{marginBottom: '20px'}}>
@@ -560,11 +647,15 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
             </div>
           ) : (
             <div className={styles.historyList}>
-              {history.map((payment) => (
-                <div key={payment.id} className={styles.historyItem}>
+              {history.map((payment) => {
+                const annule = payment.statut === 'ANNULE'
+                return (
+                <div key={payment.id} className={styles.historyItem} style={annule ? { opacity: 0.7 } : undefined}>
                   <div className={styles.historyHeader}>
                     {/* Le versement porte l'argent réellement reçu, dans sa devise. */}
-                    <span className={styles.historyAmount}>{formatCurrency(payment.montant, payment.devise)}</span>
+                    <span className={styles.historyAmount} style={annule ? { textDecoration: 'line-through', color: '#6b7280' } : undefined}>
+                      {formatCurrency(payment.montant, payment.devise)}
+                    </span>
                     <span className={styles.historyDate}>
                       {format(new Date(payment.created_at), 'dd/MM/yyyy HH:mm')}
                     </span>
@@ -584,8 +675,26 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
                   {payment.notes && (
                     <div className={styles.historyNotes}>{payment.notes}</div>
                   )}
+                  {annule ? (
+                    <div className={styles.historyNotes} style={{ color: '#b91c1c' }}>
+                      Annulé{payment.annule_le ? ` le ${format(new Date(payment.annule_le), 'dd/MM/yyyy HH:mm')}` : ''}
+                      {payment.motif_annulation ? ` · ${payment.motif_annulation}` : ''}
+                    </div>
+                  ) : canCancel && !isCancelled && (
+                    <div style={{ marginTop: '8px' }}>
+                      <button
+                        type="button"
+                        onClick={() => void handleCancelPayment(payment)}
+                        disabled={annulationEnCours}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '6px 10px', fontSize: '12px', fontWeight: 600, color: '#b91c1c', background: '#fff', border: '1px solid #fecaca', borderRadius: '6px', cursor: 'pointer' }}
+                      >
+                        <Ban size={14} aria-hidden="true" /> Annuler ce versement
+                      </button>
+                    </div>
+                  )}
                 </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>

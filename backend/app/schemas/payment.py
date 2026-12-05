@@ -143,6 +143,9 @@ class EncaissementBase(DecimalBaseModel):
     annulee_par_id: UUID | None = None
     annulation_ip: str | None = None
     ancien_statut_operation: str | None = None
+    reste_annule_montant: Decimal | None = None
+    reste_annule_le: datetime | None = None
+    reste_annule_motif: str | None = None
     date_encaissement: datetime | None = None
     date_paiement: datetime | None = None
     budget_poste_id: int | None = None

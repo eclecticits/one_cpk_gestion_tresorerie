@@ -187,6 +187,16 @@ class Encaissement(Base):
     )
     annulation_ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
     ancien_statut_operation: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    #: Reste dû annulé après réclamation (cumulé) : la note est ramenée à ce
+    #: qui a été payé. Une note qui en porte ne s'actualise plus par réimport.
+    reste_annule_montant: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)
+    reste_annule_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reste_annule_par_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reste_annule_motif: Mapped[str | None] = mapped_column(Text, nullable=True)
     
     date_encaissement: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     

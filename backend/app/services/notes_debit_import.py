@@ -1038,6 +1038,12 @@ async def _rapprocher_notes(
                    f"la note {numero} est reportée en arriérés : elle ne s'actualise plus", "NOTE_REPORTEE")
             continue
 
+        if note.reste_annule_le is not None:
+            erreur(ligne, "Total note", None,
+                   f"le reste dû de la note {numero} a été annulé après réclamation : elle ne s'actualise plus",
+                   "NOTE_RESTE_ANNULE")
+            continue
+
         articles = articles_par_note.get(note.id, [])
         gardes = [a for a in articles if (a.categorie or LEGACY) not in categories]
         remplaces = [a for a in articles if (a.categorie or LEGACY) in categories]
