@@ -369,18 +369,30 @@
   font-size: 13px;
 }
 
+/* La ligne des libellés de colonnes prend la couleur du thème de
+   l'organisation, titres en blanc, comme sur Encaissements et Validation. */
 .table th {
   position: sticky;
   top: 0;
-  background: var(--color-bg-muted);
-  color: #475569;
+  background: var(--tenant-primary, #1f6b5c);
+  color: #ffffff;
   font-size: 12px;
   font-weight: 700;
   text-align: left;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 2px solid color-mix(in srgb, var(--tenant-primary, #1f6b5c) 75%, #000000);
   white-space: nowrap;
   z-index: 1;
+}
+
+/* Le poste rattaché, sous le titre d'une colonne : lisible sur le fond du
+   thème. */
+.table th .posteEntete {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.table th .posteEnteteManquant {
+  color: #fde68a;
 }
 
 .table td {
