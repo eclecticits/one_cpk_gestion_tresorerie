@@ -281,6 +281,37 @@ async def test_apercu_puis_envoi_puis_doublon(db_session, test_admin_user, base_
 
 
 @pytest.mark.asyncio
+async def test_date_arretee_celle_des_fichiers_qui_jugent(db_session, test_admin_user, base_releves):
+    """« Arrêtée au » : le dernier BilanForco, chiffre d'affaires ou assurance de
+    l'exercice ; un fichier des personnes physiques, même plus récent, n'en décide pas."""
+    sans_juges = await releves_module.apercu(db_session, base_releves, "2032", "EC/32.96070")
+    # Aucun de ces fichiers : la date du fichier du membre.
+    assert "arrêtée au 01/06/2032 :" in sans_juges["corps"]
+
+    for source, jour, statut in (
+        ("bilan_forco", date(2032, 7, 10), "completed"),
+        ("assurances", date(2032, 7, 3), "completed"),
+        ("chiffres_affaires", date(2032, 9, 1), "failed"),
+        # Autre exercice : ignoré.
+        ("bilan_forco", date(2032, 12, 15), "completed"),
+    ):
+        db_session.add(TableauImport(
+            organisation_id=base_releves, user_id=test_admin_user.id,
+            exercice="2031" if jour.month == 12 else "2032",
+            date_situation=jour, source_type=source, file_name=f"{source}.xlsx", status=statut,
+        ))
+    pp = _xlsx(["N° Ordre", "Nom", "Statut", "Sexe", "Email", "Actif"],
+               [["EC/32.96070", "TSHIBANDA Rose", "en cabinet", "F", "rose@example.org", "Oui"]])
+    await import_source_snapshot(
+        db_session, test_admin_user, base_releves, "pp-2032-bis.xlsx", pp, "personnes_physiques", "2032", date(2032, 8, 1),
+    )
+    await db_session.flush()
+
+    apercu = await releves_module.apercu(db_session, base_releves, "2032", "EC/32.96070")
+    assert "arrêtée au 10/07/2032 :" in apercu["corps"]
+
+
+@pytest.mark.asyncio
 async def test_membre_inconnu(db_session, base_releves):
     with pytest.raises(HTTPException) as exc:
         await releves_module.apercu(db_session, base_releves, "2032", "EC/99.99999")

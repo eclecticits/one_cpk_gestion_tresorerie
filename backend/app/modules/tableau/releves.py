@@ -36,7 +36,7 @@ from datetime import date, datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import inspect as sa_inspect, select
+from sqlalchemy import func, inspect as sa_inspect, select
 from sqlalchemy.orm import defer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -530,8 +530,13 @@ def construire_releve(
     organisation: str,
     fonction_conseil: str | None = None,
     conseil: str | None = None,
+    date_arretee: date | None = None,
 ) -> Releve:
-    """Le relevé d'un membre : texte, destinataires, et s'il peut partir."""
+    """Le relevé d'un membre : texte, destinataires, et s'il peut partir.
+
+    `date_arretee` : la date annoncée (« arrêtée au »), celle des derniers
+    fichiers qui jugent la situation ; à défaut, celle du fichier du membre.
+    """
     numero = membre.get("numero_ordre") or ""
     nom = " ".join(x for x in (membre.get("nom"), membre.get("prenom")) if x).strip()
     categorie = membre.get("categorie")
@@ -570,7 +575,7 @@ def construire_releve(
     exercice_annee = int(annee.group(0)) if annee else None
     evalues = criteres_releve(membre, reglages, exercice_annee)
     criteres = [(label, valeur) for label, valeur, _ in evalues]
-    arretee = _date_fr(membre.get("date_situation"))
+    arretee = _date_fr(date_arretee or membre.get("date_situation"))
     # Les données de l'exercice X préparent le Tableau X+1 : c'est lui que l'on nomme.
     tableau = verdict_engine.annee_tableau(exercice)
     societe = est_morale(categorie)
@@ -842,6 +847,8 @@ class Contexte:
     reglages: verdict_engine.TableauReglages
     organisation: str
     personnes: list[Personne]
+    # Date annoncée dans chaque relevé : voir `date_arretee_releves`.
+    date_arretee: date | None = None
 
 
 def _cle_nom(nom: str | None) -> frozenset[str]:
@@ -906,6 +913,24 @@ def _personnes(fiches: list[CommissionMember], service_id: int | None = None) ->
     return personnes
 
 
+#: Les fichiers qui jugent la situation : formation, chiffre d'affaires, assurance.
+SOURCES_ARRETE = ("bilan_forco", "chiffres_affaires", "assurances")
+
+
+async def date_arretee_releves(db: AsyncSession, organisation_id: int, exercice: str) -> date | None:
+    """La date de situation la plus récente des imports BilanForco, chiffres
+    d'affaires et assurances de l'exercice : celle à laquelle la situation est
+    arrêtée. Les fichiers des personnes physiques et morales n'en décident pas."""
+    return (await db.execute(
+        select(func.max(TableauImport.date_situation)).where(
+            TableauImport.organisation_id == organisation_id,
+            TableauImport.exercice == exercice,
+            TableauImport.source_type.in_(SOURCES_ARRETE),
+            TableauImport.status.in_(("completed", "partial")),
+        )
+    )).scalar_one_or_none()
+
+
 async def _contexte(db: AsyncSession, organisation_id: int, exercice: str) -> Contexte:
     fiches = await load_bureau_members(db, organisation_id, only_opted_in=False)
     reglages = await _reglages(db, organisation_id, exercice)
@@ -914,6 +939,7 @@ async def _contexte(db: AsyncSession, organisation_id: int, exercice: str) -> Co
         reglages=reglages,
         organisation=await _organisation(db, organisation_id),
         personnes=_personnes(fiches, unite_du_releve(fiches, reglages.unite_releve_service_id)),
+        date_arretee=await date_arretee_releves(db, organisation_id, exercice),
     )
 
 
@@ -950,7 +976,7 @@ def _releve_de(membre: dict[str, Any], ctx: Contexte) -> Releve:
     )
     return construire_releve(
         membre, exercice=ctx.exercice, reglages=ctx.reglages, organisation=ctx.organisation,
-        fonction_conseil=fonction, conseil=conseil,
+        fonction_conseil=fonction, conseil=conseil, date_arretee=ctx.date_arretee,
     )
 
 
