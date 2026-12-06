@@ -59,6 +59,12 @@ TEMPLATE_VARIABLES: dict[str, str] = {
     "conclusion": "Conclusion au Tableau : EN RÈGLE ou NON EN RÈGLE",
     "consigne": "Invitation à déclarer sur l'espace membre, vide si le membre est en règle",
     "piece_jointe": "Phrase annonçant le PDF envoyé par e-mail, vide s'il n'est pas parti",
+    "nature": "Nature de la pièce soumise : réquisition, remboursement de transport, groupe de réquisitions",
+    "demandeur": "Personne qui a établi la pièce",
+    "service": "Service ou commission d'origine",
+    "resoumission": "Phrase signalant une pièce resoumise après rejet, avec le motif, vide sinon",
+    "liste": "Pièces concernées, une par ligne",
+    "lien": "Lien vers la page d'examen",
 }
 
 
@@ -111,6 +117,37 @@ DEFAULT_TEMPLATES: dict[str, str] = {
         + "\n"
         "Merci de la déposer sans attendre. Les autorités de l'organisation "
         "reçoivent ce message en copie."
+    ),
+    events.EXAMEN_SOUMISSION: (
+        _header("À EXAMINER")
+        + "{{salutation}}\n"
+        "Une pièce vient d'être soumise à votre examen.\n"
+        "{{resoumission}}\n"
+        "\n"
+        "Montant : *{{montant}} {{devise}}*\n"
+        "\n"
+        + _rows(
+            ("Nature", "{{nature}}"),
+            ("Objet", "{{motif}}"),
+            ("Service", "{{service}}"),
+            ("Demandeur", "{{demandeur}}"),
+            ("Soumise le", "{{date}}"),
+        )
+        + "{{liste}}\n"
+        "\n"
+        "Sans validation ni rejet sous 24 h ouvrées, une relance vous sera adressée.\n"
+        "{{lien}}"
+    ),
+    events.EXAMEN_RELANCE: (
+        _header("EXAMEN EN ATTENTE")
+        + "{{salutation}}\n"
+        "Les pièces ci-dessous attendent votre examen depuis plus de 24 h ouvrées, "
+        "sans validation ni rejet.\n"
+        "\n"
+        "{{liste}}\n"
+        "\n"
+        "Merci de les examiner sans attendre. Ce message est l'unique relance.\n"
+        "{{lien}}"
     ),
     events.FUND_OUTFLOW: (
         _header("SORTIE DE FONDS")

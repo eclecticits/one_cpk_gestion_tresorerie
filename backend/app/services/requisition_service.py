@@ -1543,6 +1543,9 @@ async def submit_requisition_examen_logic(
     req.examen_commentaire = None
     req.examen_par = None
     req.examen_le = None
+    # Départ du délai d'examen : la relance unique part 24 h ouvrées plus tard.
+    req.examen_soumis_le = _utcnow()
+    req.examen_relance_le = None
     req.updated_at = _utcnow()
     # Fait générateur : c'est ici que le budget est gelé.
     await resynchroniser_engagement_requisition(db, req)

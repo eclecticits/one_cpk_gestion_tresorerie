@@ -73,6 +73,7 @@ class WhatsAppSettings:
     enabled: bool = False
     notify_payments: bool = False
     notify_sorties: bool = False
+    notify_examens: bool = False
     provider: str = DEFAULT_PROVIDER
     provider_config: ProviderConfig = field(default_factory=ProviderConfig)
     templates: dict = field(default_factory=dict)
@@ -86,6 +87,8 @@ class WhatsAppSettings:
             return self.notify_payments
         if event_type in event_types.OUTFLOW_EVENTS:
             return self.notify_sorties
+        if event_type in event_types.EXAMEN_EVENTS:
+            return self.notify_examens
         # TEST_MESSAGE : l'activation générale suffit, c'est le seul moyen de
         # vérifier une configuration avant d'ouvrir les familles d'événements.
         return True

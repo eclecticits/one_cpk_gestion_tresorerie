@@ -1205,6 +1205,10 @@ export default function Settings() {
         sortie_copie_whatsapp: normalizePhoneList(payload.sortie_copie_whatsapp || ''),
         justificatif_autorites_emails: normalizeEmailList(payload.justificatif_autorites_emails || ''),
         justificatif_autorites_whatsapp: normalizePhoneList(payload.justificatif_autorites_whatsapp || ''),
+        examen_destinataire_emails: normalizeEmailList(payload.examen_destinataire_emails || ''),
+        examen_destinataire_whatsapp: normalizePhoneList(payload.examen_destinataire_whatsapp || ''),
+        examen_relance_copie_emails: normalizeEmailList(payload.examen_relance_copie_emails || ''),
+        examen_relance_copie_whatsapp: normalizePhoneList(payload.examen_relance_copie_whatsapp || ''),
         justificatif_postes_codes: payload.justificatif_postes_codes || [],
         whatsapp_api_url: (payload.whatsapp_api_url || '').trim(),
         whatsapp_api_key: (payload.whatsapp_api_key || '').trim(),
@@ -2602,6 +2606,43 @@ export default function Settings() {
                               {countCcEmails(notificationSettings.emails_bureau_sortie_cc || '')} adresse(s) détectée(s)
                             </div>
                           </div>
+                        </section>
+
+                        <section className={styles.notificationGroup} aria-labelledby="notif-group-examen">
+                          <div className={styles.notificationGroupHead}>
+                            <h3 id="notif-group-examen">Examen des réquisitions</h3>
+                            <p>
+                              Chaque réquisition, remboursement de transport ou groupe de réquisitions soumis à
+                              l'examen prévient les destinataires ci-dessous (e-mail et WhatsApp). Sans validation
+                              ni rejet 24 heures ouvrées plus tard — le week-end ne compte pas —, une relance unique
+                              leur est adressée, avec la copie en plus. Sans destinataire e-mail, l'adresse « Email
+                              rapporteur (validation 1) » est utilisée.
+                            </p>
+                          </div>
+                          {([
+                            ['examen_destinataire_emails', "Destinataires de l'examen — e-mails", 'secretaire.executif@cpk.org, ...', 'email'],
+                            ['examen_destinataire_whatsapp', "Destinataires de l'examen — numéros WhatsApp", '+243 810 000 000, ...', 'phone'],
+                            ['examen_relance_copie_emails', 'Copie de la relance — e-mails', 'president@cpk.org, ...', 'email'],
+                            ['examen_relance_copie_whatsapp', 'Copie de la relance — numéros WhatsApp', '+243 820 000 000, ...', 'phone'],
+                          ] as const).map(([champ, libelle, exemple, genre]) => (
+                            <div className={styles.field} key={champ}>
+                              <label htmlFor={`notif-${champ}`}>{libelle}</label>
+                              <textarea
+                                id={`notif-${champ}`}
+                                rows={2}
+                                value={notificationSettings[champ] || ''}
+                                onChange={(e) =>
+                                  setNotificationSettings({ ...notificationSettings, [champ]: e.target.value })
+                                }
+                                placeholder={exemple}
+                              />
+                              {genre === 'email' && (
+                                <div className={styles.mutedText} aria-live="polite">
+                                  {countCcEmails(notificationSettings[champ] || '')} adresse(s) détectée(s)
+                                </div>
+                              )}
+                            </div>
+                          ))}
                         </section>
 
                         <section className={styles.notificationGroup} aria-labelledby="notif-group-beneficiaires">

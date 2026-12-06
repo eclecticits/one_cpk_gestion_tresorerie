@@ -289,6 +289,10 @@ def _notification_settings_out(ns: SystemSettings) -> dict:
         "sortie_copie_whatsapp": ns.sortie_copie_whatsapp or "",
         "justificatif_autorites_emails": ns.justificatif_autorites_emails or "",
         "justificatif_autorites_whatsapp": ns.justificatif_autorites_whatsapp or "",
+        "examen_destinataire_emails": getattr(ns, "examen_destinataire_emails", "") or "",
+        "examen_destinataire_whatsapp": getattr(ns, "examen_destinataire_whatsapp", "") or "",
+        "examen_relance_copie_emails": getattr(ns, "examen_relance_copie_emails", "") or "",
+        "examen_relance_copie_whatsapp": getattr(ns, "examen_relance_copie_whatsapp", "") or "",
         "justificatif_postes_codes": list(ns.justificatif_postes_codes or []),
         "email_validation_1": ns.email_validation_1,
         "email_validation_final": ns.email_validation_final,
@@ -1295,10 +1299,10 @@ async def upsert_notification_settings(
         data["emails_bureau_sortie_cc"] = _normalize_email_list(data.get("emails_bureau_sortie_cc"))
     if "emails_paiement_cc" in data:
         data["emails_paiement_cc"] = _normalize_email_list(data.get("emails_paiement_cc"))
-    for field in ("sortie_copie_emails", "justificatif_autorites_emails"):
+    for field in ("sortie_copie_emails", "justificatif_autorites_emails", "examen_destinataire_emails", "examen_relance_copie_emails"):
         if field in data:
             data[field] = _normalize_email_list(data.get(field)) or ""
-    for field in ("sortie_copie_whatsapp", "justificatif_autorites_whatsapp"):
+    for field in ("sortie_copie_whatsapp", "justificatif_autorites_whatsapp", "examen_destinataire_whatsapp", "examen_relance_copie_whatsapp"):
         if field in data:
             data[field] = _normalize_phone_list(data.get(field)) or ""
     if "justificatif_postes_codes" in data:

@@ -41,6 +41,7 @@ class WhatsAppSettingsOut(BaseModel):
     enabled: bool = False
     notify_payments: bool = False
     notify_sorties: bool = False
+    notify_examens: bool = False
     provider: str = ""
     provider_label: str = ""
     api_url: str = ""
@@ -93,6 +94,7 @@ class WhatsAppSettingsUpdate(BaseModel):
     enabled: bool | None = None
     notify_payments: bool | None = None
     notify_sorties: bool | None = None
+    notify_examens: bool | None = None
     provider: str | None = Field(default=None, max_length=30)
     api_url: str | None = Field(default=None, max_length=255)
     sender: str | None = Field(default=None, max_length=40)

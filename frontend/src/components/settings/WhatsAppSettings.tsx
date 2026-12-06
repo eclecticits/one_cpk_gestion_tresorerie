@@ -71,6 +71,7 @@ type ConfigForm = {
   enabled: boolean
   notify_payments: boolean
   notify_sorties: boolean
+  notify_examens: boolean
   provider: string
   api_url: string
   sender: string
@@ -184,6 +185,7 @@ const EMPTY_FORM: ConfigForm = {
   enabled: false,
   notify_payments: false,
   notify_sorties: false,
+  notify_examens: false,
   provider: '',
   api_url: '',
   sender: '',
@@ -199,6 +201,7 @@ function toForm(settings: WhatsAppSettingsData): ConfigForm {
     enabled: settings.enabled,
     notify_payments: settings.notify_payments,
     notify_sorties: settings.notify_sorties,
+    notify_examens: Boolean(settings.notify_examens),
     provider: settings.provider || '',
     api_url: settings.api_url || '',
     sender: settings.sender || '',
@@ -447,6 +450,7 @@ export default function WhatsAppSettings() {
     if (form.enabled !== baseline.enabled) payload.enabled = form.enabled
     if (form.notify_payments !== baseline.notify_payments) payload.notify_payments = form.notify_payments
     if (form.notify_sorties !== baseline.notify_sorties) payload.notify_sorties = form.notify_sorties
+    if (form.notify_examens !== baseline.notify_examens) payload.notify_examens = form.notify_examens
     if (form.provider !== baseline.provider) payload.provider = form.provider
     if (form.api_url !== baseline.api_url) payload.api_url = form.api_url
     if (form.sender !== baseline.sender) payload.sender = form.sender
@@ -724,6 +728,11 @@ export default function WhatsAppSettings() {
             value={form.notify_sorties ? 'Oui' : 'Non'}
             active={form.notify_sorties}
           />
+          <SummaryItem
+            label="Notifications examens"
+            value={form.notify_examens ? 'Oui' : 'Non'}
+            active={form.notify_examens}
+          />
           {isSuperAdmin && (
             <SummaryItem
               label="Clé API enregistrée"
@@ -809,6 +818,24 @@ export default function WhatsAppSettings() {
                   checked={form.notify_sorties}
                   disabled={!canUpdate || !form.enabled}
                   onChange={event => setField('notify_sorties', event.target.checked)}
+                />
+                <span />
+              </span>
+            </label>
+
+            <label className={styles.toggleRow}>
+              <span className={styles.toggleText}>
+                <strong>Notifications d'examen</strong>
+                <em>
+                  Aux destinataires de l'examen (Paramètres, Notifications) : chaque soumission, puis une relance unique à 24 h ouvrées.
+                </em>
+              </span>
+              <span className={styles.switch}>
+                <input
+                  type="checkbox"
+                  checked={form.notify_examens}
+                  disabled={!canUpdate || !form.enabled}
+                  onChange={event => setField('notify_examens', event.target.checked)}
                 />
                 <span />
               </span>

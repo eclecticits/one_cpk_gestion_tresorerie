@@ -43,6 +43,8 @@ export type WhatsAppSettings = {
   enabled: boolean
   notify_payments: boolean
   notify_sorties: boolean
+  /** Soumissions à l'examen et relance, au Secrétaire exécutif. */
+  notify_examens?: boolean
   provider: string
   provider_label: string
   api_url: string
@@ -75,6 +77,7 @@ export type WhatsAppSettingsUpdate = {
   enabled?: boolean
   notify_payments?: boolean
   notify_sorties?: boolean
+  notify_examens?: boolean
   provider?: string
   api_url?: string
   sender?: string

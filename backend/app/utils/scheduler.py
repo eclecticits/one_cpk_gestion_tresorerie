@@ -15,6 +15,7 @@ from app.services.weekly_report import (
 from app.services.monthly_report import run_monthly_report, _resolve_timezone as _monthly_tz
 from app.services.billing_guard import run_billing_guard
 from app.services.justificatifs import run_relances_justificatifs
+from app.services.examen_notifications import run_relances_examen
 
 logger = logging.getLogger("onec_cpk_api.scheduler")
 
@@ -220,6 +221,32 @@ def start_justificatifs_relance_scheduler() -> None:
     if not scheduler.running:
         scheduler.start()
     logger.info("Justificatifs relance scheduler started: every hour.")
+
+
+def start_examen_relance_scheduler() -> None:
+    """Relance, une fois, les pièces en examen depuis 24 h ouvrées.
+
+    Toutes les heures, comme les justificatifs : le délai court à partir de
+    l'heure de soumission. Le verrou consultatif de `run_relances_examen`
+    départage deux processus ; `requisitions.examen_relance_le` empêche toute
+    seconde relance.
+    """
+    global _scheduler
+    if _scheduler is None:
+        _scheduler = AsyncIOScheduler(timezone="UTC")
+    scheduler = _scheduler
+    scheduler.add_job(
+        run_relances_examen,
+        IntervalTrigger(hours=1),
+        id="examen_relance_job",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=REPORT_MISFIRE_GRACE_SECONDS,
+    )
+    if not scheduler.running:
+        scheduler.start()
+    logger.info("Examen relance scheduler started: every hour.")
 
 
 def stop_schedulers() -> None:

@@ -600,8 +600,12 @@ async def test_schedule_examen_submission_notification_uses_validation_email(db_
     req.examen_status = "EN_EXAMEN"
     await db_session.commit()
 
+    # L'envoi vit désormais dans `examen_notifications` : sans membre
+    # « Secrétaire exécutif », l'e-mail retombe sur l'adresse rapporteur.
+    from app.services import examen_notifications
+
     monkeypatch.setattr(
-        requisitions_endpoint,
+        examen_notifications,
         "resolve_smtp_config",
         lambda ns: type(
             "SMTPConfigStub",
@@ -629,7 +633,10 @@ async def test_schedule_examen_submission_notification_uses_validation_email(db_
     assert task.func.__name__ == "send_requisition_workflow_email"
     assert task.kwargs["recipient"] == "validation@example.com"
     assert task.kwargs["subject"] == f"Réquisition soumise à l'examen - {req.numero_requisition}"
-    assert "Une réquisition vient d'être soumise à l'examen dans ONEC Smart." in task.kwargs["body_lines"]
+    assert (
+        f"Une pièce vient d'être soumise à votre examen : réquisition {req.numero_requisition}."
+        in task.kwargs["body_lines"]
+    )
     assert "Demandeur : Alice Createur" in task.kwargs["body_lines"]
 
 

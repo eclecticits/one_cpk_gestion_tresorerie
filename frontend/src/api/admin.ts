@@ -84,6 +84,12 @@ export type NotificationSettings = {
   sortie_copie_whatsapp?: string
   justificatif_autorites_emails?: string
   justificatif_autorites_whatsapp?: string
+  // Examen : les destinataires reçoivent chaque soumission et la relance ;
+  // la copie ne reçoit que la relance unique (24 h ouvrées).
+  examen_destinataire_emails?: string
+  examen_destinataire_whatsapp?: string
+  examen_relance_copie_emails?: string
+  examen_relance_copie_whatsapp?: string
   // Codes des postes dont les sorties proposent la case « justificatif » cochée.
   justificatif_postes_codes?: string[]
   email_validation_1: string

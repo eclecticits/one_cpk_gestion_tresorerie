@@ -29,6 +29,7 @@ from app.api.v1.endpoints.requisitions import (
     _requisition_pdf_fs_path,
     _schedule_bureau_notifications,
 )
+from app.services import examen_notifications
 from app.services.mailer import send_dossier_notification
 from app.services.email_config import resolve_smtp_config
 from app.models.system_settings import SystemSettings
@@ -509,15 +510,22 @@ async def submit_examen_dossier(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Dossier sans réquisitions")
     await _ensure_dossier_scope(user, db, dossier, requisitions, require_all_requisitions=True)
 
+    # Un groupe rejeté puis rouvert revient avec son motif : l'examinateur
+    # saura quoi revérifier.
+    motif_rejet_precedent = (dossier.commentaires_examen or "") if dossier.rejete_le else ""
     dossier.status = "EN_EXAMEN"
     dossier.updated_at = _utcnow()
 
+    soumis_le = _utcnow()
     for req in requisitions:
         req.status = "EN_ATTENTE_COMMISSION" if req.service_id is not None else "EN_ATTENTE"
         req.examen_status = "EN_EXAMEN"
         req.examen_commentaire = None
         req.examen_par = None
         req.examen_le = None
+        # Départ commun du délai d'examen : le groupe se relance d'un bloc.
+        req.examen_soumis_le = soumis_le
+        req.examen_relance_le = None
         req.updated_at = _utcnow()
 
     # Fait générateur de l'engagement pour toutes les réquisitions du dossier.
@@ -537,6 +545,19 @@ async def submit_examen_dossier(
         )
     except Exception:
         logger.exception("Failed to schedule notifications for dossier exam submission")
+
+    # L'examinateur choisi dans les Paramètres : e-mail et WhatsApp. Ne lève pas.
+    await examen_notifications.notifier_soumission(
+        db,
+        background_tasks,
+        organisation_id=tenant_id,
+        pieces=[await examen_notifications.piece_depuis_requisition(db, r) for r in requisitions],
+        entity_type=examen_notifications.ENTITY_DOSSIER,
+        entity_id=str(dossier.id),
+        acteur=user,
+        groupe_reference=dossier.reference,
+        motif_rejet_precedent=motif_rejet_precedent,
+    )
 
     return await _build_dossier_out(db, dossier, requisitions)
 

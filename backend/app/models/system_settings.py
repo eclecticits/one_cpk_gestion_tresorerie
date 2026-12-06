@@ -42,6 +42,13 @@ class SystemSettings(Base):
     sortie_copie_whatsapp: Mapped[str] = mapped_column(Text, nullable=False, default="")
     justificatif_autorites_emails: Mapped[str] = mapped_column(Text, nullable=False, default="")
     justificatif_autorites_whatsapp: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    #: Examen : le Secrétaire exécutif est prévenu à chaque soumission ; ces
+    #: listes ne reçoivent que la relance unique, 24 h ouvrées plus tard.
+    # Examen : qui reçoit chaque soumission (et la relance), choisi à la main.
+    examen_destinataire_emails: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    examen_destinataire_whatsapp: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    examen_relance_copie_emails: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
+    examen_relance_copie_whatsapp: Mapped[str] = mapped_column(Text, nullable=False, default="", server_default="")
     #: Codes des postes budgétaires dont les sorties exigent un justificatif.
     #: Des codes et non des identifiants : ils survivent au passage d'exercice,
     #: qui recrée chaque poste avec un nouvel id. Un code couvre ses sous-postes.
@@ -79,6 +86,9 @@ class SystemSettings(Base):
     whatsapp_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     whatsapp_notify_payments: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     whatsapp_notify_sorties: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    whatsapp_notify_examens: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
 
     # 'evolution' : le fournisseur auto-hébergé déjà utilisé via whatsapp_api_url,
     # donc le défaut qui décrit le mieux l'existant.

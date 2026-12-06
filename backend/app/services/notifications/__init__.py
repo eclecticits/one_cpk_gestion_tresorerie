@@ -20,6 +20,9 @@ si l'e-mail est un jour réunifié ici.
 from .events import (
     ALL_EVENTS,
     EVENT_LABELS,
+    EXAMEN_EVENTS,
+    EXAMEN_RELANCE,
+    EXAMEN_SOUMISSION,
     FUND_OUTFLOW,
     FUND_OUTFLOW_BENEFICIARY,
     JUSTIFICATIF_RELANCE,
@@ -60,6 +63,9 @@ __all__ = [
     # Événements
     "ALL_EVENTS",
     "EVENT_LABELS",
+    "EXAMEN_EVENTS",
+    "EXAMEN_RELANCE",
+    "EXAMEN_SOUMISSION",
     "FUND_OUTFLOW",
     "FUND_OUTFLOW_BENEFICIARY",
     "JUSTIFICATIF_RELANCE",

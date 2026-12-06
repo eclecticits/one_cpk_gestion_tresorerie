@@ -87,6 +87,9 @@ from app.services.notifications import (
     PAYMENT_REMINDER,
     REPORT_SENT,
     REQUISITION_APPROVED,
+    EXAMEN_EVENTS,
+    EXAMEN_SOUMISSION,
+    EXAMEN_RELANCE,
     TABLEAU_SITUATION,
     TEST_MESSAGE,
     Recipient,
@@ -130,6 +133,8 @@ _PREFERRED_EVENT_ORDER = (
     JUSTIFICATIF_RELANCE,
     FUND_OUTFLOW,
     REQUISITION_APPROVED,
+    EXAMEN_SOUMISSION,
+    EXAMEN_RELANCE,
     REPORT_SENT,
     TABLEAU_SITUATION,
     TEST_MESSAGE,
@@ -168,6 +173,8 @@ def _event_family(event_type: str) -> str:
         return "payments"
     if event_type in OUTFLOW_EVENTS:
         return "sorties"
+    if event_type in EXAMEN_EVENTS:
+        return "examens"
     return "service"
 
 
@@ -540,6 +547,7 @@ async def update_whatsapp_settings(
         "enabled": "whatsapp_enabled",
         "notify_payments": "whatsapp_notify_payments",
         "notify_sorties": "whatsapp_notify_sorties",
+        "notify_examens": "whatsapp_notify_examens",
         "provider": "whatsapp_provider",
         "api_url": "whatsapp_api_url",
         "sender": "whatsapp_sender",
@@ -547,7 +555,7 @@ async def update_whatsapp_settings(
         "business_account_id": "whatsapp_business_account_id",
         "template_name": "whatsapp_template_name",
     }
-    booleans = {"enabled", "notify_payments", "notify_sorties"}
+    booleans = {"enabled", "notify_payments", "notify_sorties", "notify_examens"}
 
     touched: list[str] = []
     for field, column in columns.items():

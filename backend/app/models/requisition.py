@@ -115,6 +115,11 @@ class Requisition(BeneficiaireIdentifieMixin, Base):
     examen_commentaire: Mapped[str | None] = mapped_column(Text, nullable=True)
     examen_par: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     examen_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Départ du délai d'examen (24 h ouvrées) : posé à chaque soumission,
+    #: individuelle ou en groupe. `examen_relance_le` verrouille la relance
+    #: unique ; une resoumission remet les deux à neuf.
+    examen_soumis_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    examen_relance_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     motif_rejet: Mapped[str | None] = mapped_column(Text, nullable=True)
     a_valoir: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

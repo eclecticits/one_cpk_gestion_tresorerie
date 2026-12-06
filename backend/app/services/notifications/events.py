@@ -56,6 +56,23 @@ Conservé parce qu'il existait déjà, mais requalifié : le message dit désorm
 « en attente de paiement » pour qu'on ne le confonde pas avec une sortie.
 """
 
+# ── Examen ───────────────────────────────────────────────────────────────────
+
+EXAMEN_SOUMISSION = "EXAMEN_SOUMISSION"
+"""Réquisition, remboursement de transport ou groupe soumis à l'examen.
+
+Part au Secrétaire exécutif, qui examine. Information de travail, pas
+mouvement de trésorerie : sa propre famille, son propre interrupteur.
+"""
+
+EXAMEN_RELANCE = "EXAMEN_RELANCE"
+"""Pièces toujours en examen 24 h ouvrées après leur soumission — relance unique.
+
+Une seule relance par pièce (`requisitions.examen_relance_le` en est le verrou),
+et un seul message par passage : il liste toutes les pièces en retard au lieu
+d'en envoyer un par pièce. La « Copie de la relance » est en copie.
+"""
+
 # ── Rapports ─────────────────────────────────────────────────────────────────
 
 REPORT_SENT = "REPORT_SENT"
@@ -90,7 +107,11 @@ OUTFLOW_EVENTS: frozenset[str] = frozenset(
     {FUND_OUTFLOW, FUND_OUTFLOW_BENEFICIARY, JUSTIFICATIF_RELANCE, REQUISITION_APPROVED}
 )
 
-ALL_EVENTS: frozenset[str] = PAYMENT_EVENTS | OUTFLOW_EVENTS | {REPORT_SENT, TABLEAU_SITUATION, TEST_MESSAGE}
+EXAMEN_EVENTS: frozenset[str] = frozenset({EXAMEN_SOUMISSION, EXAMEN_RELANCE})
+
+ALL_EVENTS: frozenset[str] = (
+    PAYMENT_EVENTS | OUTFLOW_EVENTS | EXAMEN_EVENTS | {REPORT_SENT, TABLEAU_SITUATION, TEST_MESSAGE}
+)
 
 #: Libellés pour l'écran d'historique.
 EVENT_LABELS: dict[str, str] = {
@@ -102,6 +123,8 @@ EVENT_LABELS: dict[str, str] = {
     FUND_OUTFLOW_BENEFICIARY: "Fonds remis au bénéficiaire",
     JUSTIFICATIF_RELANCE: "Relance de justificatif",
     REQUISITION_APPROVED: "Réquisition approuvée",
+    EXAMEN_SOUMISSION: "Soumission à l'examen",
+    EXAMEN_RELANCE: "Relance d'examen",
     REPORT_SENT: "Rapport transmis au Bureau",
     TABLEAU_SITUATION: "Situation au Tableau",
     TEST_MESSAGE: "Message de test",

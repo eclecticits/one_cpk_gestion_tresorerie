@@ -265,6 +265,10 @@ class NotificationSettingsOut(BaseModel):
     sortie_copie_whatsapp: str = ""
     justificatif_autorites_emails: str = ""
     justificatif_autorites_whatsapp: str = ""
+    examen_destinataire_emails: str = ""
+    examen_destinataire_whatsapp: str = ""
+    examen_relance_copie_emails: str = ""
+    examen_relance_copie_whatsapp: str = ""
     justificatif_postes_codes: list[str] = []
     email_validation_1: str
     email_validation_final: str
@@ -294,6 +298,10 @@ class NotificationSettingsUpdateRequest(BaseModel):
     sortie_copie_whatsapp: str | None = None
     justificatif_autorites_emails: str | None = None
     justificatif_autorites_whatsapp: str | None = None
+    examen_destinataire_emails: str | None = None
+    examen_destinataire_whatsapp: str | None = None
+    examen_relance_copie_emails: str | None = None
+    examen_relance_copie_whatsapp: str | None = None
     justificatif_postes_codes: list[str] | None = None
     email_validation_1: str | None = None
     email_validation_final: str | None = None

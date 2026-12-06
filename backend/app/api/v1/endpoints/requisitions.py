@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_current_tenant_id, get_current_tenant_uuid, has_permission, has_any_permission
 from app.core.permissions import EXAMEN_VALIDATION_PERMISSIONS
+from app.services import examen_notifications
 from app.db.session import get_db
 from app.core.config import settings
 from app.models.requisition_annexe import RequisitionAnnexe
@@ -45,7 +46,7 @@ from app.services.dossier_rejet import cloturer_si_echu
 from app.services.reimputation_budgetaire import apercu_reimputation, reimputer_requisition
 from app.services.changement_canal_requisition import changer_canal_requisition, changer_compte_volet
 from app.services.report_cache import invalidate_report_summary_cache
-from app.services.mailer import normalize_email_list, send_requisition_notification, send_requisition_workflow_email
+from app.services.mailer import normalize_email_list, send_requisition_notification
 from app.services.email_config import resolve_smtp_config
 from app.services.system_settings_service import get_system_settings
 from app.services.forecasting import compute_cash_forecast
@@ -808,72 +809,26 @@ async def _schedule_examen_submission_notification(
     background_tasks: BackgroundTasks,
     req: Requisition,
     action_user: User,
+    motif_rejet_precedent: str | None = None,
 ) -> None:
-    ns = await get_system_settings(db, req.organisation_id)
-    smtp_cfg = resolve_smtp_config(ns)
-    if smtp_cfg is None or not ns.email_validation_1:
-        return
+    """Prévient l'examinateur qu'une pièce attend son examen.
 
-    org_res = await db.execute(
-        select(Organisation.nom, Organisation.slug).where(Organisation.id == req.organisation_id).limit(1)
-    )
-    org_row = org_res.one_or_none()
-    org_name = org_row[0] if org_row else None
-    org_slug = org_row[1] if org_row else None
-
-    created_by_name = " ".join(filter(None, [action_user.prenom, action_user.nom])) or action_user.email or "Systeme"
-    if req.created_by:
-        creator_res = await db.execute(select(User).where(User.id == req.created_by))
-        creator = creator_res.scalar_one_or_none()
-        if creator:
-            created_by_name = " ".join(filter(None, [creator.prenom, creator.nom])) or creator.email or created_by_name
-
-    reference = req.numero_requisition
-    subject_label = "Réquisition"
-    subject_action = "soumise"
-    title = "Réquisition soumise à l'examen"
-    dossier_label = "réquisition"
-    if req.type_requisition == "remboursement_transport":
-        subject_label = "Remboursement transport"
-        subject_action = "soumis"
-        title = "Remboursement transport soumis à l'examen"
-        dossier_label = "demande de remboursement de transport"
-        remb_res = await db.execute(
-            select(RemboursementTransport).where(RemboursementTransport.requisition_id == req.id).limit(1)
-        )
-        remboursement = remb_res.scalar_one_or_none()
-        if remboursement and remboursement.numero_remboursement:
-            reference = remboursement.numero_remboursement
-
+    E-mail (avec le bon officiel et les annexes) et WhatsApp, aux
+    « Destinataires de l'examen » choisis dans les Paramètres — repli e-mail sur
+    « Email rapporteur (validation 1) ». Réquisition et remboursement de transport passent ici ;
+    le groupe de réquisitions a son propre appel. Ne lève pas.
+    """
     official_pdf_path, attachment_paths = await _collect_requisition_email_attachments(db, req)
     await _log_requisition_email_preflight(db, req, official_pdf_path, attachment_paths)
-
-    body_lines = [
-        "Bonjour,",
-        f"Une {dossier_label} vient d'être soumise à l'examen dans ONEC Smart.",
-        f"Référence : {reference}",
-        f"Objet : {req.objet or '-'}",
-        f"Montant : {float(req.montant_total or 0):,.2f} $",
-        f"Demandeur : {created_by_name}",
-        "Merci de vous connecter pour procéder à l'examen.",
-    ]
-    if req.type_requisition == "remboursement_transport":
-        body_lines.insert(3, f"Réquisition liée : {req.numero_requisition}")
-
-    background_tasks.add_task(
-        send_requisition_workflow_email,
-        smtp_host=smtp_cfg.host,
-        smtp_port=smtp_cfg.port,
-        smtp_user=smtp_cfg.user,
-        smtp_password=smtp_cfg.password,
-        sender=smtp_cfg.sender,
-        recipient=ns.email_validation_1,
-        subject=f"{subject_label} {subject_action} à l'examen - {reference}",
-        title=title,
-        body_lines=body_lines,
-        brand_name="ONEC",
-        organisation_name=org_name,
-        organisation_slug=org_slug,
+    await examen_notifications.notifier_soumission(
+        db,
+        background_tasks,
+        organisation_id=req.organisation_id,
+        pieces=[await examen_notifications.piece_depuis_requisition(db, req)],
+        entity_type=examen_notifications.ENTITY_REQUISITION,
+        entity_id=str(req.id),
+        acteur=action_user,
+        motif_rejet_precedent=motif_rejet_precedent,
         official_pdf_path=official_pdf_path,
         attachment_paths=attachment_paths,
     )
@@ -2019,6 +1974,11 @@ async def submit_requisition_examen(
         if req.service_id is None or req.service_id not in service_ids:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Réquisition hors de vos commissions")
 
+    # Lu avant la soumission, qui l'efface : une pièce rejetée puis corrigée
+    # revient chez l'examinateur avec le motif de son rejet.
+    motif_rejet_precedent = (
+        (req.examen_commentaire or "") if (req.examen_status or "").upper() == "REJETE" else ""
+    )
     req = await submit_requisition_examen_logic(
         db=db,
         requisition_id=rid,
@@ -2030,6 +1990,7 @@ async def submit_requisition_examen(
             background_tasks=background_tasks,
             req=req,
             action_user=user,
+            motif_rejet_precedent=motif_rejet_precedent,
         )
     except Exception:
         logger.exception("Failed to schedule examen submission notification for requisition %s", req.numero_requisition)
