@@ -187,6 +187,11 @@ export default function Settings() {
   const [collationTotal, setCollationTotal] = useState('')
   const [collation24h, setCollation24h] = useState('')
   const [savingCollation, setSavingCollation] = useState(false)
+  // Frais bancaires constatés en sortie directe : poste proposé d'office (par
+  // son code, qui survit aux exercices) et seuil d'alerte, qui signale sans bloquer.
+  const [fraisPosteCode, setFraisPosteCode] = useState('')
+  const [fraisSeuil, setFraisSeuil] = useState('')
+  const [savingFrais, setSavingFrais] = useState(false)
   const [savingNotificationSettings, setSavingNotificationSettings] = useState(false)
   const [testingNotificationSettings, setTestingNotificationSettings] = useState(false)
   const [weeklyStatus, setWeeklyStatus] = useState<WeeklyReportStatus | null>(null)
@@ -573,6 +578,8 @@ export default function Settings() {
         setCollationParPersonne(String(tenantSettingsRes.collation_plafond_par_personne_usd ?? ''))
         setCollationTotal(String(tenantSettingsRes.collation_plafond_total_usd ?? ''))
         setCollation24h(String(tenantSettingsRes.collation_plafond_24h_usd ?? ''))
+        setFraisPosteCode(String(tenantSettingsRes.frais_bancaires_poste_code ?? ''))
+        setFraisSeuil(String(tenantSettingsRes.frais_bancaires_seuil_alerte_usd ?? ''))
       }
       setAccountingUnmappedCount(mappingsNonMappes)
       setNotificationSettings(notificationSettingsRes.data)
@@ -1113,6 +1120,29 @@ export default function Settings() {
       showError('Erreur de sauvegarde', error?.message || 'Impossible d’enregistrer les plafonds.')
     } finally {
       setSavingCollation(false)
+    }
+  }
+
+  const handleSaveFrais = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const seuil = Number(fraisSeuil)
+    if (!(seuil > 0)) {
+      showError('Seuil invalide', 'Le seuil d’alerte doit être supérieur à 0.')
+      return
+    }
+    setSavingFrais(true)
+    try {
+      const updated = await updateOrganisationSettings({
+        // Chaîne vide : plus de poste proposé d'office.
+        frais_bancaires_poste_code: fraisPosteCode.trim(),
+        frais_bancaires_seuil_alerte_usd: seuil,
+      })
+      setTenantSettings(updated)
+      showSuccess('Réglages enregistrés', 'Ils s’appliqueront aux prochains constats de frais bancaires.')
+    } catch (error: any) {
+      showError('Erreur de sauvegarde', error?.message || 'Impossible d’enregistrer ces réglages.')
+    } finally {
+      setSavingFrais(false)
     }
   }
 
@@ -2396,6 +2426,49 @@ export default function Settings() {
                         <div className={styles.formActions}>
                           <button type="submit" className={styles.primaryBtn} disabled={savingCollation}>
                             {savingCollation ? 'Sauvegarde...' : 'Enregistrer les plafonds'}
+                          </button>
+                        </div>
+                      )}
+                    </form>
+                  </div>
+
+                  {/* Les frais bancaires ne se plafonnent pas : la banque a
+                      déjà prélevé. Le seuil signale un débit inhabituel. */}
+                  <div className={styles.formCard}>
+                    <h3>Frais bancaires (sortie directe)</h3>
+                    <p className={styles.mutedText}>
+                      Les frais prélevés par la banque se constatent depuis la sortie directe, avis de débit à l’appui.
+                      Aucun plafond ne s’y applique ; au-delà du seuil d’alerte, le constat passe mais il est signalé.
+                    </p>
+                    <form onSubmit={handleSaveFrais} className={styles.form}>
+                      <div className={styles.fieldRow}>
+                        <div className={styles.field}>
+                          <label>Code du poste budgétaire proposé</label>
+                          <input
+                            type="text"
+                            maxLength={50}
+                            placeholder="Ex. : II.2.10.5"
+                            value={fraisPosteCode}
+                            onChange={(e) => setFraisPosteCode(e.target.value)}
+                            disabled={!canEditSettings}
+                          />
+                        </div>
+                        <div className={styles.field}>
+                          <label>Seuil d’alerte par débit (USD)</label>
+                          <input
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            value={fraisSeuil}
+                            onChange={(e) => setFraisSeuil(e.target.value)}
+                            disabled={!canEditSettings}
+                          />
+                        </div>
+                      </div>
+                      {canEditSettings && (
+                        <div className={styles.formActions}>
+                          <button type="submit" className={styles.primaryBtn} disabled={savingFrais}>
+                            {savingFrais ? 'Sauvegarde...' : 'Enregistrer'}
                           </button>
                         </div>
                       )}

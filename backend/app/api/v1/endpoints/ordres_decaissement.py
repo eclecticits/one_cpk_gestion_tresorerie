@@ -537,6 +537,9 @@ def _ordre_out(
         "reunion_date": getattr(ordre, "reunion_date", None),
         "participants": getattr(ordre, "participants", None),
         "montant_par_personne": getattr(ordre, "montant_par_personne", None),
+        "frais_nature": getattr(ordre, "frais_nature", None),
+        "frais_reference": getattr(ordre, "frais_reference", None),
+        "frais_date_valeur": getattr(ordre, "frais_date_valeur", None),
         "service_id": ordre.service_id,
         "lignes": ordre.lignes,
         "project_activity_id": getattr(ordre, "project_activity_id", None),
@@ -1067,6 +1070,10 @@ async def list_ordres_decaissement(
         req = req_res.scalar_one_or_none()
     if sans_requisition:
         query = query.where(OrdreDecaissement.requisition_id.is_(None))
+    # Un constat de frais bancaires débite un compte : qui ne voit que la caisse
+    # ne le voit pas, ni dans la liste ni dans le compte qu'elle annonce.
+    if not await _user_has_permission(db, user, "sorties_fonds_banque"):
+        query = query.where(OrdreDecaissement.type_sortie != "FRAIS_BANCAIRES")
     if statut:
         query = query.where(OrdreDecaissement.statut == statut.upper())
     # Période sur la date de création (« Programmé le »), bornes incluses.

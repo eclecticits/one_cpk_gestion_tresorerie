@@ -54,6 +54,8 @@ import ResponsiveModal from '../components/ResponsiveModal'
 import ProjetActiviteSelect from '../components/ProjetActiviteSelect'
 import OrganisationAutocomplete from '../components/OrganisationAutocomplete'
 import { listOrganisationOptions } from '../api/organisation'
+import FraisBancairesForm from '../components/FraisBancairesForm'
+import { usePermissions } from '../hooks/usePermissions'
 import BeneficiaireIdentification, { BENEFICIAIRE_VIDE, payloadBeneficiaire, saisieDepuis, type BeneficiaireSaisie } from '../components/BeneficiaireIdentification'
 import styles from './SortieDirecteProgrammee.module.css'
 
@@ -82,8 +84,20 @@ const fmtMontant = (v: unknown, devise: string) =>
     toNumber(v as any)
   )
 
-const statutLabel = (s: string) =>
-  s === 'PAYE' ? 'Payé par la caisse' : s === 'ANNULE' ? 'Annulé' : 'En attente caisse'
+const estFrais = (o: { type_sortie?: string | null }) => String(o.type_sortie || '') === 'FRAIS_BANCAIRES'
+
+/** Un constat de frais ne passe pas par la caisse : il naît débité. */
+const statutLabel = (s: string, frais = false) =>
+  s === 'PAYE'
+    ? frais ? 'Débité (constaté)' : 'Payé par la caisse'
+    : s === 'ANNULE' ? 'Annulé' : 'En attente caisse'
+
+const natureLabel = (o: { type_sortie?: string | null }) => {
+  const t = String(o.type_sortie || 'SIMPLE')
+  if (t === 'COLLATION') return 'Collation de réunion'
+  if (t === 'FRAIS_BANCAIRES') return 'Frais bancaires'
+  return 'Sortie simple'
+}
 
 const personName = (u?: { prenom?: string | null; nom?: string | null; email?: string | null } | null) => {
   if (!u) return '—'
@@ -101,6 +115,11 @@ export default function SortieDirecteProgrammee() {
   const plafondParPersonne = toNumber(settings?.collation_plafond_par_personne_usd ?? 5)
   const plafondCollationTotal = toNumber(settings?.collation_plafond_total_usd ?? 100)
   const plafondCollation24h = toNumber(settings?.collation_plafond_24h_usd ?? 400)
+  const seuilFraisUsd = toNumber(settings?.frais_bancaires_seuil_alerte_usd ?? 200)
+  // Les frais bancaires débitent un compte : réservés à qui voit la banque.
+  // Le serveur applique la même règle ; ici on n'offre pas ce qu'il refuserait.
+  const { hasPermission } = usePermissions()
+  const peutConstaterFrais = hasPermission('sorties_fonds_banque') && hasPermission('can_direct_disbursement')
 
   const [services, setServices] = useState<Service[]>([])
   const [postes, setPostes] = useState<BudgetPosteSummary[]>([])
@@ -133,7 +152,8 @@ export default function SortieDirecteProgrammee() {
   const [beneficiaireSaisie, setBeneficiaireSaisie] = useState<BeneficiaireSaisie>(BENEFICIAIRE_VIDE)
   // Une collation ne se mesure pas au montant mais au prix par tête : le mode
   // ne dispense d'aucun contrôle, il change l'unité de ce qui est mesuré.
-  const [typeSortie, setTypeSortie] = useState<'SIMPLE' | 'COLLATION'>('SIMPLE')
+  // FRAIS : constat de frais bancaires, formulaire à part (FraisBancairesForm).
+  const [typeSortie, setTypeSortie] = useState<'SIMPLE' | 'COLLATION' | 'FRAIS'>('SIMPLE')
   const [reunionIntitule, setReunionIntitule] = useState('')
   const [reunionDate, setReunionDate] = useState(format(new Date(), 'yyyy-MM-dd'))
   const [participants, setParticipants] = useState('')
@@ -423,13 +443,13 @@ export default function SortieDirecteProgrammee() {
     filteredOrdres.map((o) => ({
       'N° ordre': o.numero_ordre,
       Bénéficiaire: o.beneficiaire,
-      Nature: String(o.type_sortie || 'SIMPLE') === 'COLLATION' ? 'Collation de réunion' : 'Sortie simple',
+      Nature: natureLabel(o),
       Motif: o.motif || '',
       Participants: o.participants ?? '',
       'Montant par personne': o.montant_par_personne ? toNumber(o.montant_par_personne) : '',
       Montant: toNumber(o.montant),
       Devise: String(o.devise || 'USD'),
-      Statut: statutLabel(String(o.statut)),
+      Statut: statutLabel(String(o.statut), estFrais(o)),
       'Programmé par': personName(o.autorise_par_user),
       'Programmé le': o.autorise_le ? format(new Date(o.autorise_le), 'dd/MM/yyyy HH:mm') : '',
       'Payé le': o.paye_le ? format(new Date(o.paye_le), 'dd/MM/yyyy HH:mm') : '',
@@ -587,7 +607,8 @@ export default function SortieDirecteProgrammee() {
         // porte alors exactement ce que l'agent a écrit, et non une phrase
         // reconstituée.
         motif: estCollation ? reunionIntitule.trim() : (motif.trim() || null),
-        type_sortie: typeSortie,
+        // Ce formulaire ne sert jamais un constat de frais (FraisBancairesForm).
+        type_sortie: estCollation ? ('COLLATION' as const) : ('SIMPLE' as const),
         reunion_intitule: estCollation ? reunionIntitule.trim() : null,
         reunion_date: estCollation ? reunionDate : null,
         participants: estCollation ? nbParticipants : null,
@@ -676,6 +697,53 @@ export default function SortieDirecteProgrammee() {
   const capDepasse = devise === 'USD' && (total > plafondActif || prixParTeteDepasse)
   const limitProgress = devise === 'USD' ? Math.min((total / plafondActif) * 100, 100) : 0
 
+  /* Deux natures de sortie directe, deux unités de mesure. Le montant borne
+     la première ; le prix par tête borne la seconde, parce que quarante
+     participants à cinq dollars restent une collation que le plafond de
+     montant refuserait pourtant. La troisième n'est pas une dépense qu'on
+     programme : la banque a déjà prélevé, on constate. */
+  const modeSwitch = (
+    <div className={styles.modeSwitch} role="group" aria-label="Nature de la sortie directe">
+      <button
+        type="button"
+        className={typeSortie === 'SIMPLE' ? styles.modeActif : styles.modeInactif}
+        aria-pressed={typeSortie === 'SIMPLE'}
+        onClick={() => setTypeSortie('SIMPLE')}
+      >
+        Sortie directe simple
+        <small>Plafond {LIMITE_USD} $ par ordre</small>
+      </button>
+      <button
+        type="button"
+        className={estCollation ? styles.modeActif : styles.modeInactif}
+        aria-pressed={estCollation}
+        onClick={() => {
+          setTypeSortie('COLLATION')
+          // Le tarif réglé est le cas courant : le proposer évite une
+          // frappe, sans empêcher de descendre en dessous.
+          if (!montantParPersonne) setMontantParPersonne(String(plafondParPersonne))
+        }}
+      >
+        Collation de réunion
+        <small>
+          {plafondParPersonne} $ par personne, {plafondCollationTotal} $ par réunion,
+          {' '}{plafondCollation24h} $ sur 24 h
+        </small>
+      </button>
+      {peutConstaterFrais && !ordreEnCorrection && (
+        <button
+          type="button"
+          className={typeSortie === 'FRAIS' ? styles.modeActif : styles.modeInactif}
+          aria-pressed={typeSortie === 'FRAIS'}
+          onClick={() => setTypeSortie('FRAIS')}
+        >
+          Frais bancaires
+          <small>Débit déjà prélevé par la banque, avis de débit à l’appui</small>
+        </button>
+      )}
+    </div>
+  )
+
   return (
     <div className={styles.container}>
       <PageHeader
@@ -729,7 +797,32 @@ export default function SortieDirecteProgrammee() {
         </div>
       </section>
 
-      {formOuvert && (
+      {formOuvert && typeSortie === 'FRAIS' && (
+        <FraisBancairesForm
+          modeSwitch={modeSwitch}
+          services={services}
+          postes={postes}
+          referencesLoading={referencesLoading}
+          referencesError={referencesError}
+          onRetryReferences={() => void loadReferences()}
+          reglagesBudget={reglagesBudget}
+          posteCodeDefaut={settings?.frais_bancaires_poste_code}
+          seuilAlerteUsd={seuilFraisUsd}
+          onClose={() => {
+            resetForm()
+            setFormOuvert(false)
+          }}
+          onSaved={async () => {
+            resetForm()
+            setFormOuvert(false)
+            // Le constat naît débité : la liste « en attente » ne le montrerait pas.
+            setStatusFilter('TOUS')
+            await loadOrdres()
+          }}
+        />
+      )}
+
+      {formOuvert && typeSortie !== 'FRAIS' && (
       <form ref={formRef} className={styles.formCard} onSubmit={handleSubmit} noValidate>
         <div className={styles.sectionHeader}>
           <span className={styles.sectionIcon}><ReceiptText size={20} aria-hidden="true" /></span>
@@ -763,38 +856,7 @@ export default function SortieDirecteProgrammee() {
               </button>
             </div>
           )}
-          {/* Deux natures de sortie directe, deux unités de mesure. Le montant
-              borne la première ; le prix par tête borne la seconde, parce que
-              quarante participants à cinq dollars restent une collation que le
-              plafond de montant refuserait pourtant. */}
-          <div className={styles.modeSwitch} role="group" aria-label="Nature de la sortie directe">
-            <button
-              type="button"
-              className={!estCollation ? styles.modeActif : styles.modeInactif}
-              aria-pressed={!estCollation}
-              onClick={() => setTypeSortie('SIMPLE')}
-            >
-              Sortie directe simple
-              <small>Plafond {LIMITE_USD} $ par ordre</small>
-            </button>
-            <button
-              type="button"
-              className={estCollation ? styles.modeActif : styles.modeInactif}
-              aria-pressed={estCollation}
-              onClick={() => {
-                setTypeSortie('COLLATION')
-                // Le tarif réglé est le cas courant : le proposer évite une
-                // frappe, sans empêcher de descendre en dessous.
-                if (!montantParPersonne) setMontantParPersonne(String(plafondParPersonne))
-              }}
-            >
-              Collation de réunion
-              <small>
-                {plafondParPersonne} $ par personne, {plafondCollationTotal} $ par réunion,
-                {' '}{plafondCollation24h} $ sur 24 h
-              </small>
-            </button>
-          </div>
+          {modeSwitch}
 
           <div className={styles.identityGrid}>
             <div className={styles.field}>
@@ -1263,25 +1325,37 @@ export default function SortieDirecteProgrammee() {
                           À valoir{o.instance_beneficiaire ? ` — ${o.instance_beneficiaire}` : ''}
                         </span>
                       )}
+                      {estFrais(o) && (
+                        <span className={styles.aValoirBadge}>
+                          Frais bancaires{o.frais_date_valeur ? ` — valeur ${format(new Date(o.frais_date_valeur), 'dd/MM/yyyy')}` : ''}
+                        </span>
+                      )}
                       {o.motif && <div className={styles.subtle}>{o.motif}</div>}
                     </td>
                     <td data-label="Programmé par">{personName(o.autorise_par_user)}</td>
                     <td data-label="Montant"><strong className={styles.amount}>{fmtMontant(o.montant, String(o.devise))}</strong></td>
                     <td data-label="Statut">
-                      <span className={`${styles.badge} ${styles['b_' + String(o.statut)] || ''}`}>{statutLabel(String(o.statut))}</span>
+                      <span className={`${styles.badge} ${styles['b_' + String(o.statut)] || ''}`}>{statutLabel(String(o.statut), estFrais(o))}</span>
                     </td>
                     <td data-label="Programmé le" className={styles.dateCell}>{o.autorise_le ? format(new Date(o.autorise_le), 'dd/MM/yyyy HH:mm') : '—'}</td>
                     <td data-label="Actions">
                       <div className={styles.rowActions}>
-                        <button
-                          type="button"
-                          className={styles.printBtn}
-                          onClick={() => handlePrint(o)}
-                          title="Imprimer le bon de sortie directe pour signature"
-                          aria-label={`Imprimer l'ordre ${o.numero_ordre}`}
-                        >
-                          <Printer size={15} aria-hidden="true" /> Imprimer
-                        </button>
+                        {/* Un constat de frais n'a pas de bon à signer : sa
+                            pièce est l'avis de débit, jointe à la sortie. */}
+                        {!estFrais(o) && (
+                          <button
+                            type="button"
+                            className={styles.printBtn}
+                            onClick={() => handlePrint(o)}
+                            title="Imprimer le bon de sortie directe pour signature"
+                            aria-label={`Imprimer l'ordre ${o.numero_ordre}`}
+                          >
+                            <Printer size={15} aria-hidden="true" /> Imprimer
+                          </button>
+                        )}
+                        {estFrais(o) && o.sortie_reference_numero && (
+                          <span className={styles.subtle}>Sortie {o.sortie_reference_numero}</span>
+                        )}
                         {o.statut === 'AUTORISE' && (
                           <button
                             type="button"

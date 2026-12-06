@@ -53,6 +53,15 @@ class OrganisationSettings(Base):
         Numeric(14, 2), nullable=False, default=Decimal("400")
     )
 
+    # Frais bancaires constatés en sortie directe. Le poste proposé d'office
+    # est désigné par son CODE et non par son id : un poste se recrée à chaque
+    # exercice, son code reste. Le seuil n'interdit rien — la banque a déjà
+    # prélevé —, il signale un débit inhabituel.
+    frais_bancaires_poste_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    frais_bancaires_seuil_alerte_usd: Mapped[Decimal] = mapped_column(
+        Numeric(14, 2), nullable=False, default=Decimal("200"), server_default="200"
+    )
+
     # Configuration détaillée par module métier (JSONB)
     modules_config: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     #: Ordre dans lequel on essaie les modules à la connexion (clés de

@@ -257,7 +257,7 @@ def _idempotency_advisory_key(tenant_id: int, key: str) -> int:
 #: Les notifier ferait du canal WhatsApp un journal de trésorerie et noierait
 #: les vraies dépenses.
 TYPES_SORTIE_SANS_NOTIFICATION = frozenset(
-    {"versement_banque", "approvisionnement_caisse", "regularisation_caisse"}
+    {"versement_banque", "approvisionnement_caisse", "regularisation_caisse", "frais_bancaires"}
 )
 
 #: Modes de paiement connus, pour déduire le canal annoncé au bénéficiaire.
@@ -1764,7 +1764,11 @@ async def create_sortie_fonds(
     # --- Sortie directe (sans réquisition) : la caisse ne fait qu'exécuter un
     # ordre programmé au préalable par un utilisateur disposant de
     # can_direct_disbursement (plafond 100 USD contrôlé à la programmation).
-    if (payload.type_sortie or "").lower() == "sortie_directe":
+    # Les frais bancaires empruntent le même chemin : un ordre FRAIS_BANCAIRES,
+    # né et réglé d'un seul geste par /frais-bancaires, qui verrouille compte,
+    # montant et poste comme le fait tout ordre direct.
+    type_sortie_ordre_direct = (payload.type_sortie or "").lower()
+    if type_sortie_ordre_direct in ("sortie_directe", "frais_bancaires"):
         if payload.requisition_id is not None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -1797,6 +1801,18 @@ async def create_sortie_fonds(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Cet ordre de sortie directe a déjà été payé ou annulé",
+            )
+        # Un constat de frais ne se paie pas comme une sortie directe, et
+        # inversement : la nature de la pièce (notifiée ou non, justificatif
+        # attendu ou non) ne doit pas dépendre de la porte par laquelle on entre.
+        ordre_est_frais = (ordre.type_sortie or "").upper() == "FRAIS_BANCAIRES"
+        if ordre_est_frais != (type_sortie_ordre_direct == "frais_bancaires"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "Un constat de frais bancaires se règle par le type « frais_bancaires », "
+                    "une sortie directe par le type « sortie_directe »"
+                ),
             )
         # Verrouillage : montant, bénéficiaire et devise proviennent de l'ordre
         if payload.montant_paye is not None and Decimal(payload.montant_paye) != Decimal(ordre.montant or 0):
@@ -3402,7 +3418,19 @@ async def update_sortie_statut(
             .with_for_update()
         )
         ordre_lie = ordre_res.scalar_one_or_none()
-        if ordre_lie is not None:
+        if ordre_lie is not None and (ordre_lie.type_sortie or "").upper() == "FRAIS_BANCAIRES":
+            # Un constat de frais n'est pas une autorisation qui attendrait
+            # d'être rejouée : annuler son règlement, c'est dire que le débit
+            # était mal saisi. Le constat tombe avec lui — et libère la place
+            # au doublon pour la saisie corrigée.
+            ordre_lie.statut = "ANNULE"
+            ordre_lie.annule_par = user.id
+            ordre_lie.annule_le = now
+            ordre_lie.motif_annulation = (
+                (payload.motif_annulation or "").strip() or f"Annulation de la sortie {sortie.reference_numero}"
+            )
+            ordre_lie.updated_at = now
+        elif ordre_lie is not None:
             ordre_lie.statut = "AUTORISE"
             ordre_lie.paye_par = None
             ordre_lie.paye_le = None

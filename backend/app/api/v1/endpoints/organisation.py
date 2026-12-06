@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, select
@@ -290,6 +291,10 @@ async def update_organisation_settings(
         settings.collation_plafond_total_usd = data["collation_plafond_total_usd"]
     if "collation_plafond_24h_usd" in data and data["collation_plafond_24h_usd"] is not None:
         settings.collation_plafond_24h_usd = data["collation_plafond_24h_usd"]
+    if "frais_bancaires_poste_code" in data and data["frais_bancaires_poste_code"] is not None:
+        settings.frais_bancaires_poste_code = data["frais_bancaires_poste_code"].strip() or None
+    if "frais_bancaires_seuil_alerte_usd" in data and data["frais_bancaires_seuil_alerte_usd"] is not None:
+        settings.frais_bancaires_seuil_alerte_usd = data["frais_bancaires_seuil_alerte_usd"]
     if "modules_priorite" in data and data["modules_priorite"] is not None:
         ancien = normaliser_priorite(settings.modules_priorite)
         nouveau = normaliser_priorite(data["modules_priorite"])
@@ -373,6 +378,8 @@ def _settings_out(settings: OrganisationSettings) -> OrganisationSettingsPublicO
         collation_plafond_par_personne_usd=settings.collation_plafond_par_personne_usd,
         collation_plafond_total_usd=settings.collation_plafond_total_usd,
         collation_plafond_24h_usd=settings.collation_plafond_24h_usd,
+        frais_bancaires_poste_code=getattr(settings, "frais_bancaires_poste_code", None),
+        frais_bancaires_seuil_alerte_usd=getattr(settings, "frais_bancaires_seuil_alerte_usd", None) or Decimal("200"),
         modules_config=settings.modules_config,
         modules_priorite=normaliser_priorite(settings.modules_priorite),
         workflow_config=wf.normalize_config(settings.workflow_config),

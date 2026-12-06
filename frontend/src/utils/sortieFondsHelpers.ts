@@ -40,6 +40,7 @@ export const TYPES_SORTIE_LABELS: Record<TypeSortieFonds, string> = {
   versement_banque: 'Versement à la banque',
   approvisionnement_caisse: 'Approvisionnement caisse',
   sortie_directe: 'Sortie directe (max 100$)',
+  frais_bancaires: 'Frais bancaires',
   remboursement_fonds_tiers: 'Reversement de fonds de tiers',
   depense_hors_budget: 'Dépense hors budget',
   remboursement_recette_a_identifier: "Remboursement d'une recette à identifier",

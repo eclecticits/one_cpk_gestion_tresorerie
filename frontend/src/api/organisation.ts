@@ -70,6 +70,11 @@ export type OrganisationSettings = {
    *  borne, il suffirait d'aligner les réunions pour vider la caisse par
    *  petites salles successives, chacune dans les clous. */
   collation_plafond_24h_usd: number | string
+  /** Frais bancaires : poste proposé d'office, désigné par son code (un poste
+   *  se recrée à chaque exercice, son code reste). */
+  frais_bancaires_poste_code?: string | null
+  /** Au-delà, un débit de frais est signalé. Le seuil n'interdit rien. */
+  frais_bancaires_seuil_alerte_usd?: number | string
   modules_config: Record<string, { enabled?: boolean }> | null
   /** Ordre dans lequel on essaie les modules à la connexion ; toujours complet. */
   modules_priorite?: string[]
@@ -139,6 +144,8 @@ export async function updateOrganisationSettings(
       | 'collation_plafond_par_personne_usd'
       | 'collation_plafond_total_usd'
       | 'collation_plafond_24h_usd'
+      | 'frais_bancaires_poste_code'
+      | 'frais_bancaires_seuil_alerte_usd'
       | 'modules_priorite'
     >
   > & { accounting_integration_change_motif?: string | null }

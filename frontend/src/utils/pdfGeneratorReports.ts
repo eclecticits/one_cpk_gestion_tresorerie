@@ -442,6 +442,8 @@ const sortieTypeLabel = (value: string): string => {
       return 'Approvisionnement'
     case 'sortie_directe':
       return 'Sortie directe'
+    case 'frais_bancaires':
+      return 'Frais bancaires'
     default:
       return value || '—'
   }

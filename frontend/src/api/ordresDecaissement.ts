@@ -19,6 +19,55 @@ export async function listPostesDepenseSortieDirecte(): Promise<BudgetPostesResp
   return apiRequest<BudgetPostesResponse>('GET', '/ordres-decaissement/postes-depense')
 }
 
+/** Ce qu'une banque prélève, dans les mots du relevé. Mêmes codes que le serveur. */
+export const NATURES_FRAIS_BANCAIRES: { value: string; label: string }[] = [
+  { value: 'TENUE_COMPTE', label: 'Frais de tenue de compte' },
+  { value: 'COMMISSION_VIREMENT', label: 'Commission sur virement' },
+  { value: 'CARTE_SMS', label: "Frais de carte ou d'alertes SMS" },
+  { value: 'AGIOS', label: 'Agios et intérêts débiteurs' },
+  { value: 'TAXES', label: 'Taxes sur commissions' },
+  { value: 'AUTRE', label: 'Autres frais bancaires' },
+]
+
+export const libelleNatureFrais = (code?: string | null) =>
+  NATURES_FRAIS_BANCAIRES.find((n) => n.value === code)?.label || code || ''
+
+export interface FraisBancairesInput {
+  compte_bancaire_id: number
+  nature: string
+  /** yyyy-MM-dd : jamais dans le futur, on ne constate qu'un débit passé. */
+  date_valeur: string
+  reference: string
+  montant: number
+  budget_poste_id: number
+  service_id: number
+  motif?: string | null
+  project_activity_id?: number | null
+  /** Scan de l'avis de débit ou du relevé : au moins un, exigé. */
+  fichiers: File[]
+}
+
+/**
+ * Constate des frais que la banque a déjà prélevés. Le constat naît réglé :
+ * le compte est débité et le poste consommé dans la même opération.
+ */
+export async function constaterFraisBancaires(
+  input: FraisBancairesInput
+): Promise<OrdreDecaissement & { au_dela_du_seuil?: boolean | null; seuil_alerte_usd?: number | string | null }> {
+  const form = new FormData()
+  form.append('compte_bancaire_id', String(input.compte_bancaire_id))
+  form.append('nature', input.nature)
+  form.append('date_valeur', input.date_valeur)
+  form.append('reference', input.reference)
+  form.append('montant', String(input.montant))
+  form.append('budget_poste_id', String(input.budget_poste_id))
+  form.append('service_id', String(input.service_id))
+  if (input.motif) form.append('motif', input.motif)
+  if (input.project_activity_id) form.append('project_activity_id', String(input.project_activity_id))
+  input.fichiers.forEach((f) => form.append('fichiers', f, f.name))
+  return apiRequest('POST', '/frais-bancaires', form)
+}
+
 export async function listOrdresDecaissement(params: {
   requisition_id?: string
   sans_requisition?: boolean

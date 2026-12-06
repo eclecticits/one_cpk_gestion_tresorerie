@@ -48,6 +48,16 @@ def normaliser_cle_reunion(value: str | None) -> str:
     return re.sub(r"\s+", " ", (value or "").lower()).strip()
 
 
+def normaliser_reference_frais(value: str | None) -> str:
+    """Référence d'un avis de débit, telle qu'elle est comparée au doublon.
+
+    Majuscules et espaces resserrés : « rl 2026/11 » et « RL  2026/11 » sont la
+    même ligne du relevé. Seule normalisation, stockée telle quelle dans
+    `frais_reference` : l'index d'unicité compare la colonne nue.
+    """
+    return re.sub(r"\s+", " ", (value or "")).strip().upper()
+
+
 class OrdreDecaissement(BeneficiaireIdentifieMixin, Base):
     """Tranche autorisée d'une réquisition à décaissement progressif.
 
@@ -87,7 +97,36 @@ class OrdreDecaissement(BeneficiaireIdentifieMixin, Base):
         ),
         CheckConstraint("montant > 0", name="ck_ordres_decaissement_montant_positif"),
         CheckConstraint(
-            "type_sortie IN ('SIMPLE','COLLATION')", name="ck_ordres_decaissement_type_sortie"
+            "type_sortie IN ('SIMPLE','COLLATION','FRAIS_BANCAIRES')",
+            name="ck_ordres_decaissement_type_sortie",
+        ),
+        CheckConstraint(
+            """
+            type_sortie <> 'FRAIS_BANCAIRES' OR (
+                canal = 'BANQUE'
+                AND compte_bancaire_id IS NOT NULL
+                AND frais_nature IS NOT NULL
+                AND frais_reference IS NOT NULL
+                AND frais_date_valeur IS NOT NULL
+            )
+            """,
+            name="ck_ordres_decaissement_frais_complets",
+        ),
+        # Un même débit ne se constate qu'une fois. Deux commissions de même
+        # montant le même jour sur le même relevé restent possibles si leur
+        # référence diffère ; à référence, nature, date et montant identiques,
+        # c'est la même ligne du relevé saisie deux fois. Un constat annulé
+        # libère la place : c'est ainsi qu'on corrige une erreur de saisie.
+        Index(
+            "uq_ordres_frais_bancaires_debit",
+            "organisation_id",
+            "compte_bancaire_id",
+            "frais_nature",
+            "frais_reference",
+            "frais_date_valeur",
+            "montant",
+            unique=True,
+            postgresql_where=text("type_sortie = 'FRAIS_BANCAIRES' AND statut <> 'ANNULE'"),
         ),
         # Une collation sans nombre de têtes ni prix unitaire n'est qu'un
         # montant qui se réclame d'un nom : ce qui la distingue doit être là.
@@ -168,6 +207,14 @@ class OrdreDecaissement(BeneficiaireIdentifieMixin, Base):
     #: expliquerait.
     participants: Mapped[int | None] = mapped_column(Integer, nullable=True)
     montant_par_personne: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+
+    #: Frais bancaires : la banque s'est servie elle-même, l'ordre CONSTATE un
+    #: débit déjà passé. Ce qui l'identifie sur le relevé : la nature des
+    #: frais, la référence de l'avis ou du relevé (normalisée par
+    #: `normaliser_reference_frais`), la date de valeur du débit.
+    frais_nature: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    frais_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    frais_date_valeur: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     # Volet de règlement : décision ferme posée à l'autorisation, exécutée telle
     # quelle par la caisse. Un ordre est mono-(mode, compte) — c'est ce qui le

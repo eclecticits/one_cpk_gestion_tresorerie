@@ -265,7 +265,11 @@ export interface OrdreDecaissement {
    *  'COLLATION' = collation de réunion, bornée PAR TÊTE : quarante
    *  participants à cinq dollars restent une collation, que le plafond de
    *  montant refuserait pourtant. */
-  type_sortie?: 'SIMPLE' | 'COLLATION' | string
+  type_sortie?: 'SIMPLE' | 'COLLATION' | 'FRAIS_BANCAIRES' | string
+  /** Frais bancaires : ce qui identifie le débit sur le relevé. */
+  frais_nature?: string | null
+  frais_reference?: string | null
+  frais_date_valeur?: string | null
   reunion_intitule?: string | null
   reunion_date?: string | null
   /** Ce qui rend le total vérifiable : le nombre de têtes et le prix de chacune. */
@@ -447,6 +451,8 @@ export type TypeSortieFonds =
   | 'versement_banque'
   | 'approvisionnement_caisse'
   | 'sortie_directe'
+  /** Frais prélevés par la banque, constatés depuis la sortie directe. */
+  | 'frais_bancaires'
   /** Reversement au tiers de fonds encaissés pour son compte : sort de la
    *  trésorerie sans consommer le budget, l'argent n'a jamais été à nous. */
   | 'remboursement_fonds_tiers'

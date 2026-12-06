@@ -35,6 +35,7 @@ from app.api.v1.endpoints import (
     notes_debit,
     online_payments,
     ordres_decaissement,
+    frais_bancaires,
     organisation,
     participants_transport,
     payments,
@@ -151,6 +152,14 @@ api_router.include_router(
 api_router.include_router(sorties_fonds.router, prefix="/sorties-fonds", tags=["sorties-fonds"], dependencies=[Depends(has_permission("sorties_fonds"))])
 api_router.include_router(sorties.router, prefix="/sorties", tags=["sorties"], dependencies=[Depends(has_permission("sorties_fonds"))])
 api_router.include_router(retours_caisse.router, prefix="/retours-caisse", tags=["retours-caisse"], dependencies=[Depends(has_permission("sorties_fonds"))])
+# Constat des frais bancaires : ses propres contrôles (programmer une sortie
+# directe ET voir la banque) sont posés dans l'endpoint.
+api_router.include_router(
+    frais_bancaires.router,
+    prefix="/frais-bancaires",
+    tags=["ordres-decaissement"],
+    dependencies=[Depends(has_permission("can_direct_disbursement"))],
+)
 api_router.include_router(
     ordres_decaissement.router,
     prefix="/ordres-decaissement",

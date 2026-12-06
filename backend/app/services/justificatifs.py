@@ -56,8 +56,10 @@ DELAI_RELANCE = timedelta(days=7)
 ENTITY_SORTIE = "sortie_fonds"
 
 #: Types de sortie qui ne paient personne : mouvements internes de trésorerie.
+#: Les frais bancaires aussi : la banque s'est servie, il n'y a personne à
+#: identifier ni de pièce à réclamer — l'avis de débit est joint au constat.
 TYPES_SANS_BENEFICIAIRE = frozenset(
-    {"versement_banque", "approvisionnement_caisse", "regularisation_caisse"}
+    {"versement_banque", "approvisionnement_caisse", "regularisation_caisse", "frais_bancaires"}
 )
 
 

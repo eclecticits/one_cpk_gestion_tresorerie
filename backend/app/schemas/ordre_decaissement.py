@@ -96,6 +96,14 @@ class OrdreDecaissementOut(DecimalBaseModel):
     reunion_date: date | None = None
     participants: int | None = None
     montant_par_personne: Decimal | None = None
+    #: Frais bancaires : ce qui identifie le débit sur le relevé.
+    frais_nature: str | None = None
+    frais_reference: str | None = None
+    frais_date_valeur: date | None = None
+    #: Rendu au constat seulement : le débit dépasse-t-il le seuil d'alerte ?
+    #: Le seuil n'interdit rien, la banque a déjà prélevé.
+    au_dela_du_seuil: bool | None = None
+    seuil_alerte_usd: Decimal | None = None
     service_id: int | None = None
     lignes: list[dict[str, Any]] | None = None
     project_activity_id: int | None = None

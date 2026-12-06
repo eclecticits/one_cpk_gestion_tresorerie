@@ -31,6 +31,10 @@ class OrganisationSettingsPublicOut(BaseModel):
     collation_plafond_par_personne_usd: Decimal = Decimal("5")
     collation_plafond_total_usd: Decimal = Decimal("100")
     collation_plafond_24h_usd: Decimal = Decimal("400")
+    #: Frais bancaires : poste proposé d'office (par son code) et seuil au-delà
+    #: duquel un débit est signalé. Le seuil n'interdit rien.
+    frais_bancaires_poste_code: str | None = None
+    frais_bancaires_seuil_alerte_usd: Decimal = Decimal("200")
     modules_config: dict[str, Any] | None = None
     #: Toujours complet : un module absent de l'ordre enregistré est ajouté à la fin.
     modules_priorite: list[str] = []
@@ -57,4 +61,7 @@ class OrganisationSettingsUpdate(BaseModel):
     collation_plafond_par_personne_usd: Decimal | None = Field(default=None, gt=0)
     collation_plafond_total_usd: Decimal | None = Field(default=None, gt=0)
     collation_plafond_24h_usd: Decimal | None = Field(default=None, gt=0)
+    #: Chaîne vide : plus de poste proposé d'office.
+    frais_bancaires_poste_code: str | None = Field(default=None, max_length=50)
+    frais_bancaires_seuil_alerte_usd: Decimal | None = Field(default=None, gt=0)
     modules_priorite: list[str] | None = None
