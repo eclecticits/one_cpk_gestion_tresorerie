@@ -107,7 +107,7 @@ def test_rapport_limite_a_une_categorie():
         _dossier(2, "SEC/16.00002", V.NON_INSCRIT, categorie="Société", sexe=None),
         _dossier(3, "ECS/24.0003", V.NON_APPLICABLE, categorie="Stagiaire"),
     ]
-    donnees = _donnees(dossiers, categorie="Société")
+    donnees = _donnees(dossiers, categorie="Société", definitif=True)
     assert donnees["total"] == 1
     assert donnees["conclusions"]["non_en_regle"] == 1
     assert [s["categorie"] for s in donnees["sections"]] == ["Société"]
@@ -115,6 +115,58 @@ def test_rapport_limite_a_une_categorie():
     assert R.titre_rapport(donnees["ctx"]) == "Rapport Tableau 2027 – Société"
     assert openpyxl.load_workbook(io.BytesIO(R.build_excel(donnees))).sheetnames == [R.TITRE_SYNTHESE, "SOCIETES"]
     assert "Rapport Tableau 2027 – Société" in _texte_pdf(donnees)[0]
+
+
+def test_par_defaut_un_projet_le_definitif_se_demande():
+    dossiers = [_dossier(1, "EC/16.00001")]
+    projet = _donnees(dossiers)
+    assert R.titre_rapport(projet["ctx"]) == "Projet de rapport Tableau 2027"
+    premiere = _texte_pdf(projet)[0]
+    assert "Projet de rapport Tableau 2027" in premiere
+    assert R.MENTION_PROJET in premiere
+    synthese = openpyxl.load_workbook(io.BytesIO(R.build_excel(projet)))[R.TITRE_SYNTHESE]
+    assert synthese["A1"].value == "Projet de rapport Tableau 2027"
+    assert synthese["A3"].value == R.MENTION_PROJET
+
+    definitif = _donnees(dossiers, definitif=True)
+    assert R.titre_rapport(definitif["ctx"]) == "Rapport Tableau 2027"
+    assert R.MENTION_PROJET not in _texte_pdf(definitif)[0]
+    assert openpyxl.load_workbook(io.BytesIO(R.build_excel(definitif)))[R.TITRE_SYNTHESE]["A3"].value != R.MENTION_PROJET
+
+
+@pytest.mark.parametrize(("reglage", "attendu"), [
+    ({}, "Projet_Rapport_Tableau_2027_Complet_Base.pdf"),
+    ({"definitif": True}, "Rapport_Tableau_2027_Complet_Base.pdf"),
+    ({"categorie": "EC Cabinet"}, "Projet_Rapport_Tableau_2027_EC_Cabinet_Base.pdf"),
+    ({"categorie": "EC Indépendant"}, "Projet_Rapport_Tableau_2027_EC_Independant_Base.pdf"),
+    ({"categorie": "EC Salarié", "definitif": True}, "Rapport_Tableau_2027_EC_Salarie_Base.pdf"),
+    ({"categorie": "Société"}, "Projet_Rapport_Tableau_2027_Societes_Base.pdf"),
+    ({"personne": "morale", "actif": "oui"}, "Projet_Rapport_Tableau_2027_Personnes_morales_En_exercice_Base.pdf"),
+    # La catégorie dit déjà la personne : le filtre Personne ne se répète pas.
+    ({"categorie": "EC Cabinet", "personne": "physique", "actif": "non"}, "Projet_Rapport_Tableau_2027_EC_Cabinet_Inactifs_Base.pdf"),
+])
+def test_le_nom_du_fichier_dit_categorie_filtres_et_nature(reglage, attendu):
+    assert R.nom_fichier(_ctx(**reglage), "pdf", "Base") == attendu
+
+
+def test_le_fichier_importe_nomme_le_perimetre_sans_accent():
+    assert R.nom_fichier(_ctx(), "xlsx", "Fichier_Tableau été 2026") == "Projet_Rapport_Tableau_2027_Complet_Fichier_Tableau_ete_2026.xlsx"
+
+
+def _pages_avec_filigrane(donnees) -> list[int]:
+    """Numéros des pages qui portent le grand « PROJET » en travers."""
+    with pdfplumber.open(io.BytesIO(R.build_pdf(donnees))) as pdf:
+        return [numero for numero, page in enumerate(pdf.pages, 1) if any(c["size"] > 100 for c in page.chars)]
+
+
+def test_le_filigrane_ne_marque_que_la_derniere_page():
+    dossiers = [_dossier(1, "EC/16.00001"), _dossier(2, "SEC/16.00002", categorie="Société", sexe=None)]
+    projet = _donnees(dossiers)
+    with pdfplumber.open(io.BytesIO(R.build_pdf(projet))) as pdf:
+        nombre = len(pdf.pages)
+    assert nombre > 1
+    assert _pages_avec_filigrane(projet) == [nombre]
+    assert _pages_avec_filigrane(_donnees(dossiers, definitif=True)) == []
 
 
 def test_profil_des_membres_comme_sur_la_page_tableau():
@@ -128,7 +180,7 @@ def test_profil_des_membres_comme_sur_la_page_tableau():
     profil = {rubrique: dict(parts) for rubrique, _, parts in donnees["profil"]}
     # Sexe et activité portent sur les personnes physiques ; l'ancienneté sur tous.
     assert profil["Sexe"] == {"Hommes": 1, "Femmes": 1, "Non renseigné": 1}
-    assert profil["Actifs"] == {"Actifs": 1, "Inactifs": 1, "Non renseigné": 1}
+    assert profil["En exercice"] == {"En exercice": 1, "Inactifs": 1, "Non renseigné": 1}
     assert profil["Ancienneté"] == {"Anciens": 3, "Nouveaux": 1}
 
 
@@ -188,10 +240,10 @@ class TestExportBoutEnBout:
         await run_analyse(db_session, test_admin_user, org, outcome.imp.id)
         pdf, nom_pdf = await export_rapport_complet(db_session, org, outcome.imp.id, "pdf")
         assert pdf.startswith(b"%PDF")
-        assert nom_pdf == f"Rapport_Tableau_2062_{outcome.imp.id}.pdf"
+        assert nom_pdf == "Projet_Rapport_Tableau_2062_Complet_Fichier_rapport.pdf"
         excel, nom_excel = await export_rapport_complet(db_session, org, outcome.imp.id, "xlsx")
         assert excel.startswith(b"PK")
-        assert nom_excel.endswith(".xlsx")
+        assert nom_excel == "Projet_Rapport_Tableau_2062_Complet_Fichier_rapport.xlsx"
 
     @pytest.mark.asyncio
     async def test_telechargement_par_categorie(self, db_session, test_admin_user):
@@ -202,7 +254,7 @@ class TestExportBoutEnBout:
         )
         await run_analyse(db_session, test_admin_user, org, outcome.imp.id)
         contenu, nom = await export_rapport_complet(db_session, org, outcome.imp.id, "xlsx", categorie="EC Cabinet")
-        assert nom == f"Rapport_Tableau_2063_{outcome.imp.id}_EC_Cabinet.xlsx"
+        assert nom == "Projet_Rapport_Tableau_2063_EC_Cabinet_Fichier_categorie.xlsx"
         assert openpyxl.load_workbook(io.BytesIO(contenu)).sheetnames == [R.TITRE_SYNTHESE, "EC EN CABINET"]
         with pytest.raises(HTTPException) as vide:
             await export_rapport_complet(db_session, org, outcome.imp.id, "pdf", categorie="Société")
@@ -226,8 +278,8 @@ class TestExportBoutEnBout:
         assert "Analyser la base" in absente.value.detail
 
         await run_analyse_base(db_session, test_admin_user, org, "2039")
-        contenu, nom = await export_rapport_complet(db_session, org, ancien.imp.id, "xlsx", scope="base")
-        assert nom == "Rapport_Tableau_2040_base.xlsx"
+        contenu, nom = await export_rapport_complet(db_session, org, ancien.imp.id, "xlsx", scope="base", definitif=True)
+        assert nom == "Rapport_Tableau_2040_Complet_Base.xlsx"
         feuille = openpyxl.load_workbook(io.BytesIO(contenu))["EC EN CABINET"]
         assert {feuille.cell(ligne, 2).value for ligne in range(5, 7)} == {"EC/18.70063", "EC/18.70064"}
 
@@ -343,12 +395,12 @@ async def test_route_http_rend_le_pdf_et_exige_une_session(app_client, admin_acc
     reponse = await app_client.get(url, params={"format": "pdf"}, headers=session)
     assert reponse.status_code == 200
     assert reponse.headers["content-type"] == "application/pdf"
-    assert f"Rapport_Tableau_2030_{outcome.imp.id}.pdf" in reponse.headers["content-disposition"]
+    assert 'filename="Projet_Rapport_Tableau_2030_Complet_Fichier_http.pdf"' in reponse.headers["content-disposition"]
     assert reponse.content.startswith(b"%PDF")
 
-    par_categorie = await app_client.get(url, params={"format": "pdf", "categorie": "EC Cabinet"}, headers=session)
+    par_categorie = await app_client.get(url, params={"format": "pdf", "categorie": "EC Cabinet", "definitif": "true"}, headers=session)
     assert par_categorie.status_code == 200
-    assert f"Rapport_Tableau_2030_{outcome.imp.id}_EC_Cabinet.pdf" in par_categorie.headers["content-disposition"]
+    assert 'filename="Rapport_Tableau_2030_EC_Cabinet_Fichier_http.pdf"' in par_categorie.headers["content-disposition"]
     # Les stagiaires n'ont pas de rapport : leur catégorie n'est pas un choix.
     assert (await app_client.get(url, params={"categorie": "Stagiaire"}, headers=session)).status_code == 422
 
@@ -373,11 +425,11 @@ def test_membres_sans_dossier_sans_conclusion_inventee():
     donnees = _donnees(dossiers)
     assert donnees["conclusions"]["sans_conclusion"] == 2
     assert _critere(donnees, "cotisation")["inconnus"] == 2
-    assert dict(next(parts for rubrique, _, parts in donnees["profil"] if rubrique == "Actifs"))["Actifs"] == 2
+    assert dict(next(parts for rubrique, _, parts in donnees["profil"] if rubrique == "En exercice"))["En exercice"] == 2
     assert "Sans conclusion" in _texte_pdf(donnees)[0]
     liste = openpyxl.load_workbook(io.BytesIO(R.build_excel(donnees)))["EC EN CABINET"]
     entetes = [c.value for c in liste[4]]
-    assert liste.cell(5, entetes.index("Actif") + 1).value == "OUI"
+    assert liste.cell(5, entetes.index("En exercice") + 1).value == "OUI"
 
 
 def test_assurance_et_ca_reserves_aux_societes_et_aux_independants():
@@ -421,15 +473,15 @@ def test_colonne_actif_dans_les_listes_du_rapport():
     donnees = _donnees([R.membre_en_dossier(l, {}, {}, _norm_numero_ordre) for l in lignes])
     sections = {s["categorie"]: s for s in donnees["sections"]}
     entetes = sections["EC Cabinet"]["entetes"]
-    assert entetes.index("Actif") == entetes.index("Sexe") + 1
-    assert [ligne[entetes.index("Actif")] for ligne in sections["EC Cabinet"]["lignes"]] == ["OUI", "NON", ""]
+    assert entetes.index("En exercice") == entetes.index("Sexe") + 1
+    assert [ligne[entetes.index("En exercice")] for ligne in sections["EC Cabinet"]["lignes"]] == ["OUI", "NON", ""]
     # Le fichier des personnes morales ne porte pas ce statut : pas de colonne vide.
-    assert "Actif" not in sections["Société"]["entetes"]
+    assert "En exercice" not in sections["Société"]["entetes"]
 
     feuille = openpyxl.load_workbook(io.BytesIO(R.build_excel(donnees)))["EC EN CABINET"]
-    assert "Actif" in [cellule.value for cellule in feuille[4]]
+    assert "En exercice" in [cellule.value for cellule in feuille[4]]
     assert feuille.tables, "le tableau Excel porte le filtre de la colonne"
-    assert "Actif" in "\n".join(_texte_pdf(donnees))
+    assert "En exercice" in "\n".join(_texte_pdf(donnees))
 
 
 def test_nif_exige_des_ec_independants_seulement():
@@ -483,7 +535,7 @@ def test_filtres_personne_et_statut_du_rapport():
     assert _donnees(dossiers)["total"] == 5
     defaut = _donnees(dossiers, personne="physique", actif="oui")
     assert defaut["total"] == 1
-    assert "Personnes physiques · actives" in _texte_pdf(defaut)[0]
+    assert "Personnes physiques · en exercice" in _texte_pdf(defaut)[0]
     # Une société sans statut déclaré est active ; déclarée inactive, elle ne l'est plus.
     assert _donnees(dossiers, personne="morale", actif="oui")["total"] == 1
     assert _donnees(dossiers, personne="morale", actif="non")["total"] == 1
@@ -497,3 +549,46 @@ def test_le_pdf_n_affiche_pas_la_colonne_anciennete():
     pages = _texte_pdf(donnees)
     assert "Ancienneté" in pages[0]  # le graphique du profil la garde
     assert "Ancienneté" not in "\n".join(pages[1:])
+
+
+class TestRapportEtPvSurLaBase:
+    """L'analyse de la base est rattachée au dernier import de l'exercice : le rapport
+    d'analyse et le PV la retrouvent depuis n'importe quel import, comme le rapport complet."""
+
+    @pytest.mark.asyncio
+    async def test_depuis_un_import_plus_ancien(self, db_session, test_admin_user, app_client, admin_access_token):
+        from app.modules.tableau.schemas import TableauPVCreate, TableauReportCreate
+        from app.modules.tableau.service import create_pv, create_report
+
+        org = test_admin_user.organisation_id
+        ancien = await import_excel(
+            db_session, test_admin_user, org, "ancien.xlsx",
+            _make_import_bytes({"numero_ordre": "EC/18.70071"}), "2041", date_situation=date(2041, 3, 1),
+        )
+        await import_excel(
+            db_session, test_admin_user, org, "recent.xlsx",
+            _make_import_bytes({"numero_ordre": "EC/18.70072"}), "2041", date_situation=date(2041, 6, 1),
+        )
+        with pytest.raises(HTTPException) as absente:
+            await create_report(db_session, test_admin_user, org, TableauReportCreate(
+                import_id=ancien.imp.id, exercice="2041", scope="base", titre="Rapport",
+            ))
+        assert absente.value.status_code == 409
+
+        await run_analyse_base(db_session, test_admin_user, org, "2041")
+        rapport = await create_report(db_session, test_admin_user, org, TableauReportCreate(
+            import_id=ancien.imp.id, exercice="2041", scope="base", titre="Rapport",
+        ))
+        assert rapport.contenu
+        pv = await create_pv(db_session, test_admin_user, org, TableauPVCreate(
+            import_id=ancien.imp.id, exercice="2041", scope="base",
+        ))
+        assert pv.contenu
+
+        # L'écran lit le même état : la base analysée, depuis l'ancien import.
+        reponse = await app_client.get(
+            "/api/v1/tableau/analyses", params={"import_id": ancien.imp.id, "scope": "base"},
+            headers={"Authorization": f"Bearer {admin_access_token}"},
+        )
+        assert reponse.status_code == 200
+        assert reponse.json()["status"] == "completed"

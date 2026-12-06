@@ -964,6 +964,86 @@ export const getTableauReglages = (import_id: number) =>
 export const updateTableauReglages = (import_id: number, reglages: TableauReglages) =>
   apiRequest<TableauReglages>('PUT', `${BASE}/reglages/${import_id}`, reglages)
 
+export type TableauImageSignature = 'signature' | 'sceau'
+
+export interface TableauSignatureEtat {
+  commission: string
+  /** Ce que dit la composition de la Commission Tableau. */
+  nom_calcule: string | null
+  qualite_calculee: string
+  /** Saisis ici ; vides, les valeurs calculées s'appliquent. */
+  signataire_nom: string | null
+  signataire_qualite: string | null
+  a_signature: boolean
+  /** « tableau » : sceau propre au Tableau ; « institution » : cachet des Paramètres. */
+  sceau_source: 'tableau' | 'institution' | null
+  /** Centre (mm, depuis le coin haut gauche de la zone) et largeur (mm) de chaque image. */
+  disposition: TableauDispositionSignature
+  disposition_personnalisee: boolean
+  zone: { largeur: number; hauteur: number }
+  largeurs: Record<TableauImageSignature, { min: number; max: number }>
+  updated_at: string | null
+}
+
+export interface TableauPlacementImage {
+  x: number
+  y: number
+  largeur: number
+}
+
+export interface TableauDispositionSignature {
+  signature: TableauPlacementImage
+  sceau: TableauPlacementImage
+  /** Le sceau passe par-dessus la signature ; sinon l'inverse. */
+  sceau_dessus: boolean
+}
+
+export const getTableauSignature = () => apiRequest<TableauSignatureEtat>('GET', `${BASE}/signature`)
+
+export const updateTableauSignature = (saisie: { signataire_nom: string | null; signataire_qualite: string | null }) =>
+  apiRequest<TableauSignatureEtat>('PUT', `${BASE}/signature`, saisie)
+
+/** Sans disposition : retour à la disposition par défaut. */
+export const updateTableauSignatureDisposition = (disposition: TableauDispositionSignature | null) =>
+  apiRequest<TableauSignatureEtat>('PUT', `${BASE}/signature/disposition`, disposition ?? undefined)
+
+export const envoyerTableauImageSignature = (genre: TableauImageSignature, fichier: File) => {
+  const form = new FormData()
+  form.append('file', fichier)
+  return apiRequest<TableauSignatureEtat>('POST', `${BASE}/signature/image/${genre}`, form)
+}
+
+export const retirerTableauImageSignature = (genre: TableauImageSignature) =>
+  apiRequest<TableauSignatureEtat>('DELETE', `${BASE}/signature/image/${genre}`)
+
+/** L'image en vigueur, en URL locale (à révoquer) ; null s'il n'y en a pas. */
+export const lireTableauImageSignature = async (genre: TableauImageSignature): Promise<string | null> => {
+  const path = `${BASE}/signature/image/${genre}`
+  const res = await fetch(`${API_BASE_URL}${path}`, { method: 'GET', headers: getAuthHeaders(path), credentials: 'include' })
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`Lecture de l'image échouée (${res.status})`)
+  return URL.createObjectURL(await res.blob())
+}
+
+/** Télécharge le PV ou le rapport d'analyse en PDF, à l'en-tête du conseil. */
+export const downloadTableauReportPdf = async (report: { id: number; titre: string }): Promise<void> => {
+  const path = `${BASE}/reports/${report.id}/pdf`
+  const res = await fetch(`${API_BASE_URL}${path}`, { method: 'GET', headers: getAuthHeaders(path), credentials: 'include' })
+  if (!res.ok) {
+    const corps = await res.json().catch(() => null) as { detail?: unknown } | null
+    throw new Error(typeof corps?.detail === 'string' ? corps.detail : `Génération du PDF échouée (${res.status})`)
+  }
+  const url = URL.createObjectURL(await res.blob())
+  const a = document.createElement('a')
+  const nomServeur = res.headers.get('content-disposition')?.match(/filename="([^"]+)"/i)?.[1]
+  a.href = url
+  a.download = nomServeur || `${report.titre.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^0-9A-Za-z]+/g, '_')}.pdf`
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
+
 /** Télécharge le tableau provincial de sortie (.xlsx) avec les conclusions. */
 export const downloadTableauExport = async (import_id: number, scope: 'import' | 'base' = 'import'): Promise<void> => {
   const path = `${BASE}/export/${import_id}?scope=${scope}`
@@ -984,12 +1064,36 @@ export const downloadTableauExport = async (import_id: number, scope: 'import' |
   URL.revokeObjectURL(url)
 }
 
+/** Même nom que le serveur (`rapport_complet.nom_fichier`), si son en-tête n'est pas lisible. */
+const nomRapportComplet = (
+  options: { format: 'pdf' | 'xlsx'; scope: 'import' | 'base'; exercice: string; categorie?: string; personne?: StatsPersonne; actif?: StatsActif; definitif?: boolean },
+  import_id: number,
+): string => {
+  const annee = options.exercice.match(/(?:19|20)\d{2}/)?.[0]
+  const categories: Record<string, string> = {
+    'EC Cabinet': 'EC_Cabinet', 'EC Indépendant': 'EC_Independant', 'EC Salarié': 'EC_Salarie', 'Société': 'Societes',
+  }
+  const personnes: Record<string, string> = { physique: 'Personnes_physiques', morale: 'Personnes_morales' }
+  const statuts: Record<string, string> = { oui: 'En_exercice', non: 'Inactifs', inconnu: 'Exercice_non_renseigne' }
+  const morceaux = [
+    options.definitif ? '' : 'Projet',
+    'Rapport_Tableau',
+    annee ? String(Number(annee) + 1) : options.exercice,
+    options.categorie ? (categories[options.categorie] ?? options.categorie) : (personnes[options.personne ?? ''] ?? 'Complet'),
+    statuts[options.actif ?? ''] ?? '',
+    options.scope === 'base' ? 'Base' : `Fichier_${import_id}`,
+  ]
+  const nom = morceaux.filter(Boolean).join('_').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^0-9A-Za-z_-]+/g, '_').replace(/_+/g, '_')
+  return `${nom}.${options.format}`
+}
+
 /** Télécharge le rapport complet (PDF ou Excel), pour toutes les catégories ou pour une seule. */
 export const downloadTableauRapportComplet = async (
   import_id: number,
-  options: { format: 'pdf' | 'xlsx'; scope: 'import' | 'base'; exercice: string; categorie?: string; formation?: 'heures' | 'oui_non'; personne?: StatsPersonne; actif?: StatsActif },
+  options: { format: 'pdf' | 'xlsx'; scope: 'import' | 'base'; exercice: string; categorie?: string; formation?: 'heures' | 'oui_non'; personne?: StatsPersonne; actif?: StatsActif; definitif?: boolean },
 ): Promise<void> => {
   const qs = new URLSearchParams({ format: options.format, scope: options.scope })
+  if (options.definitif) qs.set('definitif', 'true')
   if (options.categorie) qs.set('categorie', options.categorie)
   if (options.formation) qs.set('formation', options.formation)
   if (options.personne) qs.set('personne', options.personne)
@@ -1010,7 +1114,7 @@ export const downloadTableauRapportComplet = async (
   const disposition = res.headers.get('content-disposition')
   const nomServeur = disposition?.match(/filename="([^"]+)"/i)?.[1]
   a.href = url
-  a.download = nomServeur || `Rapport_Tableau_${options.exercice}_${options.scope === 'base' ? 'base' : import_id}.${options.format}`
+  a.download = nomServeur || nomRapportComplet(options, import_id)
   document.body.appendChild(a)
   a.click()
   a.remove()

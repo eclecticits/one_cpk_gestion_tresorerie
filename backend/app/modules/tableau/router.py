@@ -50,6 +50,7 @@ from .schemas import (
     TableauActualisationRowOut, TableauActualisationStatsOut, TableauActualisationDetailOut,
 )
 from .service import (
+    analyse_du_perimetre,
     create_decision,
     create_pv,
     create_report,
@@ -74,6 +75,7 @@ from . import corrections as corrections_service
 from . import deliberations as deliberations_service
 from . import statuts_actifs as statuts_actifs_service
 from . import releves as releves_service
+from . import signature as signature_service
 
 logger = logging.getLogger(__name__)
 
@@ -316,9 +318,13 @@ async def get_tableau_analyse(
     """Renvoie l'analyse et son état — « completed » ou « stale » — ou null.
 
     Sans cette lecture, l'obsolescence d'une analyse ne se découvrait qu'au
-    moment d'exporter, sous la forme d'un refus.
+    moment d'exporter, sous la forme d'un refus. La base se retrouve depuis
+    n'importe quel import de l'exercice, comme au rapport complet.
     """
-    return await get_analyse_for_import(db, tenant_id, import_id, scope=scope)
+    imp = await get_import(db, tenant_id, import_id)
+    if imp is None:
+        return None
+    return await analyse_du_perimetre(db, tenant_id, imp, scope)
 
 
 @router.post(
@@ -450,6 +456,126 @@ async def update_reglages(
     return await set_reglages(db, tenant_id, import_id, payload.model_dump(exclude_none=True))
 
 
+class TableauSignatureIn(BaseModel):
+    # Vides : repris de la composition de la Commission Tableau.
+    signataire_nom: str | None = Field(default=None, max_length=200)
+    signataire_qualite: str | None = Field(default=None, max_length=120)
+
+
+async def _nom_organisation(db: AsyncSession, tenant_id: int) -> str:
+    from app.services.journaux_annexes import _identite
+
+    return (await _identite(db, tenant_id, "")).nom
+
+
+@router.get(
+    "/signature",
+    summary="Signature du président de la Commission et sceau de l'institution",
+    dependencies=[Depends(has_any_permission(VIEW_PERMS))],
+)
+async def read_signature(
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+) -> dict:
+    return await signature_service.etat_signature(db, tenant_id, await _nom_organisation(db, tenant_id))
+
+
+@router.put("/signature", dependencies=[Depends(has_permission("tableau.settings"))])
+async def update_signature(
+    payload: TableauSignatureIn,
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    await signature_service.enregistrer_signature(
+        db, tenant_id, current_user.id, nom=payload.signataire_nom, qualite=payload.signataire_qualite,
+    )
+    await record_tableau_audit(
+        db, organisation_id=tenant_id, user_id=current_user.id, action="tableau.signature.update", target_type="signature",
+        metadata_json={"signataire_nom": payload.signataire_nom, "signataire_qualite": payload.signataire_qualite},
+    )
+    await db.commit()
+    return await signature_service.etat_signature(db, tenant_id, await _nom_organisation(db, tenant_id))
+
+
+class PlacementImageIn(BaseModel):
+    # Centre de l'image dans la zone de signature et largeur, en mm ; ramenés dans la zone au serveur.
+    x: float
+    y: float
+    largeur: float
+
+
+class TableauDispositionIn(BaseModel):
+    signature: PlacementImageIn
+    sceau: PlacementImageIn
+    sceau_dessus: bool = True
+
+
+@router.put("/signature/disposition", dependencies=[Depends(has_permission("tableau.settings"))])
+async def update_signature_disposition(
+    payload: TableauDispositionIn | None = None,
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """Où poser la signature et le sceau, et à quelle taille ; sans corps : la disposition par défaut."""
+    await signature_service.enregistrer_disposition(
+        db, tenant_id, current_user.id, payload.model_dump() if payload is not None else None,
+    )
+    await record_tableau_audit(
+        db, organisation_id=tenant_id, user_id=current_user.id, action="tableau.signature.disposition", target_type="signature",
+        metadata_json=payload.model_dump() if payload is not None else {"defaut": True},
+    )
+    await db.commit()
+    return await signature_service.etat_signature(db, tenant_id, await _nom_organisation(db, tenant_id))
+
+
+@router.get("/signature/image/{genre}", dependencies=[Depends(has_permission("tableau.settings"))])
+async def read_signature_image(
+    genre: Literal["signature", "sceau"],
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+) -> Response:
+    """L'image en vigueur (le sceau : celui du Tableau, sinon celui des Paramètres)."""
+    signature = await signature_service.signature_commission(db, tenant_id, "")
+    contenu = signature.image if genre == "signature" else signature.sceau
+    if not contenu:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Aucune image.")
+    return Response(content=contenu, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/signature/image/{genre}", dependencies=[Depends(has_permission("tableau.settings"))])
+async def upload_signature_image(
+    genre: Literal["signature", "sceau"],
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    contenu = signature_service.preparer_image(await file.read(signature_service.TAILLE_MAX_ENVOI + 1), genre)
+    await signature_service.enregistrer_image(db, tenant_id, current_user.id, genre, contenu)
+    await record_tableau_audit(
+        db, organisation_id=tenant_id, user_id=current_user.id, action=f"tableau.{genre}.upload", target_type="signature",
+    )
+    await db.commit()
+    return await signature_service.etat_signature(db, tenant_id, await _nom_organisation(db, tenant_id))
+
+
+@router.delete("/signature/image/{genre}", dependencies=[Depends(has_permission("tableau.settings"))])
+async def delete_signature_image(
+    genre: Literal["signature", "sceau"],
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    await signature_service.enregistrer_image(db, tenant_id, current_user.id, genre, None)
+    await record_tableau_audit(
+        db, organisation_id=tenant_id, user_id=current_user.id, action=f"tableau.{genre}.delete", target_type="signature",
+    )
+    await db.commit()
+    return await signature_service.etat_signature(db, tenant_id, await _nom_organisation(db, tenant_id))
+
+
 @router.get(
     "/export/{import_id}",
     dependencies=[Depends(has_permission("tableau.export"))],
@@ -485,12 +611,16 @@ async def export_rapport_complet_tableau(
     ),
     personne: Literal["toutes", "physique", "morale"] = Query(default="toutes"),
     actif: Literal["tous", "oui", "non", "inconnu"] = Query(default="tous"),
+    definitif: bool = Query(
+        default=False, description="Rapport définitif, signé ; absent : projet (filigrane, sans signature).",
+    ),
     db: AsyncSession = Depends(get_db),
     tenant_id: int = Depends(get_current_tenant_id),
 ) -> StreamingResponse:
     """Télécharge le rapport complet : le tableau de bord, puis la liste des membres."""
     content, fname = await export_rapport_complet(
         db, tenant_id, import_id, format_sortie=format, scope=scope, categorie=categorie, formation=formation, personne=personne, actif=actif,
+        definitif=definitif,
     )
     media_type = (
         "application/pdf" if format == "pdf"
@@ -1049,6 +1179,32 @@ async def list_tableau_reports(
     tenant_id: int = Depends(get_current_tenant_id),
 ) -> list:
     return await list_reports(db, tenant_id)
+
+
+@router.get("/reports/{report_id}/pdf", dependencies=[Depends(has_any_permission(VIEW_PERMS))])
+async def download_tableau_report_pdf(
+    report_id: int,
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+) -> Response:
+    """Le PV ou le rapport d'analyse en PDF, à l'en-tête du conseil ; le texte enregistré fait foi."""
+    from app.services.journaux_annexes import _identite
+
+    from .models import TableauReport
+    from .report_pdf import build_report_pdf, nom_fichier_rapport
+
+    report = (await db.execute(
+        select(TableauReport).where(TableauReport.id == report_id, TableauReport.organisation_id == tenant_id)
+    )).scalar_one_or_none()
+    if report is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Rapport introuvable")
+    identite = await _identite(db, tenant_id, "")
+    contenu = build_report_pdf(report.titre, report.contenu or "", identite.nom, identite.contact, identite.logo)
+    return Response(
+        content=contenu,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{nom_fichier_rapport(report.titre, report.type_rapport, report.id)}"'},
+    )
 
 
 @router.post(

@@ -3168,7 +3168,7 @@ async def _declarations_par_numero(db: AsyncSession, organisation_id: int, exerc
     return resultat
 
 
-async def _analyse_du_perimetre(
+async def analyse_du_perimetre(
     db: AsyncSession, organisation_id: int, imp: TableauImport, scope: str
 ) -> TableauAnalyse | None:
     if scope == "base":
@@ -3194,10 +3194,12 @@ async def export_rapport_complet(
     formation: str = "heures",
     personne: str = "toutes",
     actif: str = "tous",
+    definitif: bool = False,
 ) -> tuple[bytes, str]:
     """Génère le rapport complet (PDF ou Excel) de l'analyse. Renvoie (octets, nom_fichier).
 
     `categorie` (« EC Cabinet »…) limite le rapport à une catégorie : tableau de bord et liste.
+    `definitif` : sans lui, c'est un projet (titre, filigrane, sans signature, fichier « Projet_… »).
     """
     # Import différé : le service des journaux dépend d'endpoints qui importent des services.
     from app.services.journaux_annexes import _identite
@@ -3219,7 +3221,7 @@ async def export_rapport_complet(
     # Sans dossier, il n'y a rien à analyser : la base se présente telle qu'importée.
     analyse: TableauAnalyse | None = None
     if a_des_dossiers:
-        analyse = await _analyse_du_perimetre(db, organisation_id, imp, scope)
+        analyse = await analyse_du_perimetre(db, organisation_id, imp, scope)
         consigne = (
             "Cliquez sur « Analyser la base » dans l'onglet de la base du Tableau." if scope == "base"
             else "Cliquez sur « Analyser cet import » dans l'onglet des imports."
@@ -3313,16 +3315,15 @@ async def export_rapport_complet(
         personne=personne,
         actif=actif,
         signature=await signature_commission(db, organisation_id, identite.nom),
+        definitif=definitif,
     )
     donnees = rapport_complet.construire_donnees(dossiers, contexte)
-    # Les données de l'exercice X préparent le Tableau X+1.
-    exercice = re.sub(r"[^0-9A-Za-z_-]+", "_", verdict_engine.annee_tableau(imp.exercice))
-    suffixe = "base" if scope == "base" else str(import_id)
-    if categorie:
-        suffixe += "_" + re.sub(r"[^0-9A-Za-z]+", "_", unicodedata.normalize("NFKD", categorie).encode("ascii", "ignore").decode()).strip("_")
+    # Le périmètre clôt le nom : la base, ou le fichier importé (sans extension, raccourci).
+    fichier = re.sub(r"\.[^.]+$", "", imp.file_name or "")[:40] or str(import_id)
+    perimetre = "Base" if scope == "base" else f"Fichier_{fichier}"
     if format_sortie == "xlsx":
-        return rapport_complet.build_excel(donnees), f"Rapport_Tableau_{exercice}_{suffixe}.xlsx"
-    return rapport_complet.build_pdf(donnees), f"Rapport_Tableau_{exercice}_{suffixe}.pdf"
+        return rapport_complet.build_excel(donnees), rapport_complet.nom_fichier(contexte, "xlsx", perimetre)
+    return rapport_complet.build_pdf(donnees), rapport_complet.nom_fichier(contexte, "pdf", perimetre)
 
 
 async def create_report(
@@ -3337,7 +3338,8 @@ async def create_report(
     if payload.exercice != imp.exercice:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="L'exercice ne correspond pas à l'import.")
 
-    analyse = await get_analyse_for_import(db, organisation_id, payload.import_id, scope=payload.scope)
+    # La base : son analyse est rattachée au dernier import de l'exercice, pas forcément à celui choisi.
+    analyse = await analyse_du_perimetre(db, organisation_id, imp, payload.scope)
     if analyse is None or analyse.status != "completed":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -3425,7 +3427,8 @@ async def create_pv(
     if payload.exercice != imp.exercice:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="L'exercice ne correspond pas à l'import.")
 
-    analyse = await get_analyse_for_import(db, organisation_id, payload.import_id, scope=payload.scope)
+    # La base : son analyse est rattachée au dernier import de l'exercice, pas forcément à celui choisi.
+    analyse = await analyse_du_perimetre(db, organisation_id, imp, payload.scope)
     if analyse is None or analyse.status != "completed":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

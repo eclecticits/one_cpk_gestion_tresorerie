@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date
@@ -21,7 +22,7 @@ from typing import Any, Iterable
 from xml.sax.saxutils import escape
 
 from . import verdict as verdict_engine
-from .signature import Signature
+from .signature import ZONE_HAUTEUR_MM, ZONE_LARGEUR_MM, Signature
 
 # Même découpage que le Tableau publié : une section, une liste, ses propres statistiques.
 SECTIONS = [
@@ -86,6 +87,9 @@ class ContexteRapport:
     categorie: str | None = None
     # Commission Tableau du conseil et son président, en fin de rapport.
     signature: Signature | None = None
+    # Par défaut un projet : titre « Projet de… », filigrane, pas de signature.
+    # Seul le rapport coché « définitif » porte le titre officiel et la signature.
+    definitif: bool = False
     # Une seule colonne formation : « heures » affiche le NHV chiffré, « oui_non » l'état (OUI/NON/N/A).
     formation: str = "heures"
     # Mêmes filtres que le tableau de bord : « toutes » / « physique » / « morale »,
@@ -236,7 +240,7 @@ def _section(categorie: str, titre: str, feuille: str, groupe: list[dict[str, An
         ]
     else:
         colonnes.append(("Sexe", lambda d: _txt(d.get("sexe")), True))
-        colonnes.append(("Actif", lambda d: _oui_non(d.get("actif")), True))
+        colonnes.append(("En exercice", lambda d: _oui_non(d.get("actif")), True))
     colonnes += [("N° téléphone", lambda d: _txt(d.get("telephone")), True), ("E-mail", lambda d: _txt(d.get("email")), True)]
     if categorie in {"EC Cabinet", "EC Salarié"}:
         colonnes.append(("Cabinet d'attache" if categorie == "EC Cabinet" else "Employeur", lambda d: _txt(d.get("cabinet")), True))
@@ -304,9 +308,9 @@ def libelle_filtre(ctx: ContexteRapport) -> str:
     elif ctx.personne == "morale":
         morceaux.append("Personnes morales")
     if ctx.actif != "tous":
-        statut = {"oui": "actives", "non": "non actives", "inconnu": "statut actif non renseigné"}[ctx.actif]
+        statut = {"oui": "en exercice", "non": "inactives", "inconnu": "exercice non renseigné"}[ctx.actif]
         morceaux.append(statut if ctx.personne in ("physique", "morale") else {
-            "oui": "membres actifs", "non": "membres non actifs", "inconnu": "statut actif non renseigné",
+            "oui": "membres en exercice", "non": "membres inactifs", "inconnu": "exercice non renseigné",
         }[ctx.actif])
     return " · ".join(morceaux)
 
@@ -347,7 +351,7 @@ def construire_donnees(dossiers: list[dict[str, Any]], ctx: ContexteRapport) -> 
     profil = [
         ("Sexe", "personnes physiques", _parts(Counter(_maj(d.get("sexe"))[:1] for d in physiques), [("M", "Hommes"), ("F", "Femmes")], len(physiques))),
         ("Ancienneté", "selon le N° d'ordre", _parts(anciennete, [("Ancien", "Anciens"), ("Nouveau", "Nouveaux")], len(membres))),
-        ("Actifs", "personnes physiques", _parts(Counter(d.get("actif") for d in physiques), [(True, "Actifs"), (False, "Inactifs")], len(physiques))),
+        ("En exercice", "personnes physiques", _parts(Counter(d.get("actif") for d in physiques), [(True, "En exercice"), (False, "Inactifs")], len(physiques))),
     ]
 
     sections = [
@@ -370,9 +374,48 @@ def construire_donnees(dossiers: list[dict[str, Any]], ctx: ContexteRapport) -> 
     }
 
 
+MENTION_PROJET = "PROJET – document de travail, non signé"
+
+
 def titre_rapport(ctx: ContexteRapport) -> str:
     titre = f"Rapport Tableau {verdict_engine.annee_tableau(ctx.exercice)}"
+    if not ctx.definitif:
+        titre = f"Projet de {titre[0].lower()}{titre[1:]}"
     return f"{titre} – {ctx.categorie}" if ctx.categorie else titre
+
+
+# Le nom de fichier de chaque catégorie : lisible dans un dossier de téléchargements.
+NOMS_FICHIER_CATEGORIE = {
+    "EC Cabinet": "EC_Cabinet",
+    "EC Indépendant": "EC_Independant",
+    "EC Salarié": "EC_Salarie",
+    "Société": "Societes",
+}
+
+
+def nom_fichier(ctx: ContexteRapport, extension: str, perimetre: str) -> str:
+    """« Projet_Rapport_Tableau_2027_EC_Cabinet_En_exercice_Base.pdf ».
+
+    Dans l'ordre : nature (projet ou non), Tableau, catégorie (« Complet » sans
+    catégorie), filtres Personne et Statut s'il y en a, puis le périmètre.
+    """
+    morceaux = [] if ctx.definitif else ["Projet"]
+    morceaux += ["Rapport_Tableau", verdict_engine.annee_tableau(ctx.exercice)]
+    if ctx.categorie:
+        morceaux.append(NOMS_FICHIER_CATEGORIE.get(ctx.categorie, ctx.categorie))
+    else:
+        # La catégorie dit déjà la personne : le filtre ne s'écrit que pour le rapport complet.
+        morceaux.append({"physique": "Personnes_physiques", "morale": "Personnes_morales"}.get(ctx.personne, "Complet"))
+    morceaux.append({"oui": "En_exercice", "non": "Inactifs", "inconnu": "Exercice_non_renseigne"}.get(ctx.actif, ""))
+    morceaux.append(perimetre)
+    brut = "_".join(m for m in morceaux if m)
+    ascii_ = unicodedata.normalize("NFKD", brut).encode("ascii", "ignore").decode()
+    return re.sub(r"_+", "_", re.sub(r"[^0-9A-Za-z_-]+", "_", ascii_)).strip("_") + f".{extension}"
+
+
+def signature_affichee(ctx: ContexteRapport) -> Signature | None:
+    """Un projet ne se signe pas : la signature n'apparaît que sur le définitif."""
+    return ctx.signature if ctx.definitif else None
 
 
 def _part(valeur: int, total: int) -> float:
@@ -423,6 +466,10 @@ def build_excel(d: dict[str, Any]) -> bytes:
         ws.sheet_properties.pageSetUpPr.fitToPage = True
         ws.page_setup.fitToHeight = 0
         ws.oddFooter.center.text = f"{ctx.organisation} · Tableau {verdict_engine.annee_tableau(ctx.exercice)}"
+        if not ctx.definitif:
+            ws.oddHeader.center.text = MENTION_PROJET
+            ws.oddHeader.center.color = "B91C1C"
+            ws.sheet_properties.tabColor = "B91C1C"
         ws.oddFooter.right.text = "Page &P / &N"
         return ws
 
@@ -529,6 +576,9 @@ def build_excel(d: dict[str, Any]) -> bytes:
         TITRE_SYNTHESE, titre_rapport(ctx),
         " · ".join(filter(None, [ctx.organisation, ctx.source, libelle_filtre(ctx), f"situation du {fdate(ctx.date_situation)}", f"généré le {fdate(ctx.genere_le)}"])),
     )
+    if not ctx.definitif:
+        ws["A3"] = MENTION_PROJET
+        ws["A3"].font = Font(size=10, bold=True, color="B91C1C")
     largeurs = [34, 13, 13, 14, 15, 10]
     for index, largeur in enumerate(largeurs, 1):
         ws.column_dimensions[get_column_letter(index)].width = largeur
@@ -597,7 +647,7 @@ def build_excel(d: dict[str, Any]) -> bytes:
         matrice(ws, ligne + 2, ["Rubrique", "Valeur", "Effectif", "Part"], lignes, formats={4: "0.0%"})
 
     # Ensuite, la liste : une feuille par section, comme le Tableau publié.
-    tailles = {"N°": 6, "N° d'ordre": 15, "E-mail": 30, "N° téléphone": 18, "Sexe": 6, "Actif": 7, "NHV": 8}
+    tailles = {"N°": 6, "N° d'ordre": 15, "E-mail": 30, "N° téléphone": 18, "Sexe": 6, "En exercice": 12, "NHV": 8}
     larges = {"Nom, post-noms et prénoms", "Dénomination", "Raison sociale", "Cabinet d'attache", "Employeur", "Associé gérant"}
     for section in d["sections"]:
         ws = feuille(section["feuille"], section["titre"], f"{ctx.organisation} · {section['total']} membres")
@@ -612,16 +662,71 @@ def build_excel(d: dict[str, Any]) -> bytes:
         for index, largeur in enumerate([15, 34, 6, 18, 30], 1):
             ws.column_dimensions[get_column_letter(index)].width = largeur
 
-    if ctx.signature:
+    signature = signature_affichee(ctx)
+    if signature:
         ws = wb.worksheets[-1]
         ligne = ws.max_row + 3
-        for rang, texte in enumerate(ctx.signature.lignes()):
-            cellule = ws.cell(ligne + rang, 2, texte)
-            cellule.font = Font(bold=rang != 1, color=MARINE)
+        commission, qualite, *nom = signature.lignes()
+        ws.cell(ligne, 2, commission).font = Font(bold=True, color=MARINE)
+        ws.cell(ligne + 1, 2, qualite).font = Font(color=MARINE)
+        # La zone de signature (mêmes mm que le PDF) court sur les lignes suivantes ; le nom dessous.
+        hauteur_ligne_px = 20  # 15 points, la hauteur par défaut d'une ligne
+        lignes_zone = -(-round(ZONE_HAUTEUR_MM * PX_PAR_MM) // hauteur_ligne_px)
+        for rang, n in enumerate(nom):
+            ws.cell(ligne + 2 + lignes_zone + rang, 2, n).font = Font(bold=True, color=MARINE)
+        placement = signature.placement()
+        ordre = [("signature", signature.image), ("sceau", signature.sceau)]
+        if not placement["sceau_dessus"]:
+            ordre.reverse()
+        for genre, contenu in ordre:
+            if contenu:
+                _poser_image_excel(ws, contenu, placement[genre], colonne=2, ligne=ligne + 2, hauteur_ligne_px=hauteur_ligne_px)
 
     tampon = io.BytesIO()
     wb.save(tampon)
     return tampon.getvalue()
+
+
+PX_PAR_MM = 96 / 25.4
+
+
+def _largeur_colonne_px(ws, index: int) -> float:
+    """Largeur affichée d'une colonne, en pixels (largeur Excel en caractères × 7 + 5)."""
+    from openpyxl.utils import get_column_letter
+
+    dimension = ws.column_dimensions.get(get_column_letter(index))
+    largeur = dimension.width if dimension is not None and dimension.width else 8.43
+    return largeur * 7 + 5
+
+
+def _poser_image_excel(ws, contenu: bytes, place: dict, *, colonne: int, ligne: int, hauteur_ligne_px: int) -> None:
+    """Pose l'image à `place` (centre et largeur en mm dans la zone qui part de la cellule
+    `colonne`/`ligne`) : l'ancre est la cellule où tombe son coin, décalée au pixel près."""
+    from openpyxl.drawing.image import Image as ImageExcel
+    from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+    from openpyxl.drawing.xdr import XDRPositiveSize2D
+    from openpyxl.utils.units import pixels_to_EMU
+
+    try:
+        image = ImageExcel(io.BytesIO(contenu))
+        largeur_px = place["largeur"] * PX_PAR_MM
+        hauteur_px = largeur_px * image.height / image.width
+    except (OSError, ValueError, ZeroDivisionError):
+        return
+    gauche = max(place["x"] * PX_PAR_MM - largeur_px / 2, 0.0)
+    haut = max(place["y"] * PX_PAR_MM - hauteur_px / 2, 0.0)
+    col = colonne
+    while gauche >= _largeur_colonne_px(ws, col):
+        gauche -= _largeur_colonne_px(ws, col)
+        col += 1
+    rang = ligne + int(haut // hauteur_ligne_px)
+    haut -= (rang - ligne) * hauteur_ligne_px
+    image.width, image.height = largeur_px, hauteur_px
+    image.anchor = OneCellAnchor(
+        _from=AnchorMarker(col=col - 1, colOff=pixels_to_EMU(int(gauche)), row=rang - 1, rowOff=pixels_to_EMU(int(haut))),
+        ext=XDRPositiveSize2D(pixels_to_EMU(int(largeur_px)), pixels_to_EMU(int(hauteur_px))),
+    )
+    ws.add_image(image)
 
 
 # ── PDF ──────────────────────────────────────────────────────────────────────
@@ -639,7 +744,7 @@ def build_pdf(d: dict[str, Any]) -> bytes:
     from reportlab.lib.utils import ImageReader
     from reportlab.pdfbase.pdfmetrics import stringWidth
     from reportlab.pdfgen.canvas import Canvas
-    from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import Flowable, KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     ctx: ContexteRapport = d["ctx"]
     largeur, hauteur = A4
@@ -889,6 +994,16 @@ def build_pdf(d: dict[str, Any]) -> bytes:
         canvas.setLineWidth(1.4)
         canvas.line(15 * mm, haut - 16.5 * mm, largeur - 15 * mm, haut - 16.5 * mm)
 
+    def filigrane(canvas) -> None:
+        """« PROJET » en travers de la page, là où le définitif porte la signature."""
+        canvas.saveState()
+        canvas.setFillColor(HexColor("#B91C1C"), alpha=0.08)
+        canvas.setFont("Helvetica-Bold", 110)
+        canvas.translate(largeur / 2, hauteur / 2)
+        canvas.rotate(45)
+        canvas.drawCentredString(0, -38, "PROJET")
+        canvas.restoreState()
+
     def habillage(canvas, doc) -> None:
         canvas.saveState()
         entete_page(canvas)
@@ -920,11 +1035,52 @@ def build_pdf(d: dict[str, Any]) -> bytes:
             self.line(15 * mm, 14 * mm, largeur - 15 * mm, 14 * mm)
             self.setFont("Helvetica", 7)
             self.setFillColor(gris)
-            self.drawCentredString(largeur / 2, 9.5 * mm, f"{titre_rapport(ctx)} · situation du {fdate(ctx.date_situation)} · usage interne")
+            self.drawCentredString(largeur / 2, 9.5 * mm, f"{titre_rapport(ctx)} · situation du {fdate(ctx.date_situation)} · {'usage interne' if ctx.definitif else 'projet non signé'}")
             self.setFillColor(marine)
             self.setFont("Helvetica-Bold", 7)
             self.drawRightString(largeur - 15 * mm, 9.5 * mm, f"Page {self._pageNumber} / {nombre_pages}")
             self.restoreState()
+            # Le filigrane, sur la dernière page seulement : celle qui porterait la signature.
+            if not ctx.definitif and self._pageNumber == nombre_pages:
+                filigrane(self)
+
+    class BlocSignature(Flowable):
+        """La zone de signature, alignée à droite : chaque image à la place et à la taille
+        choisies dans « Signature et sceau », l'une sur l'autre dans l'ordre choisi."""
+
+        def __init__(self, signature: Signature):
+            super().__init__()
+            self.signature = signature
+            self.placement = signature.placement()
+
+        def wrap(self, disponible_largeur, disponible_hauteur):
+            self.largeur = disponible_largeur
+            return disponible_largeur, ZONE_HAUTEUR_MM * mm
+
+        def _poser(self, contenu: bytes | None, genre: str) -> None:
+            if not contenu:
+                return
+            try:
+                lecteur = ImageReader(io.BytesIO(contenu))
+                l_px, h_px = lecteur.getSize()
+                place = self.placement[genre]
+                l = place["largeur"] * mm
+                h = l * h_px / l_px
+                gauche = self.largeur - ZONE_LARGEUR_MM * mm
+                hauteur_zone = ZONE_HAUTEUR_MM * mm
+                self.canv.drawImage(
+                    lecteur, gauche + place["x"] * mm - l / 2, hauteur_zone - place["y"] * mm - h / 2,
+                    width=l, height=h, mask="auto",
+                )
+            except (OSError, ValueError, ZeroDivisionError):
+                pass  # Une image illisible ne prive pas du rapport : la place reste blanche.
+
+        def draw(self):
+            ordre = [("signature", self.signature.image), ("sceau", self.signature.sceau)]
+            if not self.placement["sceau_dessus"]:
+                ordre.reverse()
+            for genre, contenu in ordre:
+                self._poser(contenu, genre)
 
     tampon = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -935,6 +1091,7 @@ def build_pdf(d: dict[str, Any]) -> bytes:
     S: list[Any] = [
         # Titre aligné à gauche, couleur de marque, sans soulignement : la sobriété d'un document Odoo.
         Paragraph(escape(titre_rapport(ctx)), ParagraphStyle("t", fontName="Helvetica-Bold", fontSize=19, leading=24, textColor=marque, spaceAfter=7)),
+        *([] if ctx.definitif else [Paragraph(escape(MENTION_PROJET), ParagraphStyle("projet", fontName="Helvetica-Bold", fontSize=9, leading=12, textColor=HexColor("#B91C1C"), spaceAfter=6))]),
         bloc_informations([
             ("Périmètre", perimetre),
             ("Situation du", fdate(ctx.date_situation)),
@@ -960,7 +1117,7 @@ def build_pdf(d: dict[str, Any]) -> bytes:
         S.append(Paragraph("Aucun membre dans ce périmètre.", corps))
 
     # Ensuite la liste : chaque section ouvre sa page.
-    tailles = {"N°": 7, "N° d'ordre": 20, "Actif": 10, "Cotisation": 15, "Assurance valide": 15, "Chiffre d'affaires": 14, "Conclusion": 21, "NHV": 12, "NIF": 18}
+    tailles = {"N°": 7, "N° d'ordre": 20, "En exercice": 17, "Cotisation": 15, "Assurance valide": 15, "Chiffre d'affaires": 14, "Conclusion": 21, "NHV": 12, "NIF": 18}
     for section in d["sections"]:
         S.append(PageBreak())
         S.append(Paragraph(escape(section["titre"]), h1))
@@ -976,15 +1133,17 @@ def build_pdf(d: dict[str, Any]) -> bytes:
         lignes_liste = [["" if ligne[i] is None else (heures_txt(ligne[i]) if isinstance(ligne[i], float) else ligne[i]) for i in gardees] for ligne in section["lignes"]]
         S.append(liste([section["entetes"][i] for i in gardees], lignes_liste, tailles_pdf))
 
-    if ctx.signature:
+    signature = signature_affichee(ctx)
+    if signature:
         signe = ParagraphStyle("signe", fontName="Helvetica-Bold", fontSize=9.5, leading=13, textColor=marine, alignment=TA_RIGHT)
         qualite = ParagraphStyle("qualite", parent=signe, fontName="Helvetica")
-        commission, titre_president, *nom = ctx.signature.lignes()
+        commission, titre_president, *nom = signature.lignes()
         S.append(KeepTogether([
             Spacer(1, 10 * mm),
             Paragraph(escape(commission), signe),
             Paragraph(escape(titre_president), qualite),
-            Spacer(1, 14 * mm),  # La place de la signature, insérée plus tard.
+            # Sans image, la place reste blanche pour signer à la main.
+            BlocSignature(signature) if (signature.image or signature.sceau) else Spacer(1, 14 * mm),
             *[Paragraph(escape(n), signe) for n in nom],
         ]))
 

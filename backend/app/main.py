@@ -53,8 +53,10 @@ if origins or cors_origin_regex:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        # Lu par le frontend pour afficher « Page x / y » (listes paginées).
-        expose_headers=["X-Total-Count"],
+        # X-Total-Count : « Page x / y » des listes paginées.
+        # Content-Disposition : le nom de fichier choisi par le serveur ; sans lui,
+        # le frontend (sur un autre domaine en production) retombe sur un nom générique.
+        expose_headers=["X-Total-Count", "Content-Disposition"],
     )
 
 app.include_router(router)

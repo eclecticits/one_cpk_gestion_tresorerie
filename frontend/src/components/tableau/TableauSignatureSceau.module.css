@@ -1,0 +1,217 @@
+.grille {
+  display: grid;
+  grid-template-columns: minmax(300px, 1fr) minmax(300px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .grille {
+    grid-template-columns: 1fr;
+  }
+}
+
+.colonne {
+  display: grid;
+  gap: 16px;
+}
+
+.carte {
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.titreCarte {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #111827;
+  margin: 0;
+}
+
+.champ {
+  display: grid;
+  gap: 4px;
+}
+
+.champ input {
+  border: 1px solid #d1d5db;
+  border-radius: 5px;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+.etiquette {
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.valeurFixe {
+  font-size: 13px;
+  color: #111827;
+}
+
+.aide {
+  font-size: 12px;
+  color: #6b7280;
+  margin: 0;
+}
+
+.principal {
+  justify-self: start;
+  background: var(--tenant-primary, #1f6b5c);
+  border-color: var(--tenant-primary, #1f6b5c);
+  color: #fff;
+}
+
+.apercuImage {
+  min-height: 110px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed #d1d5db;
+  border-radius: 6px;
+  padding: 10px;
+  /* Damier : on voit que le fond a bien été retiré. */
+  background-color: #fff;
+  background-image:
+    linear-gradient(45deg, #f3f4f6 25%, transparent 25%),
+    linear-gradient(-45deg, #f3f4f6 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #f3f4f6 75%),
+    linear-gradient(-45deg, transparent 75%, #f3f4f6 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  text-align: center;
+}
+
+.apercuImage img {
+  max-width: 100%;
+  max-height: 130px;
+  object-fit: contain;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.feuille {
+  overflow-x: auto;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.08);
+  border-radius: 4px;
+  padding: 28px 24px;
+  min-height: 220px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-end;
+}
+
+.blocSignature {
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  font-size: 13px;
+  color: #1e3a5f;
+  text-align: right;
+}
+
+.erreur {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.succes {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.editeur {
+  display: grid;
+  gap: 12px;
+}
+
+.zoneDisposition {
+  position: relative;
+  margin: 6px 0;
+  outline: 1px dashed #9ca3af;
+  outline-offset: 0;
+  background: rgba(249, 250, 251, 0.6);
+  touch-action: none;
+}
+
+.zoneVide {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  font-size: 12px;
+  color: #9ca3af;
+  text-align: center;
+}
+
+.elementPlace {
+  position: absolute;
+  height: auto;
+  user-select: none;
+}
+
+.deplacable {
+  cursor: grab;
+}
+
+.deplacable:active {
+  cursor: grabbing;
+}
+
+.deplacable:hover,
+.deplacable:focus-visible {
+  outline: 1px solid var(--tenant-primary, #1f6b5c);
+  outline-offset: 1px;
+}
+
+.reglages {
+  display: grid;
+  gap: 10px;
+}
+
+.reglageTaille {
+  display: grid;
+  grid-template-columns: 150px 1fr 52px;
+  align-items: center;
+  gap: 10px;
+}
+
+.valeurTaille {
+  font-size: 12px;
+  color: #374151;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.caseDessus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #374151;
+}

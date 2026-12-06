@@ -63,9 +63,10 @@ def _refus(message: str) -> HTTPException:
 
 
 def libelle_statut(declaration: TableauStatutActif) -> str:
-    """« Inactif depuis le 01/11/2026 : Pas d'adresse identifiable »."""
+    """« Inactif depuis le 01/11/2026 : Cessation temporaire d'activité déclarée » ;
+    une société reste « Active » ou « Inactive »."""
     morale = declaration.personne == "PM"
-    etat = ("Active" if morale else "Actif") if declaration.actif else ("Inactive" if morale else "Inactif")
+    etat = ("Active" if morale else "En exercice") if declaration.actif else ("Inactive" if morale else "Inactif")
     return f"{etat} depuis le {declaration.date_effet.strftime('%d/%m/%Y')} : {declaration.motif}"
 
 
@@ -110,7 +111,7 @@ async def situation_du_membre(
         if cle_numero(lire("numero_ordre")) != cle:
             continue
         if lire("sortie"):
-            raise _refus("Ce membre est sorti du Tableau : son statut « Actif » ne compte plus.")
+            raise _refus("Ce membre est sorti du Tableau : son statut « En exercice » ne compte plus.")
         categorie = lire("categorie")
         actif_fichier = None
         if not est_morale(categorie):

@@ -66,7 +66,7 @@ export default function StatutActifModal({
   // On déclare toujours l'inverse du statut retenu ; sans statut connu, on déclare inactif.
   const cible = situation?.actif === false
   const etat = (actif: boolean | null | undefined) =>
-    actif == null ? 'non renseigné' : actif ? (morale ? 'active' : 'actif') : (morale ? 'inactive' : 'inactif')
+    actif == null ? 'non renseigné' : actif ? (morale ? 'active' : 'en exercice') : (morale ? 'inactive' : 'inactif')
   const source = declaration
     ? 'déclaré à la main'
     : situation?.actif_fichier != null ? 'fichier des personnes physiques' : morale ? 'par défaut, faute de déclaration' : 'non renseigné au fichier'
@@ -121,7 +121,7 @@ export default function StatutActifModal({
     }
   }
 
-  const libelleAction = cible ? (morale ? 'Déclarer active' : 'Déclarer actif') : (morale ? 'Déclarer inactive' : 'Déclarer inactif')
+  const libelleAction = cible ? (morale ? 'Déclarer active' : 'Déclarer en exercice') : (morale ? 'Déclarer inactive' : 'Déclarer inactif')
 
   return (
     <div
@@ -134,7 +134,7 @@ export default function StatutActifModal({
       <div style={{ width: 'min(560px, 100%)', maxHeight: '90vh', overflowY: 'auto', background: '#fff', borderRadius: '8px', border: '1px solid #d8dadd', boxShadow: '0 20px 50px rgba(0,0,0,.22)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', padding: '16px 16px 0' }}>
           <div>
-            <h2 id="tableau-statut-actif-title" style={{ margin: 0, fontSize: '17px' }}>Statut d'activité</h2>
+            <h2 id="tableau-statut-actif-title" style={{ margin: 0, fontSize: '17px' }}>{morale ? 'Statut d\'activité' : 'Statut d\'exercice'}</h2>
             <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#6b7280' }}>
               {membre.nom} · {membre.numero_ordre || "sans N° d'ordre"} · {membre.categorie}
             </p>
@@ -192,7 +192,7 @@ export default function StatutActifModal({
             </label>
             {cible && (
               <label style={{ ...champ, gridColumn: '1 / -1' }}>
-                Inactif depuis le (facultatif)
+                {morale ? 'Inactive depuis le' : 'Inactif depuis le'} (facultatif)
                 <input type="date" value={inactifDepuis} max={dateEffet || aujourdHui()} onChange={event => setInactifDepuis(event.target.value)} style={{ ...saisie, maxWidth: '200px' }} />
                 <span style={{ fontWeight: 400, color: '#6b7280' }}>
                   Après une interruption assez longue (réglage du Tableau), la formation se juge depuis la reprise :
@@ -237,7 +237,7 @@ export default function StatutActifModal({
 
             <p style={{ gridColumn: '1 / -1', margin: 0, fontSize: '12px', color: '#4b5563' }}>
               Le statut vaut à partir de l'exercice de la date d'effet et prime sur le fichier. La conclusion ne change pas :
-              {morale ? ' la société' : ' le membre'} reste {morale ? 'jugée' : 'jugé'}, et n'est qu'écarté{morale ? 'e' : ''} des comptes « Actifs »
+              {morale ? ' la société' : ' le membre'} reste {morale ? 'jugée' : 'jugé'}, et n'est qu'écarté{morale ? 'e' : ''} des comptes « {morale ? 'Actives' : 'En exercice'} »
               (tableau de bord, filtres, rapport).
             </p>
 

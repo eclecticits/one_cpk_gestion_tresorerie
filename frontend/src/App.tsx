@@ -357,6 +357,7 @@ function AppRoutes() {
         <Route path="tableau/comparaison" element={<ModuleRoute permission="tableau.compare" moduleKey="tableau"><Suspense fallback={<LoadingFallback />}><TableauModulePage /></Suspense></ModuleRoute>} />
         <Route path="tableau/rapports" element={<ModuleRoute permission="tableau.view" moduleKey="tableau"><Suspense fallback={<LoadingFallback />}><TableauModulePage /></Suspense></ModuleRoute>} />
         <Route path="tableau/reglages" element={<ModuleRoute permission="tableau.settings" moduleKey="tableau"><Suspense fallback={<LoadingFallback />}><TableauModulePage /></Suspense></ModuleRoute>} />
+        <Route path="tableau/signature" element={<ModuleRoute permission="tableau.settings" moduleKey="tableau"><Suspense fallback={<LoadingFallback />}><TableauModulePage /></Suspense></ModuleRoute>} />
         <Route path="tableau/journal" element={<ModuleRoute permission="tableau.view_audit_logs" moduleKey="tableau"><Suspense fallback={<LoadingFallback />}><TableauModulePage /></Suspense></ModuleRoute>} />
         <Route path="secretariat/manager" element={<ModuleRoute permission="secretariat.use_agent_manager" moduleKey="secretariat"><Suspense fallback={<LoadingFallback />}><AgentManagerPage /></Suspense></ModuleRoute>} />
         <Route path="secretariat/validations" element={<ModuleRoute permission="secretariat.view_approvals" moduleKey="secretariat"><Suspense fallback={<LoadingFallback />}><SecretariatApprovalsPage /></Suspense></ModuleRoute>} />

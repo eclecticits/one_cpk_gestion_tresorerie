@@ -23,6 +23,7 @@ import {
   compareTableauExercices,
   correctTableauDossier,
   getTableauAnalyse,
+  downloadTableauReportPdf,
   generateTableauPV,
   generateTableauReport,
   getTableauBase,
@@ -66,8 +67,9 @@ import {
   type TableauStats,
 } from '../api/tableau'
 import styles from './TableauModulePage.module.css'
+import TableauSignatureSceau from '../components/tableau/TableauSignatureSceau'
 
-type TabKey = 'dashboard' | 'base' | 'import' | 'analyse' | 'anomalies' | 'comparaison' | 'rapports' | 'reglages' | 'journal'
+type TabKey = 'dashboard' | 'base' | 'import' | 'analyse' | 'anomalies' | 'comparaison' | 'rapports' | 'reglages' | 'signature' | 'journal'
 
 /** Chaque écran du module a son adresse : le menu de gauche y mène, et un lien
  *  vers une anomalie ou un rapport reste partageable. */
@@ -80,6 +82,7 @@ const CHEMINS: Record<TabKey, string> = {
   comparaison: '/tableau/comparaison',
   rapports: '/tableau/rapports',
   reglages: '/tableau/reglages',
+  signature: '/tableau/signature',
   journal: '/tableau/journal',
 }
 const ONGLETS: Record<string, TabKey> = Object.fromEntries(
@@ -125,6 +128,7 @@ const TITRES: Record<TabKey, string> = {
   comparaison: 'Comparaison d\'exercices',
   rapports: 'Rapports & procès-verbaux',
   reglages: 'Règles de délibération',
+  signature: 'Signature et sceau',
   journal: 'Journal des actions',
 }
 
@@ -133,9 +137,15 @@ const LIBELLES_AUDIT: Record<string, string> = {
   'tableau.decision.create': 'Décision de commission',
   'tableau.deliberation.create': 'Délibération sur un membre',
   'tableau.deliberation.revoke': 'Délibération révoquée',
-  'tableau.statut_actif.declare': 'Statut « Actif » déclaré',
-  'tableau.statut_actif.annule': 'Statut « Actif » annulé',
+  'tableau.statut_actif.declare': 'Statut « En exercice » déclaré',
+  'tableau.statut_actif.annule': 'Statut « En exercice » annulé',
   'tableau.assistant.chat': 'Question à l\'assistant',
+  'tableau.signature.update': 'Signataire des rapports modifié',
+  'tableau.signature.disposition': 'Disposition de la signature et du sceau modifiée',
+  'tableau.signature.upload': 'Signature du président envoyée',
+  'tableau.signature.delete': 'Signature du président retirée',
+  'tableau.sceau.upload': 'Sceau envoyé',
+  'tableau.sceau.delete': 'Sceau retiré',
 }
 
 /** Ce que l'entrée dit en une ligne, sans étaler le contenu du journal. */
@@ -212,7 +222,7 @@ const LIBELLES_COLONNES_BASE: Record<ColonneBase, string> = {
   categorie: 'Catégorie',
   province: 'Province',
   sexe: 'Sexe',
-  actif: 'Actif',
+  actif: 'En exercice',
   telephone: 'N° téléphone',
   email: 'E-mail',
   cabinet: "Cabinet d'attache",
@@ -930,11 +940,16 @@ export default function TableauModulePage() {
   const [rapportCategorie, setRapportCategorie] = useState('')
   // Une seule colonne NHV : les heures validées ou OUI/NON, au choix.
   const [rapportFormation, setRapportFormation] = useState<'heures' | 'oui_non'>('heures')
+  // Projet par défaut : le définitif se coche à chaque fois, il n'est jamais retenu.
+  const [rapportDefinitif, setRapportDefinitif] = useState(false)
   // Mêmes filtres que le tableau de bord, et même défaut : personnes physiques actives.
   const [rapportPersonne, setRapportPersonne] = useState<StatsPersonne>(FILTRE_STATS_DEFAUT.personne)
   const [rapportActif, setRapportActif] = useState<StatsActif>(FILTRE_STATS_DEFAUT.actif)
   // La base est le périmètre qui fait foi dès que l'exercice s'étale sur plusieurs fichiers.
   const [rapportPerimetre, setRapportPerimetre] = useState<'import' | 'base'>('base')
+  // L'onglet Rapports a son propre périmètre (la base par défaut) : il ne dépend pas
+  // de l'import sélectionné ailleurs, qui n'a souvent pas d'analyse à lui.
+  const [analyseRapports, setAnalyseRapports] = useState<TableauAnalyse | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const [exercice, setExercice] = useState(String(new Date().getFullYear()))
@@ -1053,7 +1068,7 @@ export default function TableauModulePage() {
     }
   }
 
-  const handleGenerateReport = async () => {
+  const handleGenerateReport = async (scope: 'import' | 'base' = analysisScope) => {
     if (!selectedImport) return
     setActionLoading('report')
     setError(null)
@@ -1061,7 +1076,7 @@ export default function TableauModulePage() {
       const r = await generateTableauReport({
         import_id: selectedImport.id,
         exercice: selectedImport.exercice,
-        scope: analysisScope,
+        scope,
         titre: reportTitle.trim() || `Rapport d'analyse Tableau ${selectedImport.exercice}`,
         instructions: reportInstructions.trim() || undefined,
       })
@@ -1075,7 +1090,7 @@ export default function TableauModulePage() {
     }
   }
 
-  const handleGeneratePV = async () => {
+  const handleGeneratePV = async (scope: 'import' | 'base' = analysisScope) => {
     if (!selectedImport) return
     setActionLoading('pv')
     setError(null)
@@ -1083,12 +1098,14 @@ export default function TableauModulePage() {
       const r = await generateTableauPV({
         import_id: selectedImport.id,
         exercice: selectedImport.exercice,
-        scope: analysisScope,
+        scope,
         instructions: pvInstructions.trim() || undefined,
       })
       setSelectedReport(r)
       setReports(prev => [r, ...prev])
       setActiveTab('rapports')
+      // Le PV se diffuse en PDF : il part aussitôt, le texte reste consultable à l'écran.
+      await downloadTableauReportPdf(r).catch(err => setError(apiErr(err, "PV enregistré, mais son PDF n'a pas pu être téléchargé : réessayez avec « Télécharger le PDF ».")))
     } catch (err) {
       setError(apiErr(err, 'Erreur lors de la génération du PV.'))
     } finally {
@@ -1145,9 +1162,22 @@ export default function TableauModulePage() {
         formation: rapportFormation,
         personne: rapportPersonne,
         actif: rapportActif,
+        definitif: rapportDefinitif,
       })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de la génération du rapport complet.')
+    } finally {
+      setActionLoading(null)
+    }
+  }
+
+  const handleReportPdf = async (report: TableauReport) => {
+    setActionLoading(`pdf-${report.id}`)
+    setError(null)
+    try {
+      await downloadTableauReportPdf(report)
+    } catch (err) {
+      setError(apiErr(err, 'Erreur lors de la génération du PDF.'))
     } finally {
       setActionLoading(null)
     }
@@ -1165,6 +1195,16 @@ export default function TableauModulePage() {
   }
 
   useEffect(() => { void loadAll() }, [])
+
+  useEffect(() => {
+    if (activeTab !== 'rapports' || !selectedImport) return
+    let annule = false
+    getTableauAnalyse(selectedImport.id, rapportPerimetre)
+      .then(valeur => { if (!annule) setAnalyseRapports(valeur) })
+      .catch(() => { if (!annule) setAnalyseRapports(null) })
+    return () => { annule = true }
+    // `analyse` : une analyse relancée depuis cet onglet se relit aussitôt.
+  }, [activeTab, selectedImport?.id, rapportPerimetre, analyse])
 
   // Les règles en vigueur se lisent sur le serveur : les valeurs par défaut du
   // code ne disent pas ce qui gouverne l'exercice.
@@ -1442,6 +1482,31 @@ export default function TableauModulePage() {
   const relancerAnalyse = canAnalyze && selectedImport
     ? () => void (analysisScope === 'base' ? handleBaseAnalyse() : handleAnalyse())
     : undefined
+  // Depuis l'onglet Rapports : analyse du périmètre choisi pour le conseil, sans quitter l'onglet.
+  const analyserPerimetreRapports = async () => {
+    if (!selectedImport) return
+    setActionLoading('analyse')
+    setError(null)
+    try {
+      if (rapportPerimetre === 'base') {
+        const result = await runTableauAnalyseBase(selectedImport.exercice, false)
+        const echec = result.resultats.find(item => item.status === 'erreur')
+        if (echec) throw new Error(echec.detail || "L'analyse de la base a échoué.")
+      } else {
+        await runTableauAnalyse(selectedImport.id)
+      }
+      setAnalyseRapports(await getTableauAnalyse(selectedImport.id, rapportPerimetre))
+      setBaseRefresh(value => value + 1)
+      await chargerStats().then(s => s && setStats(s))
+    } catch (err) {
+      setError(apiErr(err, "L'analyse a échoué."))
+    } finally {
+      setActionLoading(null)
+    }
+  }
+  const relancerAnalyseRapports = canAnalyze && selectedImport ? () => void analyserPerimetreRapports() : undefined
+  const analyseRapportsPrete = analyseRapports?.status === 'completed'
+
   const nhvMinimum = reglages.heures_formation_min ?? 120
   /** Le minimum d'heures de la catégorie, à défaut le minimum général. */
   const nhvMinimumDe = (categorie: string | null | undefined): number =>
@@ -1521,7 +1586,7 @@ export default function TableauModulePage() {
       items.push({
         cle: 'statut-actif',
         libelle: inactif
-          ? (morale ? 'Réactiver la société' : 'Réactiver le membre')
+          ? (morale ? 'Réactiver la société' : 'Remettre le membre en exercice')
           : (morale ? 'Déclarer la société inactive' : 'Déclarer le membre inactif'),
         icone: inactif ? <Power size={15} /> : <PowerOff size={15} />,
         onSelect: () => setStatutActifMembre(designation),
@@ -1734,7 +1799,7 @@ export default function TableauModulePage() {
                   <span className={styles.filtreLibelle}>Statut</span>
                   {/* Une société sans statut déclaré compte parmi les actives. */}
                   <div className={styles.segment}>
-                    {([['tous', 'Tous'], ['oui', 'Actifs'], ['non', 'Non actifs'], ['inconnu', 'Non renseigné']] as const).map(([valeur, libelle]) => (
+                    {([['tous', 'Tous'], ['oui', 'En exercice'], ['non', 'Inactifs'], ['inconnu', 'Non renseigné']] as const).map(([valeur, libelle]) => (
                       <button
                         key={valeur}
                         type="button"
@@ -1943,7 +2008,7 @@ export default function TableauModulePage() {
                 </select>
               </label>
               <label style={{ display: 'grid', gap: '4px', fontSize: '12px' }}>
-                Actif
+                En exercice
                 <select value={baseActif} onChange={event => setBaseActif(event.target.value)} style={{ padding: '7px 9px', border: '1px solid #c9ccd2', borderRadius: '5px' }}>
                   <option value="">Tous</option>
                   <option value="true">Oui</option>
@@ -2655,13 +2720,38 @@ export default function TableauModulePage() {
               </div>
             </div>
 
-            {analyseObsolete && <AnalyseObsolete scope={analysisScope} onRelancer={relancerAnalyse} />}
+            {selectedImport && (canReport || canGeneratePv || canExport) && (
+              <label style={{ display: 'grid', gap: '4px', fontSize: '12px', fontWeight: 600, color: '#374151', maxWidth: '420px', marginBottom: '14px' }}>
+                Périmètre des rapports et du PV
+                <select
+                  value={rapportPerimetre}
+                  onChange={e => setRapportPerimetre(e.target.value as 'import' | 'base')}
+                  disabled={Boolean(actionLoading)}
+                  style={{ border: '1px solid #d1d5db', borderRadius: '5px', padding: '7px 10px', fontSize: '13px', fontWeight: 400 }}
+                >
+                  <option value="base">Base consolidée {selectedImport.exercice}</option>
+                  <option value="import">Fichier : {selectedImport.file_name}</option>
+                </select>
+              </label>
+            )}
 
-            {selectedImport && !analyse && (canReport || canGeneratePv) && (
-              <p style={{ fontSize: '13px', color: '#6b7280', marginBottom: '16px' }}>
-                Aucune analyse enregistrée pour ce périmètre : lancez-la depuis l'onglet
-                « Analyse réglementaire » avant de générer un rapport ou un procès-verbal.
-              </p>
+            {analyseRapports?.status === 'stale' && <AnalyseObsolete scope={rapportPerimetre} onRelancer={relancerAnalyseRapports} />}
+
+            {selectedImport && !analyseRapports && (canReport || canGeneratePv) && (
+              <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '13px', color: '#4b5563', background: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: '8px', padding: '10px 14px', marginBottom: '16px' }}>
+                <span style={{ flex: 1, minWidth: '240px' }}>
+                  {rapportPerimetre === 'base'
+                    ? `La base consolidée ${selectedImport.exercice} n'a pas encore été analysée`
+                    : `Le fichier « ${selectedImport.file_name} » n'a pas été analysé seul`}
+                  {' '}: le rapport d'analyse et le PV s'appuient sur cette analyse.
+                  {rapportPerimetre === 'import' && ' Choisissez « Base consolidée » si c\'est elle qui a été analysée.'}
+                </span>
+                {relancerAnalyseRapports && (
+                  <button type="button" className={styles.secondaryButton} onClick={relancerAnalyseRapports} disabled={Boolean(actionLoading)}>
+                    <RefreshCw size={14} /> {actionLoading === 'analyse' ? 'Analyse...' : 'Lancer l\'analyse'}
+                  </button>
+                )}
+              </div>
             )}
 
             {selectedImport && (canReport || canGeneratePv || canExport) && (
@@ -2671,18 +2761,6 @@ export default function TableauModulePage() {
                   <p style={{ fontSize: '12px', color: '#6b7280', marginBottom: '8px' }}>
                     La synthèse graphique en tête, puis la liste des membres.
                   </p>
-                  <label style={{ display: 'block', fontSize: '12px', color: '#4b5563', marginBottom: '8px' }}>
-                    Périmètre
-                    <select
-                      value={rapportPerimetre}
-                      onChange={e => setRapportPerimetre(e.target.value as 'import' | 'base')}
-                      disabled={Boolean(actionLoading?.startsWith('rapport-'))}
-                      style={{ border: '1px solid #d1d5db', borderRadius: '5px', padding: '7px 10px', fontSize: '13px', width: '100%', marginTop: '4px' }}
-                    >
-                      <option value="base">Base consolidée {selectedImport.exercice}</option>
-                      <option value="import">Fichier : {selectedImport.file_name}</option>
-                    </select>
-                  </label>
                   <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
                     <label style={{ flex: 1, fontSize: '12px', color: '#4b5563' }}>
                       Personne
@@ -2712,8 +2790,8 @@ export default function TableauModulePage() {
                         style={{ border: '1px solid #d1d5db', borderRadius: '5px', padding: '7px 10px', fontSize: '13px', width: '100%', marginTop: '4px' }}
                       >
                         <option value="tous">Tous</option>
-                        <option value="oui">Actifs</option>
-                        <option value="non">Non actifs</option>
+                        <option value="oui">En exercice</option>
+                        <option value="non">Inactifs</option>
                         <option value="inconnu">Non renseigné</option>
                       </select>
                     </label>
@@ -2745,6 +2823,31 @@ export default function TableauModulePage() {
                       <option value="heures">Heures validées (chiffres)</option>
                       <option value="oui_non">OUI / NON</option>
                     </select>
+                  </label>
+                  <label
+                    style={{
+                      display: 'flex', gap: '8px', alignItems: 'flex-start', fontSize: '12px', marginBottom: '10px',
+                      padding: '8px 10px', borderRadius: '6px',
+                      border: `1px solid ${rapportDefinitif ? 'var(--tenant-primary, #1f6b5c)' : '#fca5a5'}`,
+                      background: rapportDefinitif ? '#f0fdf4' : '#fef2f2',
+                      color: '#374151', cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={rapportDefinitif}
+                      onChange={e => setRapportDefinitif(e.target.checked)}
+                      disabled={Boolean(actionLoading?.startsWith('rapport-'))}
+                      style={{ marginTop: '2px' }}
+                    />
+                    <span>
+                      <strong>Rapport définitif</strong>
+                      <span style={{ display: 'block', color: '#6b7280', marginTop: '2px' }}>
+                        {rapportDefinitif
+                          ? 'Titre « Rapport Tableau », signature de la Commission, sans filigrane.'
+                          : 'Non coché : projet de rapport, filigrane « PROJET », sans signature.'}
+                      </span>
+                    </span>
                   </label>
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <button
@@ -2787,8 +2890,9 @@ export default function TableauModulePage() {
                   <button
                     type="button"
                     className={styles.secondaryButton}
-                    onClick={() => void handleGenerateReport()}
-                    disabled={actionLoading === 'report' || !analysePrete}
+                    onClick={() => void handleGenerateReport(rapportPerimetre)}
+                    disabled={actionLoading === 'report' || !analyseRapportsPrete}
+                    title={analyseRapportsPrete ? undefined : 'Aucune analyse à jour pour ce périmètre'}
                     style={{ background: 'var(--tenant-primary, #1f6b5c)', color: '#fff', borderColor: 'var(--tenant-primary, #1f6b5c)', width: '100%', justifyContent: 'center' }}
                   >
                     <FileText size={15} />
@@ -2808,8 +2912,9 @@ export default function TableauModulePage() {
                   <button
                     type="button"
                     className={styles.secondaryButton}
-                    onClick={() => void handleGeneratePV()}
-                    disabled={actionLoading === 'pv' || !analysePrete}
+                    onClick={() => void handleGeneratePV(rapportPerimetre)}
+                    disabled={actionLoading === 'pv' || !analyseRapportsPrete}
+                    title={analyseRapportsPrete ? undefined : 'Aucune analyse à jour pour ce périmètre'}
                     style={{ background: 'var(--tenant-primary, #1f6b5c)', color: '#fff', borderColor: 'var(--tenant-primary, #1f6b5c)', width: '100%', justifyContent: 'center' }}
                   >
                     <FileText size={15} />
@@ -2856,13 +2961,25 @@ export default function TableauModulePage() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                     <h3 style={{ fontSize: '14px', fontWeight: '600' }}>{selectedReport.titre}</h3>
                     {selectedReport.contenu && (
-                      <button
-                        type="button"
-                        className={styles.secondaryButton}
-                        onClick={handleExport}
-                      >
-                        Exporter .txt
-                      </button>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className={styles.secondaryButton}
+                          onClick={() => void handleReportPdf(selectedReport)}
+                          disabled={actionLoading === `pdf-${selectedReport.id}`}
+                          style={{ background: 'var(--tenant-primary, #1f6b5c)', color: '#fff', borderColor: 'var(--tenant-primary, #1f6b5c)' }}
+                        >
+                          <FileText size={15} />
+                          {actionLoading === `pdf-${selectedReport.id}` ? 'Génération...' : 'Télécharger le PDF'}
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.secondaryButton}
+                          onClick={handleExport}
+                        >
+                          Exporter .txt
+                        </button>
+                      </div>
                     )}
                   </div>
                   <pre style={{
@@ -2932,6 +3049,8 @@ export default function TableauModulePage() {
             )}
           </section>
         )}
+
+        {activeTab === 'signature' && <TableauSignatureSceau canEdit={canSettings} />}
 
         {activeTab === 'reglages' && (
           <section className={styles.managerWorkspace}>

@@ -54,6 +54,7 @@ import {
   Receipt,
   Send,
   Settings2,
+  Stamp,
   ShieldCheck,
   Scale,
   SlidersHorizontal,
@@ -309,6 +310,7 @@ const TABLEAU_NAV: NavItem[] = [
   { path: '/tableau/comparaison', label: 'Comparaison', permission: 'tableau.compare', icon: <GitCompare size={18} /> },
   { path: '/tableau/rapports', label: 'Rapports & PV', permission: 'tableau.view', icon: <FileText size={18} /> },
   { path: '/tableau/reglages', label: 'Règles de délibération', permission: 'tableau.settings', icon: <Settings2 size={18} /> },
+  { path: '/tableau/signature', label: 'Signature et sceau', permission: 'tableau.settings', icon: <Stamp size={18} /> },
   { path: '/tableau/journal', label: 'Journal des actions', permission: 'tableau.view_audit_logs', icon: <ShieldCheck size={18} /> },
 ]
 

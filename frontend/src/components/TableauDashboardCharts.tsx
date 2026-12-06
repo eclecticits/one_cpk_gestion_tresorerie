@@ -11,17 +11,19 @@ const ETATS = [
 ] as const
 type CleEtat = typeof ETATS[number]['cle']
 
+/* `aide` : qui y est soumis (verdict.CRITERES_APPLICABLES). */
 const CRITERES = [
-  { cle: 'cotisation', libelle: 'Cotisation à jour', ok: 'à jour', ko: 'en défaut' },
-  { cle: 'formation', libelle: 'Formation (NHV) atteinte', ok: 'atteinte', ko: 'insuffisante' },
-  { cle: 'assurance', libelle: 'Assurance valide', ok: 'valide', ko: 'non valide' },
-  { cle: 'chiffre_affaires', libelle: "Chiffre d'affaires déclaré", ok: 'déclaré', ko: 'non déclaré' },
+  { cle: 'cotisation', libelle: 'Cotisation à jour', ok: 'à jour', ko: 'en défaut', aide: 'tous les membres' },
+  { cle: 'formation', libelle: 'Formation (NHV) atteinte', ok: 'atteinte', ko: 'insuffisante', aide: 'personnes physiques' },
+  { cle: 'assurance', libelle: 'Assurance valide', ok: 'valide', ko: 'non valide', aide: 'EC indépendants et sociétés' },
+  { cle: 'chiffre_affaires', libelle: "Chiffre d'affaires déclaré", ok: 'déclaré', ko: 'non déclaré', aide: 'EC indépendants et sociétés' },
 ] as const
+type CritereStats = { ok: number; ko: number; inconnu: number }
 
 const PROFILS = [
   { cle: 'sexe', libelle: 'Sexe', aide: 'personnes physiques', parts: [['M', 'Hommes'], ['F', 'Femmes'], ['inconnu', 'Non renseigné']] },
   { cle: 'anciennete', libelle: 'Ancienneté', aide: "selon le N° d'ordre", parts: [['Ancien', 'Anciens'], ['Nouveau', 'Nouveaux'], ['inconnu', 'À vérifier']] },
-  { cle: 'actif', libelle: 'Actifs', aide: 'personnes physiques', parts: [['oui', 'Actifs'], ['non', 'Inactifs'], ['inconnu', 'Non renseigné']] },
+  { cle: 'actif', libelle: 'En exercice', aide: 'personnes physiques', parts: [['oui', 'En exercice'], ['non', 'Inactifs'], ['inconnu', 'Non renseigné']] },
 ] as const
 /* Profil : une teinte, du plus foncé au plus clair ; la troisième part (inconnu) en gris. */
 const TEINTES_PROFIL = ['var(--viz-brand)', 'var(--viz-brand-light)', '#c3c2b7']
@@ -197,6 +199,13 @@ export default function TableauDashboardCharts({ stats }: { stats: TableauStats 
     sans_conclusion: stats.sans_conclusion ?? 0,
   }
   const etats = ETATS.filter(etat => etat.cle !== 'sans_conclusion' || comptes.sans_conclusion > 0)
+  // Un critère auquel personne n'est soumis dans ce filtre n'a pas de taux : on ne l'affiche pas.
+  const criteresAffiches = CRITERES
+    .map(critere => {
+      const valeurs: CritereStats = stats.criteres?.[critere.cle] || { ok: 0, ko: 0, inconnu: 0 }
+      return { critere, valeurs, soumis: valeurs.ok + valeurs.ko + valeurs.inconnu }
+    })
+    .filter(ligne => ligne.soumis > 0)
   const taux = pourcent(comptes.en_regle, total)
   const tauxAnime = useCompteur(taux)
   const membresAnimes = useCompteur(total)
@@ -243,16 +252,16 @@ export default function TableauDashboardCharts({ stats }: { stats: TableauStats 
         </div>
       </section>
 
-      {/* 2. Conformité par critère */}
+      {/* 2. Conformité par critère : seulement ceux auxquels un membre du filtre est soumis
+          (la formation ne se juge pas pour une personne morale). */}
       <section className={styles.card} aria-labelledby="viz-criteres">
         <header className={styles.cardHead}>
           <h3 id="viz-criteres">Conformité par critère</h3>
           <p>Part des membres soumis au critère qui le remplissent</p>
         </header>
+        {criteresAffiches.length === 0 && <p className={styles.note}>Aucun membre de ce filtre n'est soumis à un critère.</p>}
         <div className={styles.criteria}>
-          {CRITERES.map((critere, index) => {
-            const valeurs = stats.criteres?.[critere.cle] || { ok: 0, ko: 0, inconnu: 0 }
-            const soumis = valeurs.ok + valeurs.ko + valeurs.inconnu
+          {criteresAffiches.map(({ critere, valeurs, soumis }, index) => {
             const pct = pourcent(valeurs.ok, soumis)
             return (
               <div key={critere.cle} className={styles.criterion}>
@@ -267,6 +276,7 @@ export default function TableauDashboardCharts({ stats }: { stats: TableauStats 
                   </Anneau>
                 </div>
                 <strong className={styles.criterionTitle}>{critere.libelle}</strong>
+                <span className={styles.criterionMeta}>{critere.aide}</span>
                 <span className={styles.criterionMeta}>
                   {fmt(valeurs.ok)} {critere.ok} · {fmt(valeurs.ko)} {critere.ko}
                 </span>
@@ -364,16 +374,13 @@ export default function TableauDashboardCharts({ stats }: { stats: TableauStats 
             <tr><th scope="col">Critère</th><th scope="col">Rempli</th><th scope="col">En défaut</th><th scope="col">Non renseigné</th><th scope="col">Taux</th></tr>
           </thead>
           <tbody>
-            {CRITERES.map(critere => {
-              const v = stats.criteres?.[critere.cle] || { ok: 0, ko: 0, inconnu: 0 }
-              return (
-                <tr key={critere.cle}>
-                  <th scope="row">{critere.libelle}</th>
-                  <td>{fmt(v.ok)}</td><td>{fmt(v.ko)}</td><td>{fmt(v.inconnu)}</td>
-                  <td>{fmtPct(pourcent(v.ok, v.ok + v.ko + v.inconnu))}</td>
-                </tr>
-              )
-            })}
+            {criteresAffiches.map(({ critere, valeurs: v, soumis }) => (
+              <tr key={critere.cle}>
+                <th scope="row">{critere.libelle}</th>
+                <td>{fmt(v.ok)}</td><td>{fmt(v.ko)}</td><td>{fmt(v.inconnu)}</td>
+                <td>{fmtPct(pourcent(v.ok, soumis))}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </details>

@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -838,5 +838,32 @@ class TableauReglagesConseil(Base):
         Integer, ForeignKey("organisations.id", ondelete="CASCADE"), nullable=False, unique=True,
     )
     reglages: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    modifie_par: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class TableauSignatureConseil(Base):
+    """Signature du président de la Commission Tableau et sceau de l'institution.
+
+    À part des règles de délibération : les changer ne recalcule rien. Les images
+    restent en base, jamais servies comme fichier public : une signature
+    manuscrite ne doit pas circuler hors des documents qu'elle valide.
+    """
+
+    __tablename__ = "tableau_signature_conseil"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    organisation_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("organisations.id", ondelete="CASCADE"), nullable=False, unique=True,
+    )
+    # Vides : le nom et la qualité viennent de la composition de la Commission Tableau.
+    signataire_nom: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    signataire_qualite: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # PNG à fond transparent, préparé à l'envoi.
+    signature_image: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    # Vide : le cachet des Paramètres d'impression, s'il y en a un.
+    sceau_image: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    # Placement choisi par l'utilisateur (signature.normaliser_disposition) ; vide : par défaut.
+    disposition: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     modifie_par: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
