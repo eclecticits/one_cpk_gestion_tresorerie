@@ -6,7 +6,7 @@ from datetime import date
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile, status
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -76,6 +76,7 @@ from . import deliberations as deliberations_service
 from . import statuts_actifs as statuts_actifs_service
 from . import releves as releves_service
 from . import signature as signature_service
+from . import transferts as transferts_service
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ logger = logging.getLogger(__name__)
 FiltrePersonne = Literal["morale", "physique"]
 FiltreSexe = Literal["M", "F"]
 FiltreAnciennete = Literal["Ancien", "Nouveau"]
-FiltreSituation = Literal["en_exercice", "sortis", "tous", "DECEDE", "DEMISSIONNAIRE", "RADIE", "OMIS", "CESSE"]
+FiltreSituation = Literal["en_exercice", "sortis", "tous", "DECEDE", "DEMISSIONNAIRE", "RADIE", "OMIS", "CESSE", "TRANSFERE"]
 FiltreConclusion = Literal["INSCRIT", "NON INSCRIT", "À DÉLIBÉRER", "SANS"]
 FiltreCotisation = Literal["payee", "partielle", "non_payee", "inconnue"]
 FiltreOuiNon = Literal["oui", "non", "inconnu"]
@@ -1587,3 +1588,108 @@ async def tableau_actualisation_stats(
         "anomaly_rows": sum(bool(r.anomalies_json) for r in rows),
         "reference_status": dict(Counter(r.reference_status for r in rows)),
     }
+
+
+# ── Transferts de membres entre conseils ─────────────────────────────────────
+
+
+class TransfertDecisionIn(BaseModel):
+    accord: bool
+    motif: str | None = Field(default=None, max_length=2000)
+
+
+class TransfertAnnulationIn(BaseModel):
+    motif: str = Field(min_length=1, max_length=2000)
+
+
+@router.get("/transferts", dependencies=[Depends(has_any_permission(VIEW_PERMS))])
+async def list_transferts(
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+) -> list[dict]:
+    """Les transferts qui concernent ce conseil (tous, pour le Conseil National)."""
+    return await transferts_service.lister(db, current_user, tenant_id)
+
+
+@router.get("/transferts/conseils", dependencies=[Depends(has_any_permission(VIEW_PERMS))])
+async def list_conseils_transfert(
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+) -> list[dict]:
+    return await transferts_service.conseils_disponibles(db, tenant_id)
+
+
+@router.get("/transferts/membre", dependencies=[Depends(has_permission("tableau.correct"))])
+async def rechercher_membre_transfert(
+    numero: str = Query(..., min_length=1, max_length=50),
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+) -> dict | None:
+    """Le membre par son N° d'ordre exact (Tableau du conseil, puis registre national)."""
+    return await transferts_service.rechercher_membre(db, tenant_id, numero)
+
+
+@router.post("/transferts", status_code=status.HTTP_201_CREATED, dependencies=[Depends(has_permission("tableau.correct"))])
+async def create_transfert(
+    numero_ordre: str = Form(...),
+    nom: str = Form(...),
+    sens: Literal["depart", "arrivee"] = Form(...),
+    date_effet: date = Form(...),
+    categorie: str | None = Form(default=None),
+    autre_conseil_id: int | None = Form(default=None),
+    autre_conseil_libelle: str | None = Form(default=None),
+    reference: str | None = Form(default=None),
+    observation: str | None = Form(default=None),
+    valider_seul: bool = Form(default=False),
+    piece: UploadFile | None = File(default=None),
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+    tenant_uuid: str = Depends(get_current_tenant_uuid),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    transfert = await transferts_service.creer(
+        db, current_user, tenant_id, str(tenant_uuid),
+        numero_ordre=numero_ordre, nom=nom, categorie=categorie, sens=sens,
+        autre_conseil_id=autre_conseil_id, autre_conseil_libelle=autre_conseil_libelle,
+        date_effet=date_effet, reference=reference, observation=observation,
+        valider_seul=valider_seul, piece=piece,
+    )
+    return transferts_service.transfert_payload(transfert, tenant_id)
+
+
+@router.post("/transferts/{transfert_id}/decision", dependencies=[Depends(has_permission("tableau.correct"))])
+async def decide_transfert(
+    transfert_id: int,
+    payload: TransfertDecisionIn,
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """Accepter (pour le conseil d'origine : accorder le quitus) ou refuser, motif à l'appui."""
+    transfert = await transferts_service.decider(db, current_user, tenant_id, transfert_id, accord=payload.accord, motif=payload.motif)
+    return transferts_service.transfert_payload(transfert, tenant_id)
+
+
+@router.post("/transferts/{transfert_id}/annulation", dependencies=[Depends(has_permission("tableau.correct"))])
+async def cancel_transfert(
+    transfert_id: int,
+    payload: TransfertAnnulationIn,
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    transfert = await transferts_service.annuler(db, current_user, tenant_id, transfert_id, motif=payload.motif)
+    return transferts_service.transfert_payload(transfert, tenant_id)
+
+
+@router.get("/transferts/{transfert_id}/piece", dependencies=[Depends(has_any_permission(VIEW_PERMS))])
+async def piece_transfert(
+    transfert_id: int,
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+    current_user: User = Depends(get_current_user),
+) -> FileResponse:
+    """La pièce jointe, lisible des deux conseils concernés (elle est rangée chez celui qui l'a envoyée)."""
+    chemin, nom = await transferts_service.chemin_piece(db, current_user, tenant_id, transfert_id)
+    return FileResponse(chemin, filename=nom)

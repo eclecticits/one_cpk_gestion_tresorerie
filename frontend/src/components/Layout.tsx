@@ -55,6 +55,7 @@ import {
   Send,
   Settings2,
   Stamp,
+  ArrowLeftRight,
   ShieldCheck,
   Scale,
   SlidersHorizontal,
@@ -311,6 +312,7 @@ const TABLEAU_NAV: NavItem[] = [
   { path: '/tableau/rapports', label: 'Rapports & PV', permission: 'tableau.view', icon: <FileText size={18} /> },
   { path: '/tableau/reglages', label: 'Règles de délibération', permission: 'tableau.settings', icon: <Settings2 size={18} /> },
   { path: '/tableau/signature', label: 'Signature et sceau', permission: 'tableau.settings', icon: <Stamp size={18} /> },
+  { path: '/tableau/transferts', label: 'Transferts', permission: 'tableau.view', icon: <ArrowLeftRight size={18} /> },
   { path: '/tableau/journal', label: 'Journal des actions', permission: 'tableau.view_audit_logs', icon: <ShieldCheck size={18} /> },
 ]
 

@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { AlertTriangle, BarChart2, Bot, CheckCircle2, ChevronLeft, ChevronRight, Columns3, Download, FileSpreadsheet, FileText, Gavel, GitCompare, Layers, Pencil, Power, PowerOff, RefreshCw, Save, Search, Send, Settings, Table2, UserX, X, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowLeftRight, BarChart2, Bot, CheckCircle2, ChevronLeft, ChevronRight, Columns3, Download, FileSpreadsheet, FileText, Gavel, GitCompare, Layers, Pencil, Power, PowerOff, RefreshCw, Save, Search, Send, Settings, Table2, UserX, X, XCircle } from 'lucide-react'
 import TableauAssistantChat from '../components/TableauAssistantChat'
 import SortieMembreModal, { type MembreSortie } from '../components/SortieMembreModal'
 import RowActionsMenu, { type ActionLigne } from '../components/RowActionsMenu'
@@ -68,8 +68,9 @@ import {
 } from '../api/tableau'
 import styles from './TableauModulePage.module.css'
 import TableauSignatureSceau from '../components/tableau/TableauSignatureSceau'
+import TableauTransferts from '../components/tableau/TableauTransferts'
 
-type TabKey = 'dashboard' | 'base' | 'import' | 'analyse' | 'anomalies' | 'comparaison' | 'rapports' | 'reglages' | 'signature' | 'journal'
+type TabKey = 'dashboard' | 'base' | 'import' | 'analyse' | 'anomalies' | 'comparaison' | 'rapports' | 'reglages' | 'signature' | 'transferts' | 'journal'
 
 /** Chaque écran du module a son adresse : le menu de gauche y mène, et un lien
  *  vers une anomalie ou un rapport reste partageable. */
@@ -83,6 +84,7 @@ const CHEMINS: Record<TabKey, string> = {
   rapports: '/tableau/rapports',
   reglages: '/tableau/reglages',
   signature: '/tableau/signature',
+  transferts: '/tableau/transferts',
   journal: '/tableau/journal',
 }
 const ONGLETS: Record<string, TabKey> = Object.fromEntries(
@@ -129,6 +131,7 @@ const TITRES: Record<TabKey, string> = {
   rapports: 'Rapports & procès-verbaux',
   reglages: 'Règles de délibération',
   signature: 'Signature et sceau',
+  transferts: 'Transferts',
   journal: 'Journal des actions',
 }
 
@@ -141,6 +144,11 @@ const LIBELLES_AUDIT: Record<string, string> = {
   'tableau.statut_actif.annule': 'Statut « En exercice » annulé',
   'tableau.assistant.chat': 'Question à l\'assistant',
   'tableau.signature.update': 'Signataire des rapports modifié',
+  'tableau.transfert.cree': 'Transfert créé',
+  'tableau.transfert.accepte': 'Transfert accepté',
+  'tableau.transfert.refuse': 'Transfert refusé',
+  'tableau.transfert.valide': 'Transfert validé',
+  'tableau.transfert.annule': 'Transfert annulé',
   'tableau.signature.disposition': 'Disposition de la signature et du sceau modifiée',
   'tableau.signature.upload': 'Signature du président envoyée',
   'tableau.signature.delete': 'Signature du président retirée',
@@ -1594,7 +1602,27 @@ export default function TableauModulePage() {
         description: sansNumero,
       })
     }
-    if (canCorrect) {
+    if (canCorrect && numero && !membre.sortie) {
+      items.push({
+        cle: 'transfert',
+        libelle: morale ? 'Transférer la société vers un autre conseil' : 'Transférer vers un autre conseil',
+        icone: <ArrowLeftRight size={15} />,
+        // L'onglet Transferts s'ouvre avec le membre déjà rempli, au départ de ce conseil.
+        onSelect: () => navigate(`${CHEMINS.transferts}?${new URLSearchParams({
+          numero, nom: membre.nom || '', categorie: membre.categorie || '',
+        })}`),
+        description: 'Le membre change de conseil',
+      })
+    }
+    if (canCorrect && membre.sortie?.situation === 'TRANSFERE') {
+      items.push({
+        cle: 'sortie',
+        libelle: 'Transféré : voir le transfert',
+        icone: <UserX size={15} />,
+        onSelect: () => setActiveTab('transferts'),
+        description: membre.sortie.libelle,
+      })
+    } else if (canCorrect) {
       items.push({
         cle: 'sortie',
         libelle: membre.sortie
@@ -2029,6 +2057,7 @@ export default function TableauModulePage() {
                     </>
                   )}
                   {basePersonne !== 'physique' && <option value="CESSE">Sociétés ayant cessé d'exister</option>}
+                  <option value="TRANSFERE">Transférés vers un autre conseil</option>
                   <option value="tous">Tous</option>
                 </select>
               </label>
@@ -3051,6 +3080,8 @@ export default function TableauModulePage() {
         )}
 
         {activeTab === 'signature' && <TableauSignatureSceau canEdit={canSettings} />}
+
+        {activeTab === 'transferts' && <TableauTransferts canEdit={canCorrect} />}
 
         {activeTab === 'reglages' && (
           <section className={styles.managerWorkspace}>

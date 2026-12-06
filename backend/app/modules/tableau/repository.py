@@ -25,6 +25,7 @@ from sqlalchemy.orm import aliased, selectinload
 from .excel_import import _strip_accents
 from .rapport_complet import NUMERO_FACTICE
 from .models import (
+    TableauTransfert,
     TableauAnomalie,
     TableauAnalyse,
     TableauDecision,
@@ -158,7 +159,7 @@ def _filtre_anciennete(numero, exercice: str, anciennete: str):
     return annee == reference if anciennete == "Nouveau" else annee < reference
 
 
-SITUATIONS_SORTIE = ("DECEDE", "DEMISSIONNAIRE", "RADIE", "OMIS", "CESSE")
+SITUATIONS_SORTIE = ("DECEDE", "DEMISSIONNAIRE", "RADIE", "OMIS", "CESSE", "TRANSFERE")
 
 
 def _cle_numero(numero: str | None) -> str:
@@ -590,6 +591,81 @@ def _nhv_bilan_forco(organisation_id, numero_ordre, exercice: str):
     return _ligne_bilan_forco(organisation_id, numero_ordre, exercice, cumul)
 
 
+def _arrivees_par_transfert(organisation_ids: list[int], exercice: str):
+    """Les membres arrivés par un transfert validé, absents des fichiers de l'exercice.
+
+    Un membre venu d'un autre conseil n'est dans aucun fichier de son nouveau conseil
+    tant que celui-ci ne l'a pas réimporté : le transfert l'y fait figurer à partir de
+    l'année de sa date d'effet. Dès qu'un fichier de l'exercice le porte, c'est le
+    fichier qui fait foi et cette ligne s'efface.
+    """
+    t = TableauTransfert
+    pp, pm = TableauPersonnePhysiqueSnapshot, TableauPersonneMoraleSnapshot
+
+    def dans_les_fichiers(model):
+        return (
+            select(model.id)
+            .join(TableauImport, TableauImport.id == model.source_import_id)
+            .where(
+                model.organisation_id == t.destination_id,
+                TableauImport.exercice == exercice,
+                cle_numero_sql(model.numero_ordre) == t.numero_ordre,
+            )
+            .exists()
+        )
+
+    morale = t.personne == "PM"
+
+    def fiche(champ: str):
+        """Ce que le transfert a apporté du membre (conseil d'origine ou registre national)."""
+        return func.nullif(func.trim(t.fiche[champ].astext), "")
+
+    conditions = [
+        t.statut == "VALIDE",
+        t.destination_id.in_(organisation_ids),
+        ~dans_les_fichiers(pp),
+        ~dans_les_fichiers(pm),
+    ]
+    annee = _annee_exercice(exercice)
+    if annee is not None:
+        conditions.append(func.extract("year", t.date_effet) <= annee)
+    return (
+        select(
+            literal("TR").label("genre"),
+            t.id.label("id"),
+            t.destination_id.label("organisation_id"),
+            cast(literal(None), Integer).label("import_id"),
+            cast(literal(None), Integer).label("source_row_id"),
+            cast(literal(None), Integer).label("identity_id"),
+            t.numero_ordre.label("numero_ordre"),
+            t.nom.label("nom"),
+            case((morale, "Société"), else_=func.coalesce(t.categorie, fiche("categorie"), "Inconnu")).label("categorie"),
+            fiche("nif").label("nif"),
+            fiche("cabinet").label("cabinet"),
+            fiche("email").label("email"),
+            fiche("telephone").label("telephone"),
+            cast(literal(None), Boolean).label("assurance"),
+            fiche("sexe").label("sexe"),
+            _nhv_bilan_forco(t.destination_id, t.numero_ordre, exercice).label("nhv"),
+            _ligne_bilan_forco(t.destination_id, t.numero_ordre, exercice, lambda ligne: ligne.raw_data).label("heures_bilan"),
+            actif_effectif_sql(t.destination_id, t.numero_ordre, exercice, cast(literal(None), Boolean), morale).label("actif"),
+            fiche("associe_gerant").label("gerant"),
+            case((morale, func.coalesce(fiche("raison_sociale"), t.nom)), else_=cast(literal(None), String)).label("raison_sociale"),
+            # La province d'origine n'est plus la sienne : celle de son nouveau conseil se saisit ici.
+            cast(literal(None), String).label("province"),
+            t.date_effet.label("date_situation"),
+            func.concat("Transfert depuis ", t.origine_libelle).label("source_file_name"),
+            # Le dernier transfert validé vers ce conseil, s'il y en a eu plusieurs.
+            func.row_number().over(
+                partition_by=(t.destination_id, t.numero_ordre),
+                order_by=(t.date_effet.desc(), t.id.desc()),
+            ).label("rang"),
+            literal(1).label("rang_import"),
+        )
+        .where(*conditions)
+    )
+
+
 def _membres_a_completer(
     organisation_ids: list[int],
     exercice: str,
@@ -683,6 +759,7 @@ def _membres_a_completer(
             pm.raison_sociale,
             cast(literal(None), JSONB),
         ),
+        _arrivees_par_transfert(organisation_ids, exercice),
     ).subquery()
     union = _avec_province_connue(union, organisation_ids, exercice)
     union = _avec_corrections(union, organisation_ids)
@@ -714,7 +791,9 @@ def _membres_a_completer(
     if categorie:
         filtres.append(union.c.categorie == ("Société" if categorie == "SEC" else categorie))
     if personne:
-        filtres.append(union.c.genre == ("PM" if personne == "morale" else "PP"))
+        # Un membre arrivé par transfert (« TR ») se range selon sa catégorie.
+        morale = or_(union.c.genre == "PM", and_(union.c.genre == "TR", union.c.categorie == "Société"))
+        filtres.append(morale if personne == "morale" else ~morale)
     if province:
         filtres.append(union.c.province == province.strip().upper())
     if sexe:
@@ -852,7 +931,8 @@ async def list_membres_a_completer(
     )).one()
     q = (
         select(union, TableauSourceRow.normalization_errors.label("erreurs"))
-        .join(TableauSourceRow, TableauSourceRow.id == union.c.source_row_id)
+        # Outer : un membre arrivé par transfert n'a pas de ligne de fichier.
+        .outerjoin(TableauSourceRow, TableauSourceRow.id == union.c.source_row_id)
         .where(*filtres)
         .order_by(*_recherche_ordre(recherche, union.c.numero_ordre, union.c.nom), func.lower(union.c.nom), union.c.genre, union.c.id)
     )
@@ -862,7 +942,8 @@ async def list_membres_a_completer(
     return lignes, {
         "total": total or 0,
         "sans_numero": sans_numero or 0,
-        "imports": sorted(imports or []),
+        # Un membre arrivé par transfert ne vient d'aucun import.
+        "imports": sorted(i for i in imports or [] if i is not None),
         "organisations": sorted(organisations or []),
     }
 

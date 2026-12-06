@@ -122,7 +122,8 @@ export interface TableauCotisationNotes {
   nb_notes: number
 }
 
-export type SituationSortie = 'DECEDE' | 'DEMISSIONNAIRE' | 'RADIE' | 'OMIS' | 'CESSE'
+/** TRANSFERE : posée par un transfert validé, jamais saisie à la main. */
+export type SituationSortie = 'DECEDE' | 'DEMISSIONNAIRE' | 'RADIE' | 'OMIS' | 'CESSE' | 'TRANSFERE'
 
 /** Sortie du Tableau d'un membre : il garde sa catégorie mais n'est plus jugé. */
 export interface TableauSortie {
@@ -142,6 +143,8 @@ export interface TableauSortie {
   observation: string | null
   piece_path: string | null
   piece_nom: string | null
+  transfert_id?: number | null
+  conseil_destination?: string | null
 }
 
 /** Statut « Actif » déclaré à la main : il prime sur le fichier des personnes physiques. */
@@ -221,6 +224,7 @@ export const LIBELLES_SITUATION_SORTIE: Record<SituationSortie, string> = {
   RADIE: 'Radié',
   OMIS: 'Omis',
   CESSE: "A cessé d'exister",
+  TRANSFERE: 'Transféré',
 }
 
 export interface TableauDossier {
@@ -438,7 +442,8 @@ export const runTableauAnalyseBase = (exercice: string, national = false) => {
 /** Membre d'un fichier personnes physiques ou morales, encore sans dossier ni conclusion. */
 export interface TableauMembreACompleter {
   id: string
-  import_id: number
+  /** Absent pour un membre arrivé par transfert. */
+  import_id: number | null
   organisation_id: number
   organisation_nom: string | null
   numero_ordre: string | null
@@ -1191,4 +1196,109 @@ export const listTableauAudit = (params: { limit?: number; offset?: number; acti
   if (params.action) q.set('action', params.action)
   const qs = q.toString()
   return apiRequest<TableauAuditEntry[]>('GET', `${BASE}/audit${qs ? '?' + qs : ''}`)
+}
+
+// ── Transferts de membres entre conseils ─────────────────────────────────────
+
+export type StatutTransfert = 'EN_COURS' | 'VALIDE' | 'REFUSE' | 'ANNULE'
+
+export interface TableauTransfert {
+  id: number
+  numero_ordre: string
+  nom: string
+  personne: 'PP' | 'PM'
+  categorie: string | null
+  /** Ce que le transfert apporte du membre : conseil d'origine, sinon registre national. */
+  fiche: {
+    source?: 'conseil' | 'registre'
+    sexe?: string
+    email?: string
+    telephone?: string
+    province?: string
+    cabinet?: string
+    [champ: string]: string | undefined
+  }
+  origine_id: number | null
+  origine_libelle: string
+  /** Le conseil n'utilise pas ONEC Smart : seul son nom est connu. */
+  origine_externe: boolean
+  destination_id: number | null
+  destination_libelle: string
+  destination_externe: boolean
+  initie_par_id: number
+  date_effet: string
+  reference: string | null
+  observation: string | null
+  piece_nom: string | null
+  a_piece: boolean
+  accord_origine_le: string | null
+  accord_destination_le: string | null
+  statut: StatutTransfert
+  statut_libelle: string
+  motif_cloture: string | null
+  clos_le: string | null
+  valide_seul: boolean
+  mon_role: 'origine' | 'destination' | null
+  accord_attendu_de: 'origine' | 'destination' | null
+  peut_decider: boolean
+  peut_annuler: boolean
+  created_at: string
+}
+
+export interface TransfertMembreTrouve {
+  numero_ordre: string
+  nom: string
+  categorie: string | null
+  province?: string | null
+  /** « tableau » : connu de ce conseil ; « registre » : registre national. */
+  source: 'tableau' | 'registre'
+  dans_ce_conseil: boolean
+}
+
+export interface TransfertSaisie {
+  numero_ordre: string
+  nom: string
+  categorie?: string
+  sens: 'depart' | 'arrivee'
+  autre_conseil_id?: number
+  autre_conseil_libelle?: string
+  date_effet: string
+  reference?: string
+  observation?: string
+  valider_seul: boolean
+  piece?: File | null
+}
+
+export const listTableauTransferts = () => apiRequest<TableauTransfert[]>('GET', `${BASE}/transferts`)
+
+export const listConseilsTransfert = () => apiRequest<{ id: number; nom: string }[]>('GET', `${BASE}/transferts/conseils`)
+
+export const rechercherMembreTransfert = (numero: string) =>
+  apiRequest<TransfertMembreTrouve | null>('GET', `${BASE}/transferts/membre?numero=${encodeURIComponent(numero)}`)
+
+export const creerTableauTransfert = (saisie: TransfertSaisie) => {
+  const form = new FormData()
+  for (const [cle, valeur] of Object.entries(saisie)) {
+    if (cle === 'piece' || valeur === undefined || valeur === null) continue
+    if (typeof valeur === 'string' && valeur.trim() === '') continue
+    form.append(cle, String(valeur))
+  }
+  if (saisie.piece) form.append('piece', saisie.piece)
+  return apiRequest<TableauTransfert>('POST', `${BASE}/transferts`, form)
+}
+
+export const deciderTableauTransfert = (id: number, accord: boolean, motif?: string) =>
+  apiRequest<TableauTransfert>('POST', `${BASE}/transferts/${id}/decision`, { accord, motif: motif || null })
+
+export const annulerTableauTransfert = (id: number, motif: string) =>
+  apiRequest<TableauTransfert>('POST', `${BASE}/transferts/${id}/annulation`, { motif })
+
+/** Ouvre la pièce jointe dans un nouvel onglet (lue avec la session, jamais en lien public). */
+export const ouvrirPieceTransfert = async (id: number): Promise<void> => {
+  const path = `${BASE}/transferts/${id}/piece`
+  const res = await fetch(`${API_BASE_URL}${path}`, { method: 'GET', headers: getAuthHeaders(path), credentials: 'include' })
+  if (!res.ok) throw new Error(`Pièce introuvable (${res.status})`)
+  const url = URL.createObjectURL(await res.blob())
+  window.open(url, '_blank', 'noopener')
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }

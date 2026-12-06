@@ -590,7 +590,7 @@ class TableauSortieMembre(Base):
         UniqueConstraint("organisation_id", "numero_ordre", name="uq_tableau_sortie_membre"),
         CheckConstraint("personne IN ('PP', 'PM')", name="ck_tableau_sortie_personne"),
         CheckConstraint(
-            "situation IN ('DECEDE', 'DEMISSIONNAIRE', 'RADIE', 'OMIS', 'CESSE')",
+            "situation IN ('DECEDE', 'DEMISSIONNAIRE', 'RADIE', 'OMIS', 'CESSE', 'TRANSFERE')",
             name="ck_tableau_sortie_situation",
         ),
     )
@@ -614,6 +614,9 @@ class TableauSortieMembre(Base):
     observation: Mapped[str | None] = mapped_column(Text, nullable=True)
     piece_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     piece_nom: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # Sortie « TRANSFERE » : posée et retirée par le transfert, jamais saisie à la main.
+    transfert_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("tableau_transferts.id", ondelete="SET NULL"), nullable=True)
+    conseil_destination: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -866,4 +869,56 @@ class TableauSignatureConseil(Base):
     # Placement choisi par l'utilisateur (signature.normaliser_disposition) ; vide : par défaut.
     disposition: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     modifie_par: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class TableauTransfert(Base):
+    """Transfert d'un membre d'un conseil à un autre.
+
+    National : il porte les deux conseils, et chacun le voit. Un conseil qui
+    n'utilise pas ONEC Smart n'a pas d'`*_id`, seulement son nom : le conseil
+    présent valide alors seul, la référence et la pièce tenant lieu d'accord.
+    """
+
+    __tablename__ = "tableau_transferts"
+    __table_args__ = (
+        CheckConstraint("personne IN ('PP', 'PM')", name="ck_tableau_transfert_personne"),
+        CheckConstraint("statut IN ('EN_COURS', 'VALIDE', 'REFUSE', 'ANNULE')", name="ck_tableau_transfert_statut"),
+        CheckConstraint("origine_id IS NULL OR destination_id IS NULL OR origine_id <> destination_id", name="ck_tableau_transfert_conseils"),
+        CheckConstraint("initie_par_id = origine_id OR initie_par_id = destination_id", name="ck_tableau_transfert_initiateur"),
+        Index("uq_tableau_transfert_en_cours", "numero_ordre", unique=True, postgresql_where=text("statut = 'EN_COURS'")),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    # N° d'ordre normalisé (majuscules, sans espaces).
+    numero_ordre: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    nom: Mapped[str] = mapped_column(String(300), nullable=False)
+    personne: Mapped[str] = mapped_column(String(2), nullable=False)
+    categorie: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    origine_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("organisations.id", ondelete="RESTRICT"), nullable=True, index=True)
+    origine_libelle: Mapped[str] = mapped_column(String(200), nullable=False)
+    destination_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("organisations.id", ondelete="RESTRICT"), nullable=True, index=True)
+    destination_libelle: Mapped[str] = mapped_column(String(200), nullable=False)
+    initie_par_id: Mapped[int] = mapped_column(Integer, ForeignKey("organisations.id", ondelete="RESTRICT"), nullable=False)
+    date_effet: Mapped[Date] = mapped_column(Date, nullable=False)
+    reference: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    observation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    piece_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    piece_nom: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # L'accord de chaque conseil : celui du conseil d'origine vaut quitus.
+    accord_origine_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    accord_origine_par: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    accord_destination_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    accord_destination_par: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    statut: Mapped[str] = mapped_column(String(20), nullable=False, default="EN_COURS", index=True)
+    motif_cloture: Mapped[str | None] = mapped_column(Text, nullable=True)
+    clos_par_org: Mapped[int | None] = mapped_column(Integer, ForeignKey("organisations.id", ondelete="RESTRICT"), nullable=True)
+    clos_par: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    clos_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Ce que la validation a changé, pour le défaire à l'annulation.
+    #: Ce que l'on sait du membre en arrivant : conseil d'origine, sinon registre national.
+    fiche: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    effets: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)

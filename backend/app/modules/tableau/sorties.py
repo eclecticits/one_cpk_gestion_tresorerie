@@ -41,6 +41,7 @@ LIBELLES_SITUATION = {
     "RADIE": "Radié",
     "OMIS": "Omis",
     "CESSE": "A cessé d'exister",
+    "TRANSFERE": "Transféré",
 }
 LIBELLES_MOTIF = {
     "DISSOLUTION": "Dissolution-liquidation",
@@ -82,6 +83,8 @@ def libelle_sortie(sortie: TableauSortieMembre) -> str:
         if sortie.motif_cessation == "FUSION" and sortie.societe_absorbante:
             motif += f" par {sortie.societe_absorbante}"
         texte += f" ({motif})"
+    if sortie.situation == "TRANSFERE":
+        texte = f"Transféré{'e' if sortie.personne == 'PM' else ''} vers {sortie.conseil_destination or 'un autre conseil'} le {_date_fr(sortie.date_effet)}"
     if sortie.situation in ("RADIE", "OMIS") and sortie.reference_decision:
         texte += f" — décision {sortie.reference_decision}"
     if sortie.date_retour:
@@ -109,6 +112,8 @@ def sortie_payload(sortie: TableauSortieMembre | None) -> dict[str, Any] | None:
         "observation": sortie.observation,
         "piece_path": sortie.piece_path,
         "piece_nom": sortie.piece_nom,
+        "transfert_id": sortie.transfert_id,
+        "conseil_destination": sortie.conseil_destination,
     }
 
 
@@ -195,6 +200,8 @@ async def declarer_sortie(
             TableauSortieMembre.numero_ordre == cle,
         )
     )).scalar_one_or_none()
+    if sortie is not None and sortie.situation == "TRANSFERE":
+        raise _refus("Ce membre a été transféré : c'est le transfert qu'il faut modifier ou annuler.")
     nouvelle = sortie is None
     if nouvelle:
         sortie = TableauSortieMembre(organisation_id=organisation_id, numero_ordre=cle, created_by=user.id)
@@ -298,6 +305,8 @@ async def annuler_sortie(db: AsyncSession, user: User, organisation_id: int, sor
     )).scalar_one_or_none()
     if sortie is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sortie introuvable.")
+    if sortie.situation == "TRANSFERE":
+        raise _refus("Ce membre a été transféré : annulez le transfert, la sortie disparaîtra avec lui.")
     await record_tableau_audit(
         db,
         organisation_id=organisation_id,

@@ -28,9 +28,9 @@ class TableauImportOut(BaseModel):
 
 
 class TableauSortieOut(BaseModel):
-    """Sortie du Tableau d'un membre : décès, démission, radiation, omission, cessation."""
+    """Sortie du Tableau d'un membre : décès, démission, radiation, omission, cessation, transfert."""
     id: int
-    situation: Literal["DECEDE", "DEMISSIONNAIRE", "RADIE", "OMIS", "CESSE"]
+    situation: Literal["DECEDE", "DEMISSIONNAIRE", "RADIE", "OMIS", "CESSE", "TRANSFERE"]
     libelle: str
     date_effet: date
     lieu_deces: str | None = None
@@ -45,6 +45,9 @@ class TableauSortieOut(BaseModel):
     observation: str | None = None
     piece_path: str | None = None
     piece_nom: str | None = None
+    # Sortie posée par un transfert validé.
+    transfert_id: int | None = None
+    conseil_destination: str | None = None
 
 
 class TableauRetourIn(BaseModel):
@@ -372,7 +375,7 @@ class TableauCorrectionChampOut(BaseModel):
 class TableauMembreACompleterOut(BaseModel):
     """Membre connu par un fichier personnes physiques ou morales, encore sans dossier."""
     id: str
-    import_id: int
+    import_id: int | None = None  # aucun pour un membre arrivé par transfert
     organisation_id: int
     organisation_nom: str | None = None
     numero_ordre: str | None = None

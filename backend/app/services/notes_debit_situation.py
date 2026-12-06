@@ -261,7 +261,7 @@ async def membres_tableau_sans_note(db: AsyncSession, organisation_id: int, anne
             d.categorie in CATEGORIES_MORALES,
         )
         for d in await list_base_tableau(db, [organisation_id], exercice)
-    ] + [(m.numero_ordre, m.nom, m.categorie, m.genre == "PM") for m in a_completer]
+    ] + [(m.numero_ordre, m.nom, m.categorie, m.genre == "PM" or m.categorie in CATEGORIES_MORALES) for m in a_completer]
     if not inscrits:
         return []
 
