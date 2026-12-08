@@ -2185,7 +2185,9 @@ export default function Requisitions() {
     const matches = (node: any) => {
       const code = String(node.code || '').toLowerCase()
       const libelle = String(node.libelle || '').toLowerCase()
-      return code.includes(normalized) || libelle.includes(normalized)
+      return code.includes(normalized)
+        || libelle.includes(normalized)
+        || `${code} - ${libelle}`.includes(normalized)
     }
 
     const filterNodes = (nodes: any[]): any[] => {

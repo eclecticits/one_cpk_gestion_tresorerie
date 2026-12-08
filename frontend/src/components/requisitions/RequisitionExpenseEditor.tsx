@@ -81,6 +81,11 @@ const VIEWPORT_MARGIN = 12
 const PREFERRED_DROPDOWN_WIDTH = 620
 const MAX_DROPDOWN_HEIGHT = 380
 const MIN_COMFORTABLE_HEIGHT = 220
+// Liste ouverte à droite du champ : elle ne recouvre ni le champ ni les
+// lignes de dépense du dessous. Sous ce minimum (écran étroit), elle
+// retombe sous le champ.
+const SIDE_MIN_WIDTH = 360
+const SIDE_MAX_HEIGHT = 460
 
 function BudgetPosteSearch({
   groupId,
@@ -95,6 +100,7 @@ function BudgetPosteSearch({
   const inputRef = useRef<HTMLInputElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState<CSSProperties | null>(null)
+  const [placement, setPlacement] = useState<'side' | 'bottom' | 'top'>('side')
 
   const updatePosition = useCallback(() => {
     const input = inputRef.current
@@ -103,6 +109,21 @@ function BudgetPosteSearch({
     const rect = input.getBoundingClientRect()
     if (rect.bottom < 0 || rect.top > window.innerHeight) {
       onOpenChange(false)
+      return
+    }
+
+    const sideLeft = rect.right + DROPDOWN_GAP
+    const sideWidth = Math.min(PREFERRED_DROPDOWN_WIDTH, window.innerWidth - VIEWPORT_MARGIN - sideLeft)
+    if (sideWidth >= SIDE_MIN_WIDTH) {
+      const maxHeight = Math.min(SIDE_MAX_HEIGHT, window.innerHeight - (VIEWPORT_MARGIN * 2))
+      setPosition({
+        position: 'fixed',
+        left: sideLeft,
+        width: sideWidth,
+        maxHeight,
+        top: Math.max(VIEWPORT_MARGIN, Math.min(rect.top, window.innerHeight - VIEWPORT_MARGIN - maxHeight)),
+      })
+      setPlacement('side')
       return
     }
 
@@ -128,6 +149,7 @@ function BudgetPosteSearch({
       top: placeAbove ? undefined : rect.bottom + DROPDOWN_GAP,
       bottom: placeAbove ? window.innerHeight - rect.top + DROPDOWN_GAP : undefined,
     })
+    setPlacement(placeAbove ? 'top' : 'bottom')
   }, [onOpenChange])
 
   useLayoutEffect(() => {
@@ -172,7 +194,7 @@ function BudgetPosteSearch({
           aria-label={`Postes disponibles pour le groupe ${groupIndex + 1}`}
           data-budget-tree={groupId}
           data-tree-scroll
-          data-placement={position?.bottom === undefined ? 'bottom' : 'top'}
+          data-placement={placement}
           style={position ?? { position: 'fixed', visibility: 'hidden' }}
           onMouseDown={(event) => event.preventDefault()}
           onBlur={(event) => {
@@ -280,7 +302,10 @@ export default function RequisitionExpenseEditor({
         {groups.map((group, groupIndex) => {
           const budgetLine = group.budget_poste_id ? budgetLinesById.get(Number(group.budget_poste_id)) : null
           const query = group.budgetSearch || ''
-          const options = renderBudgetOptions(group.id, query)
+          // Poste déjà choisi : le champ affiche « CODE - Libellé », ce n'est
+          // pas une recherche. Rouvrir la liste doit montrer tous les postes,
+          // pas filtrer sur ce texte (qui ne correspondait à rien).
+          const options = renderBudgetOptions(group.id, group.budget_poste_id ? '' : query)
           const subtotal = subtotalUsd(group)
           const available = Number(budgetLine?.montant_disponible || 0)
           const after = budgetLine ? available - subtotal : 0

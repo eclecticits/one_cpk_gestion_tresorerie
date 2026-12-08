@@ -185,6 +185,10 @@
   box-shadow: 0 -12px 30px rgba(23, 49, 36, 0.14);
 }
 
+.dropdown[data-placement="side"] {
+  box-shadow: 12px 12px 30px rgba(23, 49, 36, 0.16);
+}
+
 .dropdownEmpty {
   padding: 12px;
   color: #6f7d75;
