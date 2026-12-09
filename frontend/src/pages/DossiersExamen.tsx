@@ -134,6 +134,11 @@ const statusLabels: Record<string, string> = {
 
 const ACTIONABLE_EXAM_STATUS = 'EN_EXAMEN'
 
+// Dans les tableaux, un examen abouti se lit « Validé ». Le filtre et
+// l'export gardent « Examiné ».
+const examStatusLabel = (status: string) =>
+  status === 'EXAMINE' ? 'Validé' : statusLabels[status] || status || 'Non examiné'
+
 export default function DossiersExamen() {
   const navigate = useNavigate()
   const confirm = useConfirm()
@@ -1362,7 +1367,7 @@ export default function DossiersExamen() {
                               : styles.statusDraft
                           }`}
                         >
-                          {statusLabels[status] || status}
+                          {examStatusLabel(status)}
                         </span>
                       </td>
                       <td data-label="Réquisitions">
@@ -1451,8 +1456,6 @@ export default function DossiersExamen() {
                 <th className={styles.objetHeader}>Objet</th>
                 <th>Demandeur</th>
                 <th>Examinateur</th>
-                <th>Validation 1/2</th>
-                <th>Validation 2/2</th>
                 <th className={styles.colStatut}>Statut examen</th>
                 <th className={styles.amountHeader}>Montant</th>
                 <th>Créé le</th>
@@ -1463,11 +1466,11 @@ export default function DossiersExamen() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={12} className={styles.empty}>Chargement...</td>
+                  <td colSpan={10} className={styles.empty}>Chargement...</td>
                 </tr>
               ) : pagedRequisitions.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className={styles.empty}>Aucun document à examiner</td>
+                  <td colSpan={10} className={styles.empty}>Aucun document à examiner</td>
                 </tr>
               ) : (
                 pagedRequisitions.map((req) => {
@@ -1549,24 +1552,6 @@ export default function DossiersExamen() {
                       <td className={`${styles.personneCell} ${styles.personneEtroite}`} data-label="Examinateur">
                         {nomPersonne(req.examinateur)}
                       </td>
-                      {/* Les deux validateurs, avec la date de leur décision ;
-                          « — » tant que l'étape n'est pas franchie. */}
-                      <td className={styles.personneCell} data-label="Validation 1/2">
-                        {nomPersonne(req.validateur)}
-                        {req.validateur && req.validee_le && (
-                          <span className={styles.validateurDate}>
-                            {format(new Date(req.validee_le), 'dd/MM/yyyy')}
-                          </span>
-                        )}
-                      </td>
-                      <td className={styles.personneCell} data-label="Validation 2/2">
-                        {nomPersonne(req.approbateur)}
-                        {req.approbateur && req.approuvee_le && (
-                          <span className={styles.validateurDate}>
-                            {format(new Date(req.approuvee_le), 'dd/MM/yyyy')}
-                          </span>
-                        )}
-                      </td>
                       <td className={styles.colStatut} data-label="Statut examen">
                         <span
                           className={`${styles.badgePill} ${
@@ -1579,8 +1564,13 @@ export default function DossiersExamen() {
                               : styles.statusDraft
                           }`}
                         >
-                          {statusLabels[exam] || exam || 'Non examiné'}
+                          {examStatusLabel(exam)}
                         </span>
+                        {exam === 'EXAMINE' && req.examen_le && (
+                          <span className={styles.validateurDate}>
+                            le {format(new Date(req.examen_le), 'dd/MM/yyyy')}
+                          </span>
+                        )}
                       </td>
                       <td className={styles.amount} data-label="Montant">
                         {Number(req.montant_total || 0).toLocaleString('fr-FR', { style: 'currency', currency: 'USD' })}

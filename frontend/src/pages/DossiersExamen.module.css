@@ -70,6 +70,16 @@
   margin-top: 12px;
 }
 
+/* Écran étroit ou peu haut : les filtres passent sur plusieurs lignes et le
+   panneau collé mangeait la moitié de l'écran ; le tableau défilait dessous
+   sans qu'on en voie jamais le bas. Il défile avec la page, comme sur
+   Validation. */
+@media (max-width: 1100px), (max-height: 820px) {
+  .controlPanel {
+    position: static;
+  }
+}
+
 .panelRow {
   display: flex;
   align-items: center;
@@ -366,7 +376,9 @@
   border: 1px solid #e2e8f0;
   border-radius: 10px;
   overflow: auto;
-  max-height: 590px;
+  /* Jamais plus haut que l'écran : 590px fixes cachaient le bas du tableau
+     et sa barre de défilement horizontale sur un petit écran. */
+  max-height: min(590px, 70dvh);
   scrollbar-gutter: stable both-edges;
 }
 
@@ -375,7 +387,9 @@
   border-collapse: separate;
   border-spacing: 0;
   font-size: 13px;
-  min-width: 1480px;
+  /* Deux colonnes de validateurs en moins : 1480px forçaient un défilement
+     latéral inutile. */
+  min-width: 1180px;
 }
 
 .thead {

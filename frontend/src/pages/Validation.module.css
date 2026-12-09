@@ -1194,6 +1194,51 @@
   100% { background-position: 200% 0; }
 }
 
+/* Écran moyen (sous 1600px) : Référence, Demandeur, Examinateur et les deux
+   validations passent en petit corps et se resserrent, pour rendre de la
+   place à l'Objet sans défilement latéral. Les grands écrans gardent la
+   mise en page d'origine. `.table td` (13px) l'emportait sur `.colDemandeur`
+   et `.colExaminateur` : d'où le `.table` devant chaque sélecteur. */
+@media (max-width: 1599px) {
+  .table {
+    min-width: 1300px;
+  }
+
+  .table .colNumero { width: 96px; }
+  .table .colDemandeur,
+  .table .colExaminateur { width: 100px; }
+  .table .colValidateur { width: 112px; }
+
+  .table th.colNumero,
+  .table th.colDemandeur,
+  .table th.colExaminateur,
+  .table th.colValidateur {
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 10px;
+    letter-spacing: 0.2px;
+  }
+
+  .table td.colNumero,
+  .table td.colDemandeur,
+  .table td.colExaminateur,
+  .table td.colValidateur {
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 11.5px;
+    line-height: 1.3;
+  }
+
+  .table td.colValidateur .validateurDate {
+    font-size: 10px;
+  }
+
+  .table td.colNumero .dossierTag {
+    max-width: 100%;
+    font-size: 9.5px;
+  }
+}
+
 @media (max-width: 1200px) {
   .table {
     font-size: 12.5px;
