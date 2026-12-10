@@ -4,7 +4,7 @@ import logging
 import re
 import unicodedata
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -22,6 +22,7 @@ from app.models.organisation import Organisation
 from app.models.category_changes_history import CategoryChangesHistory
 from app.models.user import User
 from app.schemas.expert import (
+    CATEGORIE_STAGIAIRE,
     CategoryChangeRequest,
     CategoryChangeResponse,
     ExpertComptableCreate,
@@ -65,6 +66,16 @@ def _strip_accents(value: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", value) if not unicodedata.combining(c))
 
 
+# Un stagiaire est rangé dans le même registre que les experts : il paie à la
+# caisse et garde son historique lorsqu'il est inscrit au Tableau. Seul son
+# statut professionnel le distingue ; la page lui réserve sa propre liste.
+STATUT_STAGIAIRE = "Stagiaire"
+
+# Durée du stage professionnel, en années : au-delà, le stage est « au terme »
+# et le stagiaire attend son inscription au Tableau.
+DUREE_STAGE_ANNEES = 3
+
+
 def _normalize_statut_professionnel(value: str | None) -> str | None:
     if not value:
         return None
@@ -77,6 +88,7 @@ def _normalize_statut_professionnel(value: str | None) -> str | None:
         "independant": "Indépendant",
         "salarie": "Salarié",
         "cabinet": "Cabinet",
+        "stagiaire": STATUT_STAGIAIRE,
     }
     return mapping.get(normalized, trimmed)
 
@@ -114,6 +126,11 @@ def _statut_professionnel_variants(value: str) -> list[str]:
             "Cabinet",
             "cabinet",
             "CABINET",
+        ],
+        STATUT_STAGIAIRE: [
+            "Stagiaire",
+            "stagiaire",
+            "STAGIAIRE",
         ],
     }
     return variants.get(canonical, [canonical])
@@ -262,7 +279,53 @@ def _category_fields_from_statut(statut: str) -> dict[str, str] | None:
     return None
 
 
+def _cellule(row: dict, *entetes: str) -> str:
+    """Valeur de la première colonne présente parmi `entetes`, casse et accents ignorés."""
+    index = {_strip_accents(str(cle)).lower().strip(): valeur for cle, valeur in row.items()}
+    for entete in entetes:
+        valeur = index.get(_strip_accents(entete).lower().strip())
+        if valeur is not None and _normalize_value(valeur) != "":
+            if isinstance(valeur, datetime):
+                return valeur.date().isoformat()
+            if isinstance(valeur, date):
+                return valeur.isoformat()
+            return _normalize_value(valeur)
+    return ""
+
+
+def _parse_date_stage(valeur: str | None) -> date | None:
+    """Date de début du stage : AAAA-MM-JJ (cellule date Excel) ou JJ/MM/AAAA.
+
+    Lève ValueError si la valeur est illisible : l'import signale la ligne.
+    """
+    texte = (valeur or "").strip()
+    if not texte:
+        return None
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(texte[:10], fmt).date()
+        except ValueError:
+            continue
+    raise ValueError(texte)
+
+
 def _row_to_import_row(category: str, row: dict) -> ExpertImportRow:
+    if category == "stagiaires":
+        return ExpertImportRow(
+            numero_ordre=_cellule(row, "N° d'ordre", "N° ordre", "Numéro d'ordre"),
+            nom_denomination=_cellule(row, "Noms", "Nom", "Nom et post-nom", "Nom du stagiaire"),
+            type_ec="EC",
+            categorie_personne="Personne Physique",
+            statut_professionnel=STATUT_STAGIAIRE,
+            sexe=_cellule(row, "Sexe").upper()[:1],
+            telephone=_cellule(row, "N° de téléphone", "Téléphone"),
+            email=_cellule(row, "E-mail", "Email"),
+            province_attache=_cellule(row, "Province d'attache", "Province"),
+            active=_situation_to_active(_cellule(row, "Situation")),
+            maitre_stage=_cellule(row, "Maître de stage", "Maitre de stage"),
+            cabinet_stage=_cellule(row, "Cabinet de stage"),
+            date_debut_stage=_cellule(row, "Date de début du stage", "Début du stage", "Date de début"),
+        )
     if category == "liste_nationale":
         # Sans statut, type_ec vide : une mise à jour ne touche pas à la catégorie.
         fields = _category_fields_from_statut(_normalize_value(row.get("Statut"))) or {"type_ec": ""}
@@ -337,6 +400,8 @@ def _get_category_from_expert(expert: ExpertComptable) -> str | None:
         return "independant"
     if expert.statut_professionnel == "Salarié":
         return "salarie"
+    if expert.statut_professionnel == STATUT_STAGIAIRE:
+        return CATEGORIE_STAGIAIRE
     return None
 
 
@@ -355,6 +420,41 @@ def _category_conditions(category: str | None) -> list[Any]:
     if normalized == "salarie":
         variants = _statut_professionnel_variants("Salarié")
         return [func.trim(ExpertComptable.statut_professionnel).in_(variants)]
+    if normalized == "stagiaire":
+        return [_est_stagiaire()]
+    return []
+
+
+def _est_stagiaire() -> Any:
+    return func.coalesce(func.trim(ExpertComptable.statut_professionnel), "").in_(
+        _statut_professionnel_variants(STATUT_STAGIAIRE)
+    )
+
+
+def _annee_stage_conditions(annee: str | None, aujourd_hui: date | None = None) -> list[Any]:
+    """Stagiaires dans leur 1re, 2e, 3e année, au terme du stage, ou sans date de début.
+
+    L'année se compte en années révolues depuis le début : un stage commencé
+    il y a 14 mois est en 2e année.
+    """
+    if not annee:
+        return []
+    jour = aujourd_hui or date.today()
+
+    def il_y_a(ans: int) -> date:
+        try:
+            return jour.replace(year=jour.year - ans)
+        except ValueError:  # 29 février
+            return jour.replace(year=jour.year - ans, day=28)
+
+    debut = ExpertComptable.date_debut_stage
+    if annee == "inconnue":
+        return [debut.is_(None)]
+    if annee == "terme":
+        return [debut <= il_y_a(DUREE_STAGE_ANNEES)]
+    if annee in {"1", "2", "3"}:
+        rang = int(annee)
+        return [debut > il_y_a(rang), debut <= il_y_a(rang - 1)]
     return []
 
 
@@ -374,6 +474,8 @@ def _search_conditions(q: str | None) -> list[Any]:
             ExpertComptable.nom_employeur.ilike(q_value),
             ExpertComptable.raison_sociale.ilike(q_value),
             ExpertComptable.associe_gerant.ilike(q_value),
+            ExpertComptable.maitre_stage.ilike(q_value),
+            ExpertComptable.cabinet_stage.ilike(q_value),
         )
     ]
 
@@ -443,6 +545,8 @@ _CHAMPS_TEXTE_LIBRE = (
     "nom_employeur",
     "raison_sociale",
     "associe_gerant",
+    "maitre_stage",
+    "cabinet_stage",
 )
 
 
@@ -502,6 +606,9 @@ def _expert_to_response(expert: ExpertComptable) -> dict[str, Any]:
         "nom_employeur": expert.nom_employeur,
         "raison_sociale": expert.raison_sociale,
         "associe_gerant": expert.associe_gerant,
+        "maitre_stage": expert.maitre_stage,
+        "cabinet_stage": expert.cabinet_stage,
+        "date_debut_stage": expert.date_debut_stage,
         "import_id": str(expert.import_id) if expert.import_id else None,
         "active": expert.active,
         "created_at": expert.created_at,
@@ -519,6 +626,7 @@ def _parse_order(order: str | None):
         "nom_denomination": ExpertComptable.nom_denomination,
         "created_at": ExpertComptable.created_at,
         "statut_professionnel": ExpertComptable.statut_professionnel,
+        "date_debut_stage": ExpertComptable.date_debut_stage,
     }
     col = column_map.get(field)
     if col is None:
@@ -537,7 +645,12 @@ async def list_experts(
     include_inactive: bool = Query(default=False, description="Inclure les experts inactifs"),
     statut_professionnel: str | None = Query(default=None),
     province_attache: str | None = Query(default=None),
-    category: str | None = Query(default=None, description="SEC, En Cabinet, Indépendant ou Salarié"),
+    category: str | None = Query(default=None, description="SEC, En Cabinet, Indépendant, Salarié ou Stagiaire"),
+    sans_stagiaires: bool = Query(
+        default=False,
+        description="Liste des experts de la page : les stagiaires ont la leur. L'encaissement les garde.",
+    ),
+    annee_stage: str | None = Query(default=None, description="1, 2, 3, terme ou inconnue"),
     order: str | None = Query(default=None, description="Ex: numero_ordre.asc"),
     limit: int = Query(default=50, le=200),
     offset: int = Query(default=0, ge=0),
@@ -564,6 +677,9 @@ async def list_experts(
     if province_attache:
         conditions.append(func.trim(ExpertComptable.province_attache) == province_attache.strip())
     conditions.extend(_category_conditions(category))
+    conditions.extend(_annee_stage_conditions(annee_stage))
+    if sans_stagiaires:
+        conditions.append(~_est_stagiaire())
     if not include_inactive and active is not None:
         conditions.append(ExpertComptable.active == active)
 
@@ -590,6 +706,12 @@ async def list_experts(
     base_summary_conditions.extend(_identite_conditions(identite))
     if province_attache:
         base_summary_conditions.append(func.trim(ExpertComptable.province_attache) == province_attache.strip())
+    # Chaque liste a ses compteurs : ceux des experts ne comptent pas les
+    # stagiaires, ceux des stagiaires ne comptent qu'eux.
+    if sans_stagiaires:
+        base_summary_conditions.append(~_est_stagiaire())
+    elif category and _strip_accents(category).lower().strip() == "stagiaire":
+        base_summary_conditions.append(_est_stagiaire())
 
     count_query = select(func.count()).select_from(ExpertComptable)
     if conditions:
@@ -607,6 +729,12 @@ async def list_experts(
         func.count().filter(and_(*_category_conditions("En Cabinet"), *state_conditions)).label("cabinet"),
         func.count().filter(and_(*_category_conditions("Indépendant"), *state_conditions)).label("independant"),
         func.count().filter(and_(*_category_conditions("Salarié"), *state_conditions)).label("salarie"),
+        func.count().filter(and_(_est_stagiaire(), *state_conditions)).label("stagiaire"),
+        func.count().filter(and_(_est_stagiaire(), *_annee_stage_conditions("1"), *state_conditions)).label("stage_1"),
+        func.count().filter(and_(_est_stagiaire(), *_annee_stage_conditions("2"), *state_conditions)).label("stage_2"),
+        func.count().filter(and_(_est_stagiaire(), *_annee_stage_conditions("3"), *state_conditions)).label("stage_3"),
+        func.count().filter(and_(_est_stagiaire(), *_annee_stage_conditions("terme"), *state_conditions)).label("stage_terme"),
+        func.count().filter(and_(_est_stagiaire(), *_annee_stage_conditions("inconnue"), *state_conditions)).label("stage_inconnue"),
     ).select_from(ExpertComptable)
     if base_summary_conditions:
         summary_query = summary_query.where(*base_summary_conditions)
@@ -621,6 +749,12 @@ async def list_experts(
         "cabinet": int(summary_row.cabinet or 0),
         "independant": int(summary_row.independant or 0),
         "salarie": int(summary_row.salarie or 0),
+        "stagiaire": int(summary_row.stagiaire or 0),
+        "stage_1": int(summary_row.stage_1 or 0),
+        "stage_2": int(summary_row.stage_2 or 0),
+        "stage_3": int(summary_row.stage_3 or 0),
+        "stage_terme": int(summary_row.stage_terme or 0),
+        "stage_inconnue": int(summary_row.stage_inconnue or 0),
     }
 
     return ExpertsListResponse(items=items, total=total_count, summary=summary)
@@ -658,6 +792,9 @@ async def create_expert(
         nom_employeur=saisie["nom_employeur"],
         raison_sociale=saisie["raison_sociale"],
         associe_gerant=saisie["associe_gerant"],
+        maitre_stage=saisie["maitre_stage"],
+        cabinet_stage=saisie["cabinet_stage"],
+        date_debut_stage=payload.date_debut_stage,
         active=True,
     )
     db.add(expert)
@@ -849,12 +986,25 @@ async def _import_experts_payload(
     skipped_count = 0
     state_flag_count = 0
     national_import = payload.category == "liste_nationale"
+    stagiaires_import = payload.category == "stagiaires"
     errors: list[dict] = []
     phone_warnings: list[str] = []
     total_rows = len(payload.rows)
     for idx, row in enumerate(payload.rows):
         row_active = row.active
         row_data = {k: _normalize_value(v) for k, v in row.model_dump(exclude={"active"}).items()}
+        # La date ne passe pas telle quelle : une valeur illisible est signalée
+        # et laissée vide, sans écarter le reste de la ligne.
+        date_stage_brute = row_data.pop("date_debut_stage", "")
+        try:
+            date_stage = _parse_date_stage(date_stage_brute)
+        except ValueError:
+            date_stage = None
+            errors.append({
+                "ligne": idx + 2,
+                "champ": "date_debut_stage",
+                "message": f"Date de début du stage « {date_stage_brute} » illisible (attendu JJ/MM/AAAA) : laissée vide",
+            })
         row_data["statut_professionnel"] = _normalize_statut_professionnel(
             row_data.get("statut_professionnel")
         )
@@ -901,6 +1051,17 @@ async def _import_experts_payload(
         # Vérifier si l'expert existe déjà (upsert), depuis le lookup en masse
         existing = existing_by_numero.get(numero_ordre)
 
+        # Le fichier des stagiaires ne déclasse jamais un expert inscrit : un
+        # numéro déjà porté par un expert y est une erreur de saisie.
+        if existing and stagiaires_import and existing.statut_professionnel != STATUT_STAGIAIRE:
+            skipped_count += 1
+            errors.append({
+                "ligne": idx + 2,
+                "champ": "numero_ordre",
+                "message": "N° d'ordre déjà porté par un expert inscrit : ligne ignorée",
+            })
+            continue
+
         if existing:
             # L'import ne change jamais l'état d'un expert existant : un écart
             # avec la situation du fichier est seulement signalé, à trancher à
@@ -930,6 +1091,8 @@ async def _import_experts_payload(
                         continue
                     if value != "":
                         setattr(existing, key, value)
+                if date_stage is not None:
+                    existing.date_debut_stage = date_stage
                 if import_record:
                     existing.import_id = import_record.id
             updated_count += 1
@@ -958,6 +1121,9 @@ async def _import_experts_payload(
                     nom_employeur=row_data.get("nom_employeur") or None,
                     raison_sociale=row_data.get("raison_sociale") or None,
                     associe_gerant=row_data.get("associe_gerant") or None,
+                    maitre_stage=row_data.get("maitre_stage") or None,
+                    cabinet_stage=row_data.get("cabinet_stage") or None,
+                    date_debut_stage=date_stage,
                     import_id=import_record.id if import_record else None,
                     active=row_active if row_active is not None else not national_import,
                 )
@@ -997,7 +1163,11 @@ async def _import_experts_payload(
     )
 
     if final_status == "success":
-        message = f"{created_count} expert(s)-comptable(s) importé(s) avec succès"
+        message = (
+            f"{created_count} stagiaire(s) importé(s) avec succès"
+            if stagiaires_import
+            else f"{created_count} expert(s)-comptable(s) importé(s) avec succès"
+        )
     elif final_status == "partial":
         message = f"Import partiel : {imported_count} ligne(s) importée(s), {skipped_count} ignorée(s)"
     else:
@@ -1091,8 +1261,29 @@ async def change_category(
             detail="La nouvelle catégorie doit être différente de l'actuelle"
         )
 
+    # Inscription d'un stagiaire au Tableau : il peut recevoir son N° d'expert.
+    # Les paiements suivent la fiche, pas le numéro : rien n'est perdu.
+    nouveau_numero = (payload.nouveau_numero_ordre or "").strip()
+    if nouveau_numero and nouveau_numero != expert.numero_ordre:
+        if old_category != CATEGORIE_STAGIAIRE:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Seule l'inscription d'un stagiaire au Tableau change le N° d'ordre.",
+            )
+        pris = (await db.execute(
+            select(ExpertComptable.id).where(ExpertComptable.numero_ordre == nouveau_numero)
+        )).scalar_one_or_none()
+        if pris:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Le N° d'ordre {nouveau_numero} est déjà attribué.",
+            )
+    else:
+        nouveau_numero = ""
+
     # Sauvegarder les anciennes données
     old_data = {
+        "numero_ordre": expert.numero_ordre,
         "type_ec": expert.type_ec,
         "statut_professionnel": expert.statut_professionnel,
         "nif": expert.nif,
@@ -1133,6 +1324,9 @@ async def change_category(
         new_data["categorie_personne"] = "Personne Physique"
         new_data["statut_professionnel"] = "Salarié"
         new_data["nom_employeur"] = payload.nom_employeur
+
+    if nouveau_numero:
+        new_data["numero_ordre"] = nouveau_numero
 
     # Appliquer les changements à l'expert
     for key, value in new_data.items():

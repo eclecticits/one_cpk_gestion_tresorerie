@@ -4063,6 +4063,7 @@ async def construire_classeur_experts(
     active: bool | None = True,
     order: str | None = None,
     seuil_bascule: int | None = None,
+    sans_stagiaires: bool = False,
 ) -> tuple[Workbook, str]:
     """Construit le classeur `experts-comptables` et rend `(classeur, nom de fichier)`.
 
@@ -4072,9 +4073,12 @@ async def construire_classeur_experts(
     plutot qu'improbable.
     """
     # Import local : le module experts n'a pas à être chargé pour les autres exports.
-    from app.api.v1.endpoints.experts import _category_conditions, _search_conditions
+    from app.api.v1.endpoints.experts import _category_conditions, _est_stagiaire, _search_conditions
 
     query = select(ExpertComptable)
+    stagiaires_seuls = bool(category) and category.strip().lower() == "stagiaire"
+    if sans_stagiaires:
+        query = query.where(~_est_stagiaire())
 
     # Mêmes filtres que la page : l'export rend ce que l'utilisateur a sous les yeux.
     for condition in _search_conditions(q) + _category_conditions(category):
@@ -4114,6 +4118,45 @@ async def construire_classeur_experts(
     def _build_workbook() -> tuple[Workbook, str]:
         wb = Workbook()
         ws = wb.active
+
+        if stagiaires_seuls:
+            # La liste des stagiaires a ses propres colonnes : celles du stage.
+            ws.title = "Stagiaires"
+            _build_list_sheet(
+                ws,
+                title="Stagiaires",
+                subtitle=f"{len(experts)} stagiaire(s)",
+                headers=[
+                    "N° Ordre",
+                    "Noms",
+                    "Sexe",
+                    "Province d'attache",
+                    "Maître de stage",
+                    "Cabinet de stage",
+                    "Date de début du stage",
+                    "Email",
+                    "Téléphone",
+                    "État",
+                ],
+                data_rows=[
+                    [
+                        expert.numero_ordre,
+                        expert.nom_denomination,
+                        expert.sexe or "",
+                        expert.province_attache or "",
+                        expert.maitre_stage or "",
+                        expert.cabinet_stage or "",
+                        expert.date_debut_stage.strftime("%d/%m/%Y") if expert.date_debut_stage else "",
+                        expert.email or "",
+                        expert.telephone or "",
+                        "Actif" if expert.active else "Archivé",
+                    ]
+                    for expert in experts
+                ],
+                organisation=organisation,
+            )
+            return wb, "stagiaires.xlsx"
+
         ws.title = "Experts"
 
         headers = [
@@ -4175,6 +4218,7 @@ async def export_experts(
     include_inactive: bool = Query(default=False),
     active: bool | None = Query(default=True),
     order: str | None = Query(default=None),
+    sans_stagiaires: bool = Query(default=False),
     user: User = Depends(require_expert_admin),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
@@ -4193,6 +4237,7 @@ async def export_experts(
             "include_inactive": include_inactive,
             "active": active,
             "order": order,
+            "sans_stagiaires": sans_stagiaires,
     }
     try:
         wb, filename = await construire_classeur_experts(
@@ -4205,6 +4250,7 @@ async def export_experts(
             include_inactive=include_inactive,
             active=active,
             order=order,
+            sans_stagiaires=sans_stagiaires,
             seuil_bascule=_seuil_bascule("experts-comptables"),
         )
     except BasculeAsynchroneRequise as bascule:

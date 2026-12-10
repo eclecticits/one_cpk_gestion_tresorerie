@@ -2,7 +2,7 @@ import { apiRequest } from '../lib/apiClient'
 
 export type CategoryType = 'sec' | 'en_cabinet' | 'independant' | 'salarie'
 // Liste nationale : la catégorie vient de la colonne « Statut » de chaque ligne.
-export type ImportCategoryType = CategoryType | 'liste_nationale'
+export type ImportCategoryType = CategoryType | 'liste_nationale' | 'stagiaires'
 
 export interface ExpertComptable {
   id: string
@@ -20,6 +20,10 @@ export interface ExpertComptable {
   nom_employeur?: string
   raison_sociale?: string
   associe_gerant?: string
+  maitre_stage?: string | null
+  cabinet_stage?: string | null
+  // AAAA-MM-JJ
+  date_debut_stage?: string | null
   import_id?: string
   active: boolean
   created_at: string
@@ -53,6 +57,10 @@ export interface ExpertImportRow {
   ville?: string
   // État lu dans la colonne « Situation » ; absent = non renseigné.
   active?: boolean
+  maitre_stage?: string
+  cabinet_stage?: string
+  // AAAA-MM-JJ ou JJ/MM/AAAA : le serveur contrôle et signale.
+  date_debut_stage?: string
 }
 
 export interface ExpertImportRequest {
@@ -86,6 +94,8 @@ export interface CategoryChangeRequest {
   nom_employeur?: string
   raison_sociale?: string
   associe_gerant?: string
+  // Inscription d'un stagiaire au Tableau : son N° d'expert.
+  nouveau_numero_ordre?: string
 }
 
 export interface CategoryChangeResponse {

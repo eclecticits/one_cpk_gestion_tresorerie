@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, String, Text
+from sqlalchemy import Boolean, Date, DateTime, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -41,6 +41,12 @@ class ExpertComptable(Base):
     nom_employeur: Mapped[str | None] = mapped_column(String(200), nullable=True)  # Salarié
     raison_sociale: Mapped[str | None] = mapped_column(String(300), nullable=True)  # SEC
     associe_gerant: Mapped[str | None] = mapped_column(String(200), nullable=True)  # SEC
+
+    # Stagiaire (statut_professionnel = « Stagiaire ») : gardés après
+    # l'inscription au Tableau, ils racontent le stage accompli.
+    maitre_stage: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    cabinet_stage: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    date_debut_stage: Mapped[date | None] = mapped_column(Date, nullable=True)
     
     # Référence à l'import d'origine
     import_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)

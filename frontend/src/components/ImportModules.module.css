@@ -1037,6 +1037,11 @@
   color: #475569;
 }
 
+.expertAccentStagiaire {
+  background: #fce7f3;
+  color: #9d174d;
+}
+
 .expertConflictGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

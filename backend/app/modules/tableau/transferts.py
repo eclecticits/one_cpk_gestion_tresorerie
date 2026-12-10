@@ -152,6 +152,8 @@ def categorie_registre(type_ec: str | None, statut: str | None) -> str | None:
         return "EC Salarié"
     if statut.startswith("ind"):
         return "EC Indépendant"
+    if statut.startswith("stagiaire"):
+        return "Stagiaire"
     return None
 
 

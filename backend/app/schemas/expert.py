@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -8,9 +8,12 @@ from uuid import UUID
 
 
 CategoryType = Literal["sec", "en_cabinet", "independant", "salarie"]
+# Catégorie d'origine possible d'un changement, jamais une destination : on
+# n'entre au stage que par l'ajout ou l'import.
+CATEGORIE_STAGIAIRE = "stagiaire"
 # L'import accepte en plus la liste nationale : la catégorie vient alors de la
 # colonne « Statut » de chaque ligne, pas de l'onglet.
-ImportCategoryType = Literal["sec", "en_cabinet", "independant", "salarie", "liste_nationale"]
+ImportCategoryType = Literal["sec", "en_cabinet", "independant", "salarie", "liste_nationale", "stagiaires"]
 ExpertImportConflictMode = Literal["add_only", "update_existing"]
 
 
@@ -29,6 +32,9 @@ class ExpertComptableBase(BaseModel):
     nom_employeur: str | None = Field(default=None, max_length=200)
     raison_sociale: str | None = Field(default=None, max_length=300)
     associe_gerant: str | None = Field(default=None, max_length=200)
+    maitre_stage: str | None = Field(default=None, max_length=200)
+    cabinet_stage: str | None = Field(default=None, max_length=200)
+    date_debut_stage: date | None = None
 
 
 class ExpertComptableCreate(ExpertComptableBase):
@@ -50,6 +56,9 @@ class ExpertComptableUpdate(BaseModel):
     nom_employeur: str | None = None
     raison_sociale: str | None = None
     associe_gerant: str | None = None
+    maitre_stage: str | None = None
+    cabinet_stage: str | None = None
+    date_debut_stage: date | None = None
     active: bool | None = None
 
 
@@ -100,6 +109,11 @@ class ExpertImportRow(BaseModel):
     nom_employeur: str | None = None
     raison_sociale: str | None = None
     associe_gerant: str | None = None
+    maitre_stage: str | None = None
+    cabinet_stage: str | None = None
+    # Texte tel que lu dans le fichier : la date est contrôlée à l'import,
+    # pour signaler la ligne au lieu de rejeter tout le fichier.
+    date_debut_stage: str | None = None
 
 
 class ExpertImportRequest(BaseModel):
@@ -135,6 +149,9 @@ class CategoryChangeRequest(BaseModel):
     nom_employeur: str | None = None
     raison_sociale: str | None = None
     associe_gerant: str | None = None
+    # Inscription d'un stagiaire au Tableau : le N° ECS/… cède la place au
+    # N° d'expert. Vide = numéro inchangé.
+    nouveau_numero_ordre: str | None = Field(default=None, max_length=50)
 
 
 class CategoryChangeResponse(BaseModel):

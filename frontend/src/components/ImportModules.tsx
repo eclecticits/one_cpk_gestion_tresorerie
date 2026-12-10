@@ -54,6 +54,8 @@ interface ModuleConfig {
 interface ImportModulesProps {
   onClose: () => void
   onSuccess: () => void
+  // Ouvert depuis la liste des stagiaires : l'onglet des stagiaires d'emblée.
+  initialModule?: ImportModule
 }
 
 const modules: Record<ImportModule, ModuleConfig> = {
@@ -149,6 +151,52 @@ const modules: Record<ImportModule, ModuleConfig> = {
       'E-mail': 'eadrupiako@example.cd',
     },
   },
+  stagiaires: {
+    title: 'Stagiaires experts-comptables',
+    shortTitle: 'Stagiaires',
+    description: 'Stagiaires en cours de stage professionnel : ils ont leur propre liste, hors des experts inscrits.',
+    // Liste tenue au fil des admissions : le numéro et le nom suffisent.
+    required: ["N° d'ordre", 'Noms'],
+    optional: [
+      'Sexe',
+      "Province d'attache",
+      'Maître de stage',
+      'Cabinet de stage',
+      'Date de début du stage',
+      'N° de téléphone',
+      'E-mail',
+      'Situation',
+    ],
+    templateName: 'modele_stagiaires.xlsx',
+    accent: 'expertAccentStagiaire',
+    example: {
+      "N° d'ordre": 'ECS/24.99001',
+      Noms: 'MUKENDI Anne',
+      Sexe: 'F',
+      "Province d'attache": 'Kinshasa',
+      'Maître de stage': 'KALALA Marie',
+      'Cabinet de stage': 'Cabinet Expert Conseil',
+      'Date de début du stage': '02/09/2024',
+      'N° de téléphone': '+243 000 000 000',
+      'E-mail': 'amukendi@example.cd',
+      Situation: 'Actif',
+    },
+  },
+}
+
+// Date de début du stage : une cellule date d'Excel arrive en Date (lecture
+// avec cellDates) ou en numéro de série ; un texte JJ/MM/AAAA passe tel quel,
+// le serveur le contrôle et signale la ligne s'il est illisible.
+const dateStageValue = (raw: unknown): string | undefined => {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    return `${raw.getFullYear()}-${pad(raw.getMonth() + 1)}-${pad(raw.getDate())}`
+  }
+  if (typeof raw === 'number' && raw > 0) {
+    const parsed = XLSX.SSF.parse_date_code(raw)
+    if (parsed) return `${parsed.y}-${pad(parsed.m)}-${pad(parsed.d)}`
+  }
+  return normalizeValue(raw) || undefined
 }
 
 type StatutCategory = Pick<ExpertImportRow, 'type_ec' | 'categorie_personne' | 'statut_professionnel'>
@@ -317,6 +365,25 @@ const warnRow = (module: ImportModule, row: Record<string, unknown>, index: numb
 const transformToDatabase = (module: ImportModule, row: Record<string, unknown>): PreviewRow => {
   const line = typeof row.__rowIndex === 'number' ? row.__rowIndex : 0
   const active = activeFromSituation(getCellValue(row, 'Situation'))
+  if (module === 'stagiaires') {
+    return {
+      __rowIndex: line,
+      active,
+      numero_ordre: getCellValue(row, "N° d'ordre"),
+      nom_denomination: getCellValue(row, 'Noms'),
+      type_ec: 'EC',
+      categorie_personne: 'Personne Physique',
+      statut_professionnel: 'Stagiaire',
+      sexe: getCellValue(row, 'Sexe').toUpperCase() || undefined,
+      province_attache: getCellValue(row, "Province d'attache") || undefined,
+      email: getCellValue(row, 'E-mail').toLowerCase() || undefined,
+      telephone: normalizePhone(getCellValue(row, 'N° de téléphone')),
+      maitre_stage: getCellValue(row, 'Maître de stage') || undefined,
+      cabinet_stage: getCellValue(row, 'Cabinet de stage') || undefined,
+      date_debut_stage: dateStageValue(row['Date de début du stage']),
+    }
+  }
+
   if (module === 'liste_nationale') {
     return {
       __rowIndex: line,
@@ -397,8 +464,8 @@ const mapApiErrors = (errors: { ligne: number; champ: string; message: string }[
   }))
 }
 
-export default function ImportModules({ onClose, onSuccess }: ImportModulesProps) {
-  const [activeModule, setActiveModule] = useState<ImportModule>('sec')
+export default function ImportModules({ onClose, onSuccess, initialModule = 'sec' }: ImportModulesProps) {
+  const [activeModule, setActiveModule] = useState<ImportModule>(initialModule)
   const [conflictMode, setConflictMode] = useState<ConflictMode>('update_existing')
   const [showGuide, setShowGuide] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -408,6 +475,7 @@ export default function ImportModules({ onClose, onSuccess }: ImportModulesProps
     independant: { ...initialState },
     salarie: { ...initialState },
     liste_nationale: { ...initialState },
+    stagiaires: { ...initialState },
   })
   const fileInputRef = useRef<HTMLInputElement>(null)
 
@@ -465,7 +533,8 @@ export default function ImportModules({ onClose, onSuccess }: ImportModulesProps
     setImporting(true)
     try {
       const data = await file.arrayBuffer()
-      const workbook = XLSX.read(data)
+      // cellDates : la date de début du stage arrive en Date, pas en numéro de série.
+      const workbook = XLSX.read(data, { cellDates: true })
       const worksheet = workbook.Sheets[workbook.SheetNames[0]]
       const { rows: rawRows, missingRequired } = buildRowsFromSheet(worksheet, activeModule)
 

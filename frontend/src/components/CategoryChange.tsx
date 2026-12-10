@@ -22,6 +22,7 @@ export default function CategoryChange({ onClose, onSuccess, initialNumeroOrdre 
   const [nomEmployeur, setNomEmployeur] = useState('')
   const [raisonSociale, setRaisonSociale] = useState('')
   const [associeGerant, setAssocieGerant] = useState('')
+  const [nouveauNumero, setNouveauNumero] = useState('')
 
   const categoryLabels: Record<CategoryType, string> = {
     sec: 'SEC - Société d\'Expertise Comptable',
@@ -30,13 +31,24 @@ export default function CategoryChange({ onClose, onSuccess, initialNumeroOrdre 
     salarie: 'Expert-comptable Salarié'
   }
 
-  const getCurrentCategory = (expert: ExpertComptable): CategoryType | null => {
+  // « stagiaire » n'est qu'un point de départ : on en sort par l'inscription
+  // au Tableau, on n'y entre pas par ce parcours.
+  const getCurrentCategory = (expert: ExpertComptable): CategoryType | 'stagiaire' | null => {
     if (expert.type_ec === 'SEC') return 'sec'
     if (expert.statut_professionnel === 'En Cabinet') return 'en_cabinet'
     if (expert.statut_professionnel === 'Indépendant') return 'independant'
     if (expert.statut_professionnel === 'Salarié') return 'salarie'
+    if (expert.statut_professionnel === 'Stagiaire') return 'stagiaire'
     return null
   }
+
+  const currentLabel = (expert: ExpertComptable): string => {
+    const current = getCurrentCategory(expert)
+    if (current === 'stagiaire') return 'Stagiaire'
+    return current ? categoryLabels[current] : 'Non classé'
+  }
+
+  const inscription = expert ? getCurrentCategory(expert) === 'stagiaire' : false
 
   const searchExpert = async () => {
     if (!numeroOrdre.trim()) {
@@ -56,6 +68,7 @@ export default function CategoryChange({ onClose, onSuccess, initialNumeroOrdre 
       }
 
       setExpert(data)
+      if (data.statut_professionnel === 'Stagiaire' && !reason) setReason('Inscription au Tableau')
       setStep('confirm')
     } catch (err: any) {
       setError(err.message || 'Erreur lors de la recherche')
@@ -116,6 +129,10 @@ export default function CategoryChange({ onClose, onSuccess, initialNumeroOrdre 
       return
     }
 
+    if (inscription && nouveauNumero.trim() && nouveauNumero.trim() === expert.numero_ordre) {
+      setNouveauNumero('')
+    }
+
     setLoading(true)
     setError('')
 
@@ -129,6 +146,7 @@ export default function CategoryChange({ onClose, onSuccess, initialNumeroOrdre 
         nom_employeur: newCategory === 'salarie' ? nomEmployeur : undefined,
         raison_sociale: newCategory === 'sec' ? raisonSociale : undefined,
         associe_gerant: newCategory === 'sec' ? associeGerant : undefined,
+        nouveau_numero_ordre: inscription && nouveauNumero.trim() ? nouveauNumero.trim() : undefined,
       })
 
       setLoading(false)
@@ -145,7 +163,7 @@ export default function CategoryChange({ onClose, onSuccess, initialNumeroOrdre 
     <div className={styles.modal}>
       <div className={styles.modalContent}>
         <div className={styles.modalHeader}>
-          <h2>Changement de Catégorie</h2>
+          <h2>{inscription ? 'Inscription au Tableau' : 'Changement de Catégorie'}</h2>
           <button onClick={onClose} className={styles.closeBtn}>×</button>
         </div>
 
@@ -183,10 +201,10 @@ export default function CategoryChange({ onClose, onSuccess, initialNumeroOrdre 
               <h3>Expert-comptable trouvé</h3>
               <p><strong>N° d'ordre :</strong> {expert.numero_ordre}</p>
               <p><strong>Nom :</strong> {expert.nom_denomination}</p>
-              <p><strong>Catégorie actuelle :</strong> {getCurrentCategory(expert) ? categoryLabels[getCurrentCategory(expert)!] : 'Non classé'}</p>
+              <p><strong>Catégorie actuelle :</strong> {currentLabel(expert)}</p>
             </div>
 
-            <label>Nouvelle catégorie</label>
+            <label>{inscription ? 'Catégorie d\'inscription' : 'Nouvelle catégorie'}</label>
             <select
               value={newCategory}
               onChange={(e) => setNewCategory(e.target.value as CategoryType)}
@@ -225,7 +243,21 @@ export default function CategoryChange({ onClose, onSuccess, initialNumeroOrdre 
             <h3>Compléter les informations</h3>
             <p className={styles.infoText}>
               Les informations communes (nom, téléphone, email) sont conservées.
+              {inscription && ' Les paiements et le stage accompli restent sur la fiche.'}
             </p>
+
+            {inscription && (
+              <div className={styles.formGroup}>
+                <label>N° d'ordre d'expert-comptable</label>
+                <input
+                  type="text"
+                  value={nouveauNumero}
+                  onChange={(e) => setNouveauNumero(e.target.value)}
+                  placeholder={`Ex: EC/25.00001 — vide pour garder ${expert.numero_ordre}`}
+                  className={styles.input}
+                />
+              </div>
+            )}
 
             {newCategory === 'independant' && (
               <div className={styles.formGroup}>

@@ -43,7 +43,7 @@ export interface UserRoleAssignment {
 }
 
 export type CategoriePersonne = 'Personne Physique' | 'Personne Morale'
-export type StatutProfessionnel = 'En Cabinet' | 'Indépendant' | 'Salarié' | 'Cabinet'
+export type StatutProfessionnel = 'En Cabinet' | 'Indépendant' | 'Salarié' | 'Cabinet' | 'Stagiaire'
 
 export interface ExpertComptable {
   id: string
@@ -61,6 +61,10 @@ export interface ExpertComptable {
   nom_employeur?: string
   raison_sociale?: string
   associe_gerant?: string
+  maitre_stage?: string | null
+  cabinet_stage?: string | null
+  // AAAA-MM-JJ
+  date_debut_stage?: string | null
   import_id?: string
   active?: boolean
   created_at: string

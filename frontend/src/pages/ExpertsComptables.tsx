@@ -9,12 +9,14 @@ import {
   Download,
   Eye,
   FileUp,
+  GraduationCap,
   History,
   Pencil,
   Repeat2,
   RotateCcw,
   UserRoundPlus,
 } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { apiRequest } from '../lib/apiClient'
 import { ExpertComptable } from '../types'
 // xlsx est lourd : chargement dynamique seulement à l'ouverture de la modale d'import.
@@ -28,7 +30,33 @@ import { downloadExcel } from '../utils/download'
 import styles from './ExpertsComptables.module.css'
 import { useToast } from '../hooks/useToast'
 
-type ExpertCategoryFilter = '' | 'SEC' | 'En Cabinet' | 'Indépendant' | 'Salarié'
+type ExpertCategoryFilter = '' | 'SEC' | 'En Cabinet' | 'Indépendant' | 'Salarié' | 'Stagiaire'
+// Experts inscrits et stagiaires partagent le registre (un stagiaire paie à la
+// caisse et garde son historique une fois inscrit), mais pas la liste.
+type Registre = 'experts' | 'stagiaires'
+type AnneeStageFilter = '' | '1' | '2' | '3' | 'terme' | 'inconnue'
+
+// Même calcul que le serveur (_annee_stage_conditions) : années révolues
+// depuis le début du stage, au terme à partir de DUREE_STAGE_ANNEES.
+const DUREE_STAGE_ANNEES = 3
+
+const anneeDeStage = (debut?: string | null): { label: string; terme: boolean } | null => {
+  if (!debut) return null
+  const [annee, mois, jour] = debut.split('-').map(Number)
+  if (!annee || !mois || !jour) return null
+  const today = new Date()
+  let revolues = today.getFullYear() - annee
+  if (today.getMonth() + 1 < mois || (today.getMonth() + 1 === mois && today.getDate() < jour)) revolues -= 1
+  if (revolues < 0) return { label: 'À venir', terme: false }
+  if (revolues >= DUREE_STAGE_ANNEES) return { label: 'Au terme', terme: true }
+  return { label: revolues === 0 ? '1re année' : `${revolues + 1}e année`, terme: false }
+}
+
+const formatDateCourte = (iso?: string | null): string => {
+  if (!iso) return '-'
+  const [annee, mois, jour] = iso.split('-')
+  return annee && mois && jour ? `${jour}/${mois}/${annee}` : iso
+}
 type ActionMenuState = {
   expert: ExpertComptable
   anchorRect: DOMRect
@@ -39,6 +67,7 @@ const getExpertCategory = (expert: ExpertComptable): ExpertCategoryFilter => {
   if (expert.statut_professionnel === 'En Cabinet') return 'En Cabinet'
   if (expert.statut_professionnel === 'Indépendant') return 'Indépendant'
   if (expert.statut_professionnel === 'Salarié') return 'Salarié'
+  if (expert.statut_professionnel === 'Stagiaire') return 'Stagiaire'
   return ''
 }
 
@@ -54,7 +83,7 @@ const getInitials = (name: string): string => {
 }
 
 const getAttachment = (expert: ExpertComptable): string => {
-  return expert.cabinet_attache || expert.nom_employeur || expert.raison_sociale || '-'
+  return expert.cabinet_attache || expert.nom_employeur || expert.raison_sociale || expert.cabinet_stage || '-'
 }
 
 const getCategoryClass = (category: string): string => {
@@ -62,6 +91,7 @@ const getCategoryClass = (category: string): string => {
   if (category === 'En Cabinet') return styles.categoryCabinet
   if (category === 'Indépendant') return styles.categoryIndependant
   if (category === 'Salarié') return styles.categorySalarie
+  if (category === 'Stagiaire') return styles.categoryStagiaire
   return styles.categoryDefault
 }
 
@@ -87,6 +117,10 @@ type ExpertFormValues = {
   nom_employeur: string
   raison_sociale: string
   associe_gerant: string
+  maitre_stage: string
+  cabinet_stage: string
+  // AAAA-MM-JJ, valeur d'un <input type="date">
+  date_debut_stage: string
 }
 
 const emptyFormValues: ExpertFormValues = {
@@ -102,6 +136,9 @@ const emptyFormValues: ExpertFormValues = {
   nom_employeur: '',
   raison_sociale: '',
   associe_gerant: '',
+  maitre_stage: '',
+  cabinet_stage: '',
+  date_debut_stage: '',
 }
 
 const expertToFormValues = (expert: ExpertComptable): ExpertFormValues => ({
@@ -117,6 +154,9 @@ const expertToFormValues = (expert: ExpertComptable): ExpertFormValues => ({
   nom_employeur: expert.nom_employeur || '',
   raison_sociale: expert.raison_sociale || '',
   associe_gerant: expert.associe_gerant || '',
+  maitre_stage: expert.maitre_stage || '',
+  cabinet_stage: expert.cabinet_stage || '',
+  date_debut_stage: expert.date_debut_stage || '',
 })
 
 // Le classement que l'import Excel attribue à chaque catégorie.
@@ -130,6 +170,13 @@ const classementDeCategorie = (categorie: ExpertCategoryFilter) => {
 // Seuls les champs de la catégorie partent : les autres ne s'affichent pas.
 const champsDeCategorie = (values: ExpertFormValues): Record<string, string | null> => {
   const texte = (value: string) => value.trim() || null
+  if (values.categorie === 'Stagiaire') {
+    return {
+      maitre_stage: texte(values.maitre_stage),
+      cabinet_stage: texte(values.cabinet_stage),
+      date_debut_stage: values.date_debut_stage || null,
+    }
+  }
   if (values.categorie === 'SEC') {
     return { raison_sociale: texte(values.raison_sociale), associe_gerant: texte(values.associe_gerant) }
   }
@@ -157,6 +204,7 @@ const LIBELLES_CATEGORIE_HISTORIQUE: Record<string, string> = {
   en_cabinet: 'En Cabinet',
   independant: 'Indépendant',
   salarie: 'Salarié',
+  stagiaire: 'Stagiaire',
 }
 
 type CategoryChangeEntry = {
@@ -175,6 +223,12 @@ const emptySummary = {
   cabinet: 0,
   independant: 0,
   salarie: 0,
+  stagiaire: 0,
+  stage_1: 0,
+  stage_2: 0,
+  stage_3: 0,
+  stage_terme: 0,
+  stage_inconnue: 0,
 }
 
 function ExpertFormFields({
@@ -215,6 +269,7 @@ function ExpertFormFields({
           <option value="En Cabinet">En Cabinet</option>
           <option value="Indépendant">Indépendant</option>
           <option value="Salarié">Salarié</option>
+          <option value="Stagiaire">Stagiaire</option>
         </select>
         {categoryLocked && (
           <small className={styles.fieldHint}>
@@ -266,6 +321,26 @@ function ExpertFormFields({
           <label htmlFor={`${idPrefix}-employeur`}>Nom de l'employeur{marque}</label>
           <input id={`${idPrefix}-employeur`} type="text" value={values.nom_employeur} onChange={set('nom_employeur')} required={isCreate} />
         </div>
+      )}
+
+      {values.categorie === 'Stagiaire' && (
+        <>
+          <div className={styles.fieldRow}>
+            <div className={styles.field}>
+              <label htmlFor={`${idPrefix}-maitre`}>Maître de stage</label>
+              <input id={`${idPrefix}-maitre`} type="text" value={values.maitre_stage} onChange={set('maitre_stage')} placeholder="Expert-comptable qui encadre le stage" />
+            </div>
+            <div className={styles.field}>
+              <label htmlFor={`${idPrefix}-cabinet-stage`}>Cabinet de stage</label>
+              <input id={`${idPrefix}-cabinet-stage`} type="text" value={values.cabinet_stage} onChange={set('cabinet_stage')} />
+            </div>
+          </div>
+          <div className={styles.field}>
+            <label htmlFor={`${idPrefix}-debut-stage`}>Date de début du stage</label>
+            <input id={`${idPrefix}-debut-stage`} type="date" value={values.date_debut_stage} onChange={set('date_debut_stage')} />
+            <small className={styles.fieldHint}>Sert à calculer l'année de stage et à repérer les stages arrivés à terme.</small>
+          </div>
+        </>
       )}
 
       {values.categorie === 'SEC' && (
@@ -477,8 +552,17 @@ function ExpertActionMenu({
         Modifier
       </button>
       <button type="button" role="menuitem" onClick={() => runAction(onCategoryChange)}>
-        <Repeat2 aria-hidden="true" size={16} />
-        Changer de catégorie
+        {getExpertCategory(expert) === 'Stagiaire' ? (
+          <>
+            <GraduationCap aria-hidden="true" size={16} />
+            Inscrire au Tableau
+          </>
+        ) : (
+          <>
+            <Repeat2 aria-hidden="true" size={16} />
+            Changer de catégorie
+          </>
+        )}
       </button>
       <button type="button" role="menuitem" onClick={() => runAction(onViewHistory)}>
         <History aria-hidden="true" size={16} />
@@ -519,6 +603,23 @@ export default function ExpertsComptables() {
   const [filterActive, setFilterActive] = useState<string>('true')
   const [filterProvince, setFilterProvince] = useState('')
   const [filterCategory, setFilterCategory] = useState<ExpertCategoryFilter>('')
+  const [searchParams, setSearchParams] = useSearchParams()
+  // Dans l'adresse : un lien vers la liste des stagiaires y ramène.
+  const registre: Registre = searchParams.get('liste') === 'stagiaires' ? 'stagiaires' : 'experts'
+  const stagiairesView = registre === 'stagiaires'
+  const [filterAnnee, setFilterAnnee] = useState<AnneeStageFilter>('')
+  const changerDeRegistre = (cible: Registre) => {
+    if (cible === registre) return
+    setFilterCategory('')
+    setFilterStatutProf('')
+    setFilterAnnee('')
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current)
+      if (cible === 'stagiaires') next.set('liste', 'stagiaires')
+      else next.delete('liste')
+      return next
+    }, { replace: true })
+  }
   const [sortField, setSortField] = useState<'numero_ordre' | 'nom_denomination' | ''>('nom_denomination')
   const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc')
   const [showForm, setShowForm] = useState(false)
@@ -582,6 +683,11 @@ export default function ExpertsComptables() {
   const [formData, setFormData] = useState<ExpertFormValues>(emptyFormValues)
   const [editFormData, setEditFormData] = useState<ExpertFormValues>(emptyFormValues)
 
+  // Ce qui sépare les deux listes, pour la page comme pour l'export.
+  const listeParams = stagiairesView
+    ? { category: 'Stagiaire', annee_stage: filterAnnee || undefined }
+    : { category: filterCategory || undefined, sans_stagiaires: true }
+
   const loadExperts = async () => {
     // Seule la dernière requête partie a le droit d'afficher son résultat.
     const seq = ++loadSeq.current
@@ -597,7 +703,7 @@ export default function ExpertsComptables() {
           q: debouncedSearch || undefined,
           statut_professionnel: filterStatutProf || undefined,
           province_attache: filterProvince || undefined,
-          category: filterCategory || undefined,
+          ...listeParams,
           include_inactive: includeInactive ? true : undefined,
           active: includeInactive ? undefined : activeParam,
           order: sortField ? `${sortField}.${sortDirection}` : 'nom_denomination.asc',
@@ -643,11 +749,11 @@ export default function ExpertsComptables() {
 
   useEffect(() => {
     loadExperts()
-  }, [debouncedSearch, filterStatutProf, filterActive, filterProvince, filterCategory, sortField, sortDirection, pageSize, page])
+  }, [debouncedSearch, filterStatutProf, filterActive, filterProvince, filterCategory, registre, filterAnnee, sortField, sortDirection, pageSize, page])
 
   useEffect(() => {
     setPage(1)
-  }, [debouncedSearch, filterStatutProf, filterActive, filterProvince, filterCategory, sortField, sortDirection, pageSize])
+  }, [debouncedSearch, filterStatutProf, filterActive, filterProvince, filterCategory, registre, filterAnnee, sortField, sortDirection, pageSize])
 
   useEffect(() => {
     loadProvinces()
@@ -668,7 +774,7 @@ export default function ExpertsComptables() {
   }
 
   const openCreateForm = () => {
-    setFormData(emptyFormValues)
+    setFormData(stagiairesView ? { ...emptyFormValues, categorie: 'Stagiaire' } : emptyFormValues)
     setShowForm(true)
   }
 
@@ -701,7 +807,11 @@ export default function ExpertsComptables() {
         active: true,
       })
 
-      notifySuccess('Expert ajouté', "L'expert-comptable a été ajouté avec succès.")
+      if (formData.categorie === 'Stagiaire') {
+        notifySuccess('Stagiaire ajouté', 'Le stagiaire a été ajouté à sa liste.')
+      } else {
+        notifySuccess('Expert ajouté', "L'expert-comptable a été ajouté avec succès.")
+      }
       setShowForm(false)
       setFormData(emptyFormValues)
       loadExperts()
@@ -849,11 +959,13 @@ export default function ExpertsComptables() {
         q: search || undefined,
         statut_professionnel: filterStatutProf || undefined,
         province_attache: filterProvince || undefined,
-        category: filterCategory || undefined,
+        // L'export garde le filtre de la liste ; l'année de stage n'y est pas.
+        category: listeParams.category,
+        sans_stagiaires: stagiairesView ? undefined : true,
         include_inactive: includeInactive ? true : undefined,
         active: includeInactive ? undefined : activeParam,
         order: sortField ? `${sortField}.${sortDirection}` : 'nom_denomination.asc',
-      }, `experts_comptables_${date}.xlsx`, {
+      }, stagiairesView ? `stagiaires_${date}.xlsx` : `experts_comptables_${date}.xlsx`, {
         // Le serveur a répondu 202 : la génération se poursuit dans le worker.
         // Sans ce message, l'attente est indiscernable d'une interface figée.
         onMiseEnFile: () =>
@@ -892,7 +1004,23 @@ export default function ExpertsComptables() {
 
   const filteredExperts = experts
 
+  const toggleAnnee = (annee: AnneeStageFilter) => {
+    setFilterAnnee((current) => (current === annee ? '' : annee))
+  }
+
   const summaryItems = useMemo(() => {
+    if (stagiairesView) {
+      return [
+        { label: 'Total stagiaires', value: summary.total || totalCount, tone: 'total', active: !filterActive && !filterAnnee, onClick: () => { setFilterActive(''); setFilterAnnee('') } },
+        { label: 'Actifs', value: summary.active, tone: 'active', active: filterActive === 'true', onClick: () => setFilterActive('true') },
+        { label: 'Inactifs', value: summary.inactive, tone: 'inactive', active: filterActive === 'false', onClick: () => setFilterActive('false') },
+        { label: '1re année', value: summary.stage_1, tone: 'stage', active: filterAnnee === '1', onClick: () => toggleAnnee('1') },
+        { label: '2e année', value: summary.stage_2, tone: 'stage', active: filterAnnee === '2', onClick: () => toggleAnnee('2') },
+        { label: '3e année', value: summary.stage_3, tone: 'stage', active: filterAnnee === '3', onClick: () => toggleAnnee('3') },
+        { label: 'Au terme', value: summary.stage_terme, tone: 'terme', active: filterAnnee === 'terme', onClick: () => toggleAnnee('terme') },
+        { label: 'Début inconnu', value: summary.stage_inconnue, tone: 'inactive', active: filterAnnee === 'inconnue', onClick: () => toggleAnnee('inconnue') },
+      ]
+    }
     return [
       { label: 'Total experts', value: summary.total || totalCount, tone: 'total', active: !filterActive && !filterCategory, onClick: () => { setFilterActive(''); setFilterCategory('') } },
       { label: 'Actifs', value: summary.active, tone: 'active', active: filterActive === 'true', onClick: () => setFilterActive('true') },
@@ -902,7 +1030,7 @@ export default function ExpertsComptables() {
       { label: 'Indépendants', value: summary.independant, tone: 'independant', active: filterCategory === 'Indépendant', onClick: () => toggleCategoryFilter('Indépendant') },
       { label: 'Salariés', value: summary.salarie, tone: 'salarie', active: filterCategory === 'Salarié', onClick: () => toggleCategoryFilter('Salarié') },
     ]
-  }, [filterActive, filterCategory, summary, totalCount])
+  }, [filterActive, filterCategory, filterAnnee, stagiairesView, summary, totalCount])
 
   const displayedTotal = totalCount
   const totalPages = Math.max(1, Math.ceil(displayedTotal / pageSize))
@@ -910,7 +1038,7 @@ export default function ExpertsComptables() {
   const paginatedExperts = filteredExperts
   const rangeStart = displayedTotal === 0 ? 0 : (safePage - 1) * pageSize + 1
   const rangeEnd = Math.min(safePage * pageSize, displayedTotal)
-  const hasActiveFilters = Boolean(search || filterStatutProf || filterActive !== 'true' || filterProvince || filterCategory)
+  const hasActiveFilters = Boolean(search || filterStatutProf || filterActive !== 'true' || filterProvince || filterCategory || filterAnnee)
 
   const resetFilters = () => {
     setSearch('')
@@ -918,6 +1046,7 @@ export default function ExpertsComptables() {
     setFilterActive('true')
     setFilterProvince('')
     setFilterCategory('')
+    setFilterAnnee('')
     setPage(1)
   }
 
@@ -929,7 +1058,7 @@ export default function ExpertsComptables() {
 
   useEffect(() => {
     closeActionMenu(false)
-  }, [page, pageSize, search, filterStatutProf, filterActive, filterProvince, filterCategory])
+  }, [page, pageSize, search, filterStatutProf, filterActive, filterProvince, filterCategory, registre, filterAnnee])
 
   useEffect(() => {
     if (!actionMenu) return
@@ -971,8 +1100,8 @@ export default function ExpertsComptables() {
           <p>Référentiel national des experts-comptables</p>
         </div>
         <div className={styles.headerActions}>
-          <button type="button" onClick={openCreateForm} className={styles.primaryBtn} aria-label="Ajouter un expert">
-            <UserRoundPlus size={17} aria-hidden="true" /> Ajouter un expert
+          <button type="button" onClick={openCreateForm} className={styles.primaryBtn}>
+            <UserRoundPlus size={17} aria-hidden="true" /> {stagiairesView ? 'Ajouter un stagiaire' : 'Ajouter un expert'}
           </button>
           <button type="button" onClick={() => setShowImport(true)} className={styles.secondaryBtn}>
             <FileUp size={16} aria-hidden="true" /> Importer Excel
@@ -987,10 +1116,33 @@ export default function ExpertsComptables() {
             {exportExcelEnCours ? 'Export en cours…' : 'Exporter Excel'}
           </button>
           <button type="button" onClick={() => { setCategoryChangeNumero(''); setShowCategoryChange(true) }} className={styles.secondaryBtn}>
-            <Repeat2 size={16} aria-hidden="true" /> Changer de catégorie
+            {stagiairesView
+              ? <><GraduationCap size={16} aria-hidden="true" /> Inscrire au Tableau</>
+              : <><Repeat2 size={16} aria-hidden="true" /> Changer de catégorie</>}
           </button>
         </div>
       </header>
+
+      <div className={styles.registreTabs} role="tablist" aria-label="Liste affichée">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={!stagiairesView}
+          className={`${styles.registreTab} ${!stagiairesView ? styles.registreTabActive : ''}`}
+          onClick={() => changerDeRegistre('experts')}
+        >
+          Experts-comptables
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={stagiairesView}
+          className={`${styles.registreTab} ${stagiairesView ? styles.registreTabActive : ''}`}
+          onClick={() => changerDeRegistre('stagiaires')}
+        >
+          <GraduationCap size={15} aria-hidden="true" /> Stagiaires
+        </button>
+      </div>
 
       <section className={styles.filtersCard} aria-label="Recherche et filtres">
         <div className={styles.searchBar}>
@@ -1029,6 +1181,20 @@ export default function ExpertsComptables() {
               <option value="">Tous</option>
             </select>
           </div>
+          {stagiairesView && (
+            <div className={styles.filterGroup}>
+              <label htmlFor="experts-annee-stage">Année de stage</label>
+              <select id="experts-annee-stage" value={filterAnnee} onChange={(e) => setFilterAnnee(e.target.value as AnneeStageFilter)}>
+                <option value="">Toutes</option>
+                <option value="1">1re année</option>
+                <option value="2">2e année</option>
+                <option value="3">3e année</option>
+                <option value="terme">Au terme</option>
+                <option value="inconnue">Début inconnu</option>
+              </select>
+            </div>
+          )}
+          {!stagiairesView && (<>
           <div className={styles.filterGroup}>
             <label htmlFor="experts-category">Catégorie</label>
             <select
@@ -1053,6 +1219,7 @@ export default function ExpertsComptables() {
               <option value="Cabinet">Cabinet</option>
             </select>
           </div>
+          </>)}
           <div className={styles.filterGroup}>
             <label htmlFor="experts-province">Province d'attache</label>
             <select id="experts-province" value={filterProvince} onChange={(e) => setFilterProvince(e.target.value)}>
@@ -1230,6 +1397,7 @@ export default function ExpertsComptables() {
       {showImport && (
         <Suspense fallback={null}>
           <ImportModules
+            initialModule={stagiairesView ? 'stagiaires' : 'sec'}
             onClose={() => setShowImport(false)}
             onSuccess={() => {
               setSortField('nom_denomination')
@@ -1296,9 +1464,9 @@ export default function ExpertsComptables() {
       <section className={styles.tableSection}>
         <div className={styles.tableToolbar}>
           <div>
-            <h2>Liste des experts</h2>
+            <h2>{stagiairesView ? 'Liste des stagiaires' : 'Liste des experts'}</h2>
             <p>
-              {rangeStart}-{rangeEnd} sur {displayedTotal} expert{displayedTotal > 1 ? 's' : ''}
+              {rangeStart}-{rangeEnd} sur {displayedTotal} {stagiairesView ? 'stagiaire' : 'expert'}{displayedTotal > 1 ? 's' : ''}
             </p>
           </div>
           <div className={styles.toolbarActions}>
@@ -1339,15 +1507,26 @@ export default function ExpertsComptables() {
                 )}
               </th>
               <th className={styles.provinceCol}>Province</th>
-              <th className={styles.categoryCol}>Catégorie</th>
-              <th className={styles.attachmentCol}>Cabinet / employeur</th>
-              {showMoreCols && (
+              {stagiairesView ? (
+                <>
+                  <th className={styles.attachmentCol}>Maître de stage</th>
+                  <th className={styles.attachmentCol}>Cabinet de stage</th>
+                  <th className={styles.stageCol}>Début du stage</th>
+                </>
+              ) : (
+                <>
+                  <th className={styles.categoryCol}>Catégorie</th>
+                  <th className={styles.attachmentCol}>Cabinet / employeur</th>
+                </>
+              )}
+              {showMoreCols && !stagiairesView && (
                 <>
                   <th className={styles.nifCol}>NIF</th>
                   <th className={styles.sexeCol}>Sexe</th>
                   <th className={styles.attachmentCol}>Associé gérant</th>
                 </>
               )}
+              {showMoreCols && stagiairesView && <th className={styles.sexeCol}>Sexe</th>}
               <th className={styles.emailCol}>Email</th>
               <th className={styles.phoneCol}>Téléphone</th>
               <th className={styles.statusCol}>État</th>
@@ -1368,19 +1547,38 @@ export default function ExpertsComptables() {
                 </td>
                 <td className={styles.orderCol}><strong>{expert.numero_ordre}</strong></td>
                 <td className={styles.provinceCol}>{expert.province_attache || '-'}</td>
-                <td className={styles.categoryCol}>
-                  <span className={`${styles.categoryBadge} ${getCategoryClass(getCategoryLabel(expert))}`}>
-                    {getCategoryLabel(expert)}
-                  </span>
-                </td>
-                <td className={styles.attachmentCol}>{getAttachment(expert)}</td>
-                {showMoreCols && (
+                {stagiairesView ? (
+                  <>
+                    <td className={styles.attachmentCol}>{expert.maitre_stage || '-'}</td>
+                    <td className={styles.attachmentCol}>{expert.cabinet_stage || '-'}</td>
+                    <td className={styles.stageCol}>
+                      {formatDateCourte(expert.date_debut_stage)}
+                      {(() => {
+                        const annee = anneeDeStage(expert.date_debut_stage)
+                        return annee ? (
+                          <span className={`${styles.stageBadge} ${annee.terme ? styles.stageBadgeTerme : ''}`}>{annee.label}</span>
+                        ) : null
+                      })()}
+                    </td>
+                  </>
+                ) : (
+                  <>
+                    <td className={styles.categoryCol}>
+                      <span className={`${styles.categoryBadge} ${getCategoryClass(getCategoryLabel(expert))}`}>
+                        {getCategoryLabel(expert)}
+                      </span>
+                    </td>
+                    <td className={styles.attachmentCol}>{getAttachment(expert)}</td>
+                  </>
+                )}
+                {showMoreCols && !stagiairesView && (
                   <>
                     <td className={styles.nifCol}>{expert.nif || '-'}</td>
                     <td className={styles.sexeCol}>{expert.sexe || '-'}</td>
                     <td className={styles.attachmentCol}>{expert.associe_gerant || '-'}</td>
                   </>
                 )}
+                {showMoreCols && stagiairesView && <td className={styles.sexeCol}>{expert.sexe || '-'}</td>}
                 <td className={styles.emailCol}>{expert.email || '-'}</td>
                 <td className={styles.phoneCol}>{expert.telephone || '-'}</td>
                 <td className={styles.statusCol}>
@@ -1422,8 +1620,12 @@ export default function ExpertsComptables() {
               </>
             ) : (
               <>
-                <h3>{hasActiveFilters ? 'Aucun résultat pour ces filtres' : 'Aucun expert trouvé'}</h3>
-                <p>Modifiez la recherche ou réinitialisez les filtres pour élargir la liste.</p>
+                <h3>{hasActiveFilters ? 'Aucun résultat pour ces filtres' : stagiairesView ? 'Aucun stagiaire enregistré' : 'Aucun expert trouvé'}</h3>
+                <p>
+                  {!hasActiveFilters && stagiairesView
+                    ? 'Importez la liste des stagiaires depuis « Importer Excel » ou ajoutez-les un par un.'
+                    : 'Modifiez la recherche ou réinitialisez les filtres pour élargir la liste.'}
+                </p>
                 {hasActiveFilters && (
                   <button type="button" onClick={resetFilters} className={styles.secondaryBtn}>
                     Réinitialiser les filtres
@@ -1510,6 +1712,20 @@ export default function ExpertsComptables() {
               </dl>
             </section>
 
+            {getExpertCategory(detailExpert) === 'Stagiaire' || detailExpert.date_debut_stage || detailExpert.maitre_stage ? (
+              <section className={styles.detailSection}>
+                <h3>Stage</h3>
+                <dl className={styles.detailList}>
+                  <div><dt>Maître de stage</dt><dd>{detailExpert.maitre_stage || '-'}</dd></div>
+                  <div><dt>Cabinet de stage</dt><dd>{detailExpert.cabinet_stage || '-'}</dd></div>
+                  <div><dt>Début du stage</dt><dd>{formatDateCourte(detailExpert.date_debut_stage)}</dd></div>
+                  {getExpertCategory(detailExpert) === 'Stagiaire' && (
+                    <div><dt>Année de stage</dt><dd>{anneeDeStage(detailExpert.date_debut_stage)?.label || '-'}</dd></div>
+                  )}
+                </dl>
+              </section>
+            ) : null}
+
             <section className={styles.detailSection}>
               <h3>Notes de débit</h3>
               <RegulariteExpert expertId={detailExpert.id} numeroOrdre={detailExpert.numero_ordre} />
@@ -1553,7 +1769,9 @@ export default function ExpertsComptables() {
                 setShowCategoryChange(true)
               }}
             >
-              <Repeat2 size={16} aria-hidden="true" /> Changer de catégorie
+              {getExpertCategory(detailExpert) === 'Stagiaire'
+                ? <><GraduationCap size={16} aria-hidden="true" /> Inscrire au Tableau</>
+                : <><Repeat2 size={16} aria-hidden="true" /> Changer de catégorie</>}
             </button>
             <button
               type="button"

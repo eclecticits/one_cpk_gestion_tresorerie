@@ -310,8 +310,55 @@
   --chip-color: #0369a1;
 }
 
-.summaryChip[data-tone='salarie'] {
+.summaryChip[data-tone='salarie'],
+.summaryChip[data-tone='terme'] {
   --chip-color: #b45309;
+}
+
+.summaryChip[data-tone='stage'] {
+  --chip-color: #be185d;
+}
+
+/* Experts inscrits / stagiaires : deux listes du meme registre. */
+.registreTabs {
+  display: inline-flex;
+  gap: 4px;
+  margin-bottom: 14px;
+  padding: 4px;
+  border: 1px solid #dbe3ee;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.registreTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #475569;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.registreTab:hover {
+  color: #0f172a;
+}
+
+.registreTab:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--tenant-primary, #1f6b5c) 30%, transparent);
+  outline-offset: 1px;
+}
+
+.registreTabActive {
+  background: #ffffff;
+  color: var(--tenant-primary, #1f6b5c);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
 }
 
 .summaryChip:hover {
@@ -507,6 +554,25 @@
 .statusCol { width: 8%; }
 .nifCol { width: 9%; }
 .sexeCol { width: 5%; }
+.stageCol { width: 12%; font-variant-numeric: tabular-nums; }
+
+/* Annee de stage sous la date de debut : 1re, 2e, 3e annee ou au terme. */
+.stageBadge {
+  display: block;
+  width: fit-content;
+  margin-top: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #fce7f3;
+  color: #9d174d;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.stageBadgeTerme {
+  background: #fef3c7;
+  color: #92400e;
+}
 
 .actionsCol {
   position: sticky !important;
@@ -596,6 +662,7 @@
 .categoryIndependant { background: #e0f2fe; color: #075985; }
 .categorySalarie { background: #fef3c7; color: #92400e; }
 .categoryDefault { background: #f1f5f9; color: #475569; }
+.categoryStagiaire { background: #fce7f3; color: #9d174d; }
 .badgeActive { background: #dcfce7; color: #15803d; }
 .badgeArchived { background: #f1f5f9; color: #64748b; }
 
