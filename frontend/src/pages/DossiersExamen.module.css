@@ -566,6 +566,24 @@
   text-align: right;
 }
 
+/* Colonne « Actions » figée à droite, comme sur la page Validation : le menu
+   reste à portée quand le tableau défile en largeur. */
+.table th.actionsHeader,
+.table td.actionsCell {
+  position: sticky;
+  right: 0;
+  box-shadow: -4px 0 8px rgba(15, 23, 42, 0.05);
+}
+
+.table td.actionsCell {
+  z-index: 2;
+}
+
+/* L'en-tête est collant en haut ET à droite : il passe au-dessus des deux. */
+.table th.actionsHeader {
+  z-index: 4;
+}
+
 .actionGroup {
   display: flex;
   align-items: center;
@@ -1379,6 +1397,8 @@
   .table td.actionsCell {
     grid-row: 1;
     grid-column: 3;
+    position: static;
+    box-shadow: none;
   }
 
   /* L'objet juste sous la référence : c'est ce qu'on lit en premier. */
