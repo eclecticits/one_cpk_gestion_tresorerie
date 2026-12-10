@@ -1456,10 +1456,16 @@ class TestAnalyseSurBaseConsolidee:
 
     @pytest.mark.asyncio
     async def test_sans_exercice_l_analyse_prend_le_dernier(self, db_session, test_admin_user):
-        org = test_admin_user.organisation_id
-        await import_excel(db_session, test_admin_user, org, "2074.xlsx", _make_import_bytes(
-            {"numero_ordre": "EC/18.50040", "heures": 200, "cotisation": "OUI", "assurance": "OUI"},
-        ), "2074")
+        # Un conseil à lui : sur celui de l'admin, les exercices importés par
+        # les autres tests de la session décideraient du « dernier ».
+        conseil = Organisation(nom="Conseil Dernier Exercice", slug=f"cp-de-{uuid.uuid4().hex[:8]}")
+        db_session.add(conseil)
+        await db_session.flush()
+        org = conseil.id
+        for exercice in ("2073", "2074"):
+            await import_excel(db_session, test_admin_user, org, f"{exercice}.xlsx", _make_import_bytes(
+                {"numero_ordre": "EC/18.50040", "heures": 200, "cotisation": "OUI", "assurance": "OUI"},
+            ), exercice)
 
         analyse = await run_analyse_base(db_session, test_admin_user, org)
 
