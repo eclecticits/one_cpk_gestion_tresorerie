@@ -1,13 +1,29 @@
 import { apiRequest } from '../lib/apiClient'
 
-export interface CaisseStatus {
+export interface CaisseStatusItem {
+  id: number
+  nom: string
+  is_default: boolean
   est_ouverte: boolean
   ouverte_le: string | null
   solde_usd: string
   solde_cdf: string
 }
 
+export interface CaisseStatus {
+  caisse_id?: number
+  nom?: string
+  est_ouverte: boolean
+  ouverte_le: string | null
+  solde_usd: string
+  solde_cdf: string
+  /** Toutes les caisses actives de l'organisation. */
+  caisses?: CaisseStatusItem[]
+}
+
 export interface OuvertureInput {
+  /** Caisse à ouvrir ; absente = la caisse par défaut. */
+  caisse_id?: number | null
   solde_ouverture_usd: number
   solde_ouverture_cdf: number
   observation?: string | null
@@ -26,8 +42,10 @@ export interface OuvertureResult {
   regularisation_erreurs?: string[]
 }
 
-export async function getCaisseStatus(): Promise<CaisseStatus> {
-  return apiRequest('GET', '/clotures/caisse-status')
+export async function getCaisseStatus(caisseId?: number | null): Promise<CaisseStatus> {
+  return apiRequest('GET', '/clotures/caisse-status', {
+    params: caisseId ? { caisse_id: caisseId } : undefined,
+  })
 }
 
 export async function openCaisse(input: OuvertureInput): Promise<OuvertureResult> {
@@ -36,6 +54,7 @@ export async function openCaisse(input: OuvertureInput): Promise<OuvertureResult
 
 export interface Ouverture {
   id: number
+  caisse_id?: number | null
   reference_numero: string
   date_ouverture: string
   caissier_id: string | null
@@ -49,6 +68,8 @@ export interface Ouverture {
   statut: string
 }
 
-export async function listOuvertures(limit = 50): Promise<Ouverture[]> {
-  return apiRequest('GET', '/clotures/ouvertures', { params: { limit } })
+export async function listOuvertures(limit = 50, caisseId?: number | null): Promise<Ouverture[]> {
+  return apiRequest('GET', '/clotures/ouvertures', {
+    params: caisseId ? { limit, caisse_id: caisseId } : { limit },
+  })
 }

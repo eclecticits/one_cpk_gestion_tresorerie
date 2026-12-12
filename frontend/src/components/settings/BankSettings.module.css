@@ -364,3 +364,23 @@
     width: 100%;
   }
 }
+
+.inlineEdit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.inlineEdit input {
+  padding: 6px 8px;
+  border: 1px solid #d3dee2;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.rowActions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}

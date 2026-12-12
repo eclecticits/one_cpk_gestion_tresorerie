@@ -92,6 +92,14 @@ class Encaissement(Base):
         nullable=False,
         index=True,
     )
+    # Caisse touchée par l'opération (cf. `app.services.caisses`). Vide pour une
+    # opération purement bancaire.
+    caisse_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("caisse_centrale.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     
     # Type de client : voir app.schemas.client.TYPES_CLIENT
     type_client: Mapped[str] = mapped_column(String(50), nullable=False)

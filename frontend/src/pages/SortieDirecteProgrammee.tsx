@@ -52,6 +52,7 @@ import PageHeader from '../components/PageHeader'
 import BackButton from '../components/BackButton'
 import ResponsiveModal from '../components/ResponsiveModal'
 import ProjetActiviteSelect from '../components/ProjetActiviteSelect'
+import CaisseSelect from '../components/tresorerie/CaisseSelect'
 import OrganisationAutocomplete from '../components/OrganisationAutocomplete'
 import { listOrganisationOptions } from '../api/organisation'
 import FraisBancairesForm from '../components/FraisBancairesForm'
@@ -160,6 +161,8 @@ export default function SortieDirecteProgrammee() {
   const [montantParPersonne, setMontantParPersonne] = useState('')
   const [devise, setDevise] = useState<'USD' | 'CDF'>('USD')
   const [motif, setMotif] = useState('')
+  // Caisse qui paiera ; vide = au choix du guichet.
+  const [caisseOrdre, setCaisseOrdre] = useState('')
   // Projet ou activité que la dépense finance : facultatif.
   const [projetActiviteId, setProjetActiviteId] = useState('')
   // À valoir : dépense avancée pour une autre instance, qui la rembourse.
@@ -348,6 +351,7 @@ export default function SortieDirecteProgrammee() {
     setBeneficiaire('')
     setBeneficiaireSaisie(BENEFICIAIRE_VIDE)
     setMotif('')
+    setCaisseOrdre('')
     setProjetActiviteId('')
     setAValoir(false)
     setInstanceBeneficiaire('')
@@ -379,6 +383,7 @@ export default function SortieDirecteProgrammee() {
     setBeneficiaire(brut.beneficiaire || '')
     setBeneficiaireSaisie(saisieDepuis(brut, brut.beneficiaire))
     setMotif(brut.motif || '')
+    setCaisseOrdre(brut.caisse_id ? String(brut.caisse_id) : '')
     setProjetActiviteId(brut.project_activity_id ? String(brut.project_activity_id) : '')
     const instance = brut.a_valoir ? String(brut.instance_beneficiaire || '') : ''
     setAValoir(Boolean(brut.a_valoir))
@@ -615,6 +620,7 @@ export default function SortieDirecteProgrammee() {
         montant_par_personne: estCollation ? prixParTete : null,
         service_id: Number(serviceId),
         project_activity_id: projetActiviteId ? Number(projetActiviteId) : null,
+        caisse_id: caisseOrdre ? Number(caisseOrdre) : null,
         a_valoir: aValoir,
         instance_beneficiaire: aValoir ? instanceBeneficiaire.trim() : null,
         notes_a_valoir: aValoir ? (notesAValoir.trim() || null) : null,
@@ -1081,6 +1087,12 @@ export default function SortieDirecteProgrammee() {
           )}
 
           <div className={styles.complementaryOptions}>
+            <CaisseSelect
+              id="direct-caisse"
+              value={caisseOrdre}
+              onChange={setCaisseOrdre}
+              className={styles.field}
+            />
             <ProjetActiviteSelect
               id="direct-projet"
               value={projetActiviteId}

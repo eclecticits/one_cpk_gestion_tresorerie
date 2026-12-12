@@ -29,12 +29,10 @@ from decimal import Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import select, text
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.caisse_centrale import CaisseCentrale
 from app.models.cloture_caisse import ClotureCaisse
 from app.models.compte_bancaire import CompteBancaire
 from app.models.transfert_interne import (
@@ -46,6 +44,7 @@ from app.models.user import User
 from app.modules.comptabilite.services.generation_service import generer_ecriture_transfert_interne
 from app.modules.comptabilite.services.integration_mode import is_accounting_automatic
 from app.services.audit_service import log_action
+from app.services.caisses import charger_caisse, exiger_ouverte, filtre_caisse, mouvementer, solde as solde_caisse
 from app.services.document_sequences import generate_document_number
 from app.services.report_cache import invalidate_report_summary_cache
 
@@ -102,15 +101,20 @@ def _payload_hash(payload, *, idempotency_key: str | None) -> str:
 # ---------------------------------------------------------------------------
 
 
-async def _last_cloture_date(db: AsyncSession, tenant_id: int) -> datetime | None:
-    """Borne haute des périodes déjà arrêtées.
+async def _last_cloture_date(db: AsyncSession, tenant_id: int, caisse_id: int) -> datetime | None:
+    """Borne haute des périodes déjà arrêtées pour cette caisse.
 
     Une clôture fige les totaux d'une période : plus aucun mouvement ne peut y
-    entrer, sous peine de rendre faux un document déjà signé et imprimé.
+    entrer, sous peine de rendre faux un document déjà signé et imprimé. Chaque
+    caisse se clôture seule : c'est sa propre dernière clôture qui compte.
     """
     last = await db.scalar(
         select(ClotureCaisse.date_cloture)
-        .where(ClotureCaisse.organisation_id == tenant_id, ClotureCaisse.statut == "VALIDEE")
+        .where(
+            ClotureCaisse.organisation_id == tenant_id,
+            filtre_caisse(ClotureCaisse.caisse_id, await charger_caisse(db, tenant_id, caisse_id, active=False)),
+            ClotureCaisse.statut == "VALIDEE",
+        )
         .order_by(ClotureCaisse.date_cloture.desc())
         .limit(1)
     )
@@ -123,7 +127,7 @@ async def _ensure_periode_ouverte(
     moment: datetime,
     *,
     operation: str,
-    types: tuple[str, str],
+    jambes: tuple[tuple[str, int | None], tuple[str, int | None]],
 ) -> None:
     """Refuse un mouvement daté dans une période de caisse déjà arrêtée.
 
@@ -132,17 +136,18 @@ async def _ensure_periode_ouverte(
     banque → banque n'entre dans aucun total de clôture, donc rien ne justifie
     de le refuser.
     """
-    if "CAISSE" not in types:
-        return
-    borne = await _last_cloture_date(db, tenant_id)
-    if borne is not None and _as_utc(moment) <= borne:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"{operation} : la période est clôturée depuis le "
-                f"{borne.date().isoformat()}. Une opération datée du jour est nécessaire."
-            ),
-        )
+    for kind, caisse_id in jambes:
+        if kind != "CAISSE":
+            continue
+        borne = await _last_cloture_date(db, tenant_id, caisse_id)
+        if borne is not None and _as_utc(moment) <= borne:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"{operation} : la période est clôturée depuis le "
+                    f"{borne.date().isoformat()}. Une opération datée du jour est nécessaire."
+                ),
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -150,30 +155,9 @@ async def _ensure_periode_ouverte(
 # ---------------------------------------------------------------------------
 
 
-async def _get_or_create_caisse(db: AsyncSession, tenant_id: int) -> CaisseCentrale:
-    caisse = await db.scalar(select(CaisseCentrale).where(CaisseCentrale.organisation_id == tenant_id).limit(1))
-    if caisse is None:
-        # ON CONFLICT DO NOTHING : deux premières opérations concurrentes d'un
-        # tenant neuf se disputent `uq_caisse_centrale_organisation_id`, un
-        # simple add()+flush() ferait remonter une IntegrityError en 500.
-        await db.execute(
-            pg_insert(CaisseCentrale)
-            .values(organisation_id=tenant_id, solde_usd=0, solde_cdf=0)
-            .on_conflict_do_nothing(index_elements=["organisation_id"])
-        )
-        caisse = await db.scalar(select(CaisseCentrale).where(CaisseCentrale.organisation_id == tenant_id).limit(1))
-    return caisse
-
-
 async def _lock_account(db: AsyncSession, tenant_id: int, kind: str, account_id: int | None):
     if kind == "CAISSE":
-        caisse = await _get_or_create_caisse(db, tenant_id)
-        return await db.scalar(
-            select(CaisseCentrale)
-            .where(CaisseCentrale.id == caisse.id, CaisseCentrale.organisation_id == tenant_id)
-            .execution_options(populate_existing=True)
-            .with_for_update()
-        )
+        return await charger_caisse(db, tenant_id, account_id, for_update=True)
     if account_id is None:
         raise HTTPException(status_code=400, detail="source_id/destination_id requis pour une banque")
     account = await db.scalar(
@@ -210,26 +194,19 @@ def _ensure_caisse_ouverte(account, kind: str, *, operation: str) -> None:
     (`sorties_fonds`, `retours_caisse`, `encaissement_payments`) : sans elle, le
     module Transferts serait le seul moyen de vider le tiroir hors session.
     """
-    if kind == "CAISSE" and not account.est_ouverte:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Caisse fermée : ouvrez la caisse avant {operation}.",
-        )
+    if kind == "CAISSE":
+        exiger_ouverte(account, operation)
 
 
 def _balance(account, kind: str, devise: str) -> Decimal:
     if kind == "CAISSE":
-        return Decimal(str(account.solde_usd if devise == "USD" else account.solde_cdf))
+        return solde_caisse(account, devise)
     return Decimal(str(account.solde_actuel or 0))
 
 
 def _change(account, kind: str, devise: str, amount: Decimal) -> None:
     if kind == "CAISSE":
-        if devise == "USD":
-            account.solde_usd = Decimal(str(account.solde_usd or 0)) + amount
-        else:
-            account.solde_cdf = Decimal(str(account.solde_cdf or 0)) + amount
-        account.derniere_maj = _utcnow()
+        mouvementer(account, devise, amount, controler_solde=False)
     else:
         account.solde_actuel = Decimal(str(account.solde_actuel or 0)) + amount
 
@@ -304,15 +281,22 @@ async def create_transfer(
             raise HTTPException(status_code=400, detail="type de compte invalide")
         if devise not in {"USD", "CDF"} or amount <= 0:
             raise HTTPException(status_code=400, detail="montant ou devise invalide")
-        source_id = payload.source_id if source_type == "BANQUE" else None
-        destination_id = payload.destination_id if destination_type == "BANQUE" else None
+        # Une caisse se désigne comme un compte bancaire, par son id ; sans id,
+        # c'est la caisse par défaut. Résolue ici pour que le transfert porte
+        # toujours la caisse réellement touchée.
+        source_id = payload.source_id
+        destination_id = payload.destination_id
+        if source_type == "CAISSE":
+            source_id = (await charger_caisse(db, tenant_id, source_id)).id
+        if destination_type == "CAISSE":
+            destination_id = (await charger_caisse(db, tenant_id, destination_id)).id
 
         # La date pilote à la fois la période de clôture et l'exercice de
         # l'écriture : elle est contrôlée avant tout mouvement.
         date_transfer = _as_utc(payload.date_transfert or _utcnow())
         await _ensure_periode_ouverte(
             db, tenant_id, date_transfer, operation="Transfert refusé",
-            types=(source_type, destination_type),
+            jambes=((source_type, source_id), (destination_type, destination_id)),
         )
 
         source, destination = await _lock_pair(db, tenant_id, source_type, source_id, destination_type, destination_id)
@@ -343,6 +327,8 @@ async def create_transfer(
                 date_operation=date_transfer.date(), montant=amount, devise=devise,
                 compte_origine_bancaire_id=source_id if source_type == "BANQUE" else None,
                 compte_destination_bancaire_id=destination_id if destination_type == "BANQUE" else None,
+                caisse_origine_id=source_id if source_type == "CAISSE" else None,
+                caisse_destination_id=destination_id if destination_type == "CAISSE" else None,
                 libelle=reference, created_by=user.id, module_origine="transferts",
             )
         await log_action(
@@ -435,7 +421,7 @@ async def contrepasser_transfer(
         destination_type, destination_id = origine.source_type, origine.source_id
         await _ensure_periode_ouverte(
             db, tenant_id, now, operation="Contre-passation refusée",
-            types=(source_type, destination_type),
+            jambes=((source_type, source_id), (destination_type, destination_id)),
         )
         devise = origine.devise
         amount = Decimal(str(origine.montant))
@@ -489,6 +475,8 @@ async def contrepasser_transfer(
                 date_operation=now.date(), montant=amount, devise=devise,
                 compte_origine_bancaire_id=source_id if source_type == "BANQUE" else None,
                 compte_destination_bancaire_id=destination_id if destination_type == "BANQUE" else None,
+                caisse_origine_id=source_id if source_type == "CAISSE" else None,
+                caisse_destination_id=destination_id if destination_type == "CAISSE" else None,
                 libelle=f"Contre-passation {origine.reference} — {motif}",
                 created_by=user.id, module_origine="transferts",
             )

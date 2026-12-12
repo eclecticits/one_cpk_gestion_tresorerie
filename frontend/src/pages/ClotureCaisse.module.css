@@ -1132,3 +1132,13 @@
     transition: none;
   }
 }
+
+.caisseSelect {
+  padding: 6px 10px;
+  border: 1px solid #d3dee2;
+  border-radius: 8px;
+  background: #fff;
+  color: #15363a;
+  font-size: 13px;
+  font-weight: 600;
+}

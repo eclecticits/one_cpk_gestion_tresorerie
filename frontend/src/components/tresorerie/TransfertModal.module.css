@@ -1,0 +1,23 @@
+.overlay { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 16px; overflow-y: auto; background: rgba(15, 30, 36, .45); }
+.modal { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; border-radius: 14px; background: #fff; box-shadow: 0 24px 60px rgba(15, 30, 36, .25); }
+.header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid #e6edf0; }
+.header h2 { display: flex; align-items: center; gap: 8px; margin: 0; color: #15363a; font-size: 16px; }
+.close { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: #5b6d74; cursor: pointer; }
+.close:hover { background: #f1f5f6; }
+.body { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px 20px; }
+.sens { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.sensBouton, .sensActif { padding: 9px 10px; border: 1px solid #d7e3e5; border-radius: 8px; background: #fff; color: #31565c; font-size: 12px; font-weight: 700; cursor: pointer; }
+.sensActif { border-color: #0b5d43; background: #0b5d43; color: #fff; }
+.field { display: flex; flex-direction: column; gap: 5px; flex: 1; }
+.field span { color: #42575e; font-size: 12px; font-weight: 700; }
+.field select, .field input { padding: 9px 10px; border: 1px solid #d3dee2; border-radius: 8px; font-size: 13px; background: #fff; }
+.field small { color: #6b7d84; font-size: 11px; }
+.row { display: flex; gap: 12px; }
+.note { margin: 0; color: #6b7d84; font-size: 11px; }
+.error { padding: 10px 12px; border-radius: 8px; background: #fff1f2; color: #b42318; font-size: 12px; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }
+.primary, .secondary { padding: 9px 14px; border-radius: 8px; font-size: 12px; font-weight: 750; cursor: pointer; }
+.primary { border: 0; background: #0b5d43; color: #fff; }
+.secondary { border: 1px solid #d7e3e5; background: #fff; color: #31565c; }
+.primary:disabled, .secondary:disabled { opacity: .6; cursor: default; }
+@media (max-width: 520px) { .row { flex-direction: column; } .sens { grid-template-columns: 1fr; } }

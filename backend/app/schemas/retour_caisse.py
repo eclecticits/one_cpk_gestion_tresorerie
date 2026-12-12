@@ -26,6 +26,8 @@ class RetourCaisseCreate(DecimalBaseModel):
     devise: Literal["USD", "CDF"] | None = None
     canal: Literal["CAISSE", "BANQUE"] | None = None
     compte_bancaire_id: int | None = None
+    #: Caisse créditée (canal CAISSE) ; vide = la caisse de la sortie d'origine.
+    caisse_id: int | None = None
     budget_poste_id: int | None = None
     ajuste_budget: bool = True
     mode: str = "cash"
@@ -51,6 +53,8 @@ class RetourCaisseOut(DecimalBaseModel):
     devise: Literal["USD", "CDF"] = "USD"
     canal: Literal["CAISSE", "BANQUE"] = "CAISSE"
     compte_bancaire_id: int | None = None
+    #: Caisse créditée (canal CAISSE) ; vide = la caisse de la sortie d'origine.
+    caisse_id: int | None = None
     mode: str = "cash"
     reference: str | None = None
     reference_numero: str | None = None

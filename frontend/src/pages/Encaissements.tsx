@@ -42,6 +42,7 @@ const generateEncaissementsReportPDF: PdfGeneratorReportsModule['generateEncaiss
 }
 import PageHeader from '../components/PageHeader'
 import CaisseSessionBanner from '../components/CaisseSessionBanner'
+import { listCaisses, type Caisse } from '../api/caisses'
 import { useTreasuryLock } from '../hooks/useTreasuryLock'
 import { useConfirmWithInput } from '../contexts/ConfirmContext'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
@@ -78,7 +79,12 @@ const normalizeDateInput = (value: string | null | undefined) => {
   return format(parsed, 'yyyy-MM-dd')
 }
 
-export default function Encaissements() {
+interface EncaissementsProps {
+  /** Intégrée à l'espace Trésorerie : ni en-tête ni bandeau de session, que l'espace porte. */
+  embedded?: boolean
+}
+
+export default function Encaissements({ embedded = false }: EncaissementsProps = {}) {
   const { user } = useAuth()
   const { hasPermission, loading: permissionsLoading } = usePermissions()
   const confirmWithInput = useConfirmWithInput()
@@ -88,7 +94,19 @@ export default function Encaissements() {
   const [searchParams, setSearchParams] = useSearchParams()
   const natureParam = (searchParams.get('nature_mouvement') || '').toUpperCase()
   const navigate = useNavigate()
-  const isCreatePage = location.pathname === '/encaissements/nouveau'
+  // Dans l'espace Trésorerie (/tresorerie/caisse ou /banque), la liste est
+  // l'espace lui-même et la création s'ouvre sous lui : on y revient ensuite.
+  const dansEspace = location.pathname.startsWith('/tresorerie/')
+  const isCreatePage = location.pathname.endsWith('/encaissements/nouveau')
+  const listPath = dansEspace
+    ? location.pathname.replace(/\/encaissements\/nouveau$/, '')
+    : '/encaissements'
+  const createPath = dansEspace ? `${listPath}/encaissements/nouveau` : '/encaissements/nouveau'
+  const workspaceCanal = (searchParams.get('canal') || '').toUpperCase() as '' | 'CAISSE' | 'BANQUE'
+  const workspaceCompteId = searchParams.get('compte_bancaire_id') || ''
+  // Espace Caisse : une caisse précise, désignée par son id.
+  const workspaceCaisseId = searchParams.get('caisse_id') || ''
+  const espaceBanque = workspaceCanal === 'BANQUE' && Boolean(workspaceCompteId)
 
   const [showForm, setShowForm] = useState(false)
   const [encaissements, setEncaissements] = useState<Encaissement[]>([])
@@ -100,7 +118,12 @@ export default function Encaissements() {
   const [page, setPage] = useState(1)
   const [totalCount, setTotalCount] = useState(0)
   const [summaryTotals, setSummaryTotals] = useState({ totalNotesDebit: 0, totalPaye: 0 })
-  const { isCaisseClosed: isCashClosed } = useTreasuryLock()
+  const { isCaisseClosed: isCashClosed } = useTreasuryLock(workspaceCaisseId ? Number(workspaceCaisseId) : null)
+  const [caisses, setCaisses] = useState<Caisse[]>([])
+  useEffect(() => {
+    if (!workspaceCaisseId) return
+    listCaisses().then(setCaisses).catch(() => {})
+  }, [workspaceCaisseId])
   const [comptesBancaires, setComptesBancaires] = useState<CompteBancaire[]>([])
   const [comptesBancairesLoading, setComptesBancairesLoading] = useState(true)
 
@@ -168,7 +191,7 @@ export default function Encaissements() {
   const [filterBudgetPosteId, setFilterBudgetPosteId] = useState<string>('')
   // Caisse ou banque : la note répond par ses versements, son en-tête à défaut
   // (même règle côté serveur que les rapports de trésorerie).
-  const [filterCanal, setFilterCanal] = useState<string>('')
+  const [filterCanal, setFilterCanal] = useState<string>(workspaceCanal)
   const [tauxChange, setTauxChange] = useState<number>(1)
   const [libellePresets, setLibellePresets] = useState<string[]>([])
 
@@ -229,6 +252,8 @@ export default function Encaissements() {
           client: filterClient,
           budget_poste_id: filterBudgetPosteId,
           canal: filterCanal,
+          compte_bancaire_id: workspaceCompteId,
+          caisse_id: workspaceCaisseId,
           operation_status: filterOperationStatus,
           // Le tableau de bord ne compte pas les notes supprimées.
           deleted_status: natureParam ? 'active' : filterDeletedStatus,
@@ -244,17 +269,25 @@ export default function Encaissements() {
         buildQuery({
           include: 'expert_comptable',
           est_proforma: true,
+          canal: filterCanal,
+          compte_bancaire_id: workspaceCompteId,
+          caisse_id: workspaceCaisseId,
           order: 'date_encaissement.desc',
           limit: 200,
           offset: 0,
         })
 
-      const entreesPath =
-        '/encaissements/entrees-caisse' +
-        buildQuery({ date_debut: dateDebut, date_fin: dateFin, limit: 200 })
+      // Entrées hors notes : dans l'espace d'une caisse, ce qu'elle a reçu
+      // (approvisionnements, transferts) ; dans celui d'un compte bancaire,
+      // ce que le compte a reçu (versements de la caisse, transferts).
+      const entreesPath = espaceBanque
+        ? '/encaissements/entrees-banque' +
+          buildQuery({ compte_bancaire_id: workspaceCompteId, date_debut: dateDebut, date_fin: dateFin, limit: 200 })
+        : '/encaissements/entrees-caisse' +
+          buildQuery({ date_debut: dateDebut, date_fin: dateFin, caisse_id: workspaceCaisseId, limit: 200 })
 
       const versementsPath =
-        '/reports/versements' + buildQuery({ date_debut: dateDebut, date_fin: dateFin, canal: filterCanal })
+        '/reports/versements' + buildQuery({ date_debut: dateDebut, date_fin: dateFin, canal: filterCanal, compte_bancaire_id: workspaceCompteId, caisse_id: workspaceCaisseId })
 
       const [encRes, proRes, servicesRes, entreesRes, versementsRes] = await Promise.all([
         apiRequest<any>('GET', encPath),
@@ -339,6 +372,7 @@ export default function Encaissements() {
       setLoading(false)
     }
   }, [
+    espaceBanque,
     dateDebut,
     dateFin,
     filterStatut,
@@ -348,6 +382,8 @@ export default function Encaissements() {
     filterCanal,
     filterOperationStatus,
     filterDeletedStatus,
+    workspaceCompteId,
+    workspaceCaisseId,
     natureParam,
     pageSize,
     page,
@@ -611,7 +647,7 @@ export default function Encaissements() {
   )
   // Une entrée interne de caisse (approvisionnement) entre en caisse : un
   // filtre « Banque » l'écarte, comme le fait l'export Excel.
-  const masquerEntreesCaisse = hasClientFilters || filterCanal === 'BANQUE'
+  const masquerEntreesCaisse = hasClientFilters || (filterCanal === 'BANQUE' && !espaceBanque)
   const hasActiveFilters = dateDebut || dateFin || filterStatut || filterNumeroRecu || filterClient || filterBudgetPosteId || filterCanal || filterOperationStatus !== 'ACTIVE' || filterDeletedStatus !== 'all'
   // Présentation seule : ce qu'annonce le bouton « Filtres » quand le panneau
   // est replié sur téléphone. La période par défaut (aujourd'hui) ne compte pas
@@ -664,6 +700,8 @@ export default function Encaissements() {
         client: filterClient,
         budget_poste_id: filterBudgetPosteId,
         canal: filterCanal,
+        compte_bancaire_id: workspaceCompteId,
+        caisse_id: workspaceCaisseId,
         operation_status: filterOperationStatus,
         deleted_status: filterDeletedStatus,
         est_proforma: false,
@@ -703,6 +741,8 @@ export default function Encaissements() {
     filterOperationStatus,
     filterDeletedStatus,
     exportAvecAnnulations,
+    workspaceCompteId,
+    workspaceCaisseId,
   ])
 
   const exportToPDF = useCallback(async () => {
@@ -722,6 +762,8 @@ export default function Encaissements() {
         client: filterClient,
         budget_poste_id: filterBudgetPosteId,
         canal: filterCanal,
+        compte_bancaire_id: workspaceCompteId,
+        caisse_id: workspaceCaisseId,
         operation_status: filterOperationStatus,
         deleted_status: filterDeletedStatus,
         est_proforma: false,
@@ -776,6 +818,8 @@ export default function Encaissements() {
         filterNumeroRecu ? { label: 'N° Note de débit', value: filterNumeroRecu } : null,
         filterClient ? { label: 'Client', value: filterClient } : null,
         filterCanal ? { label: 'Encaissé sur', value: filterCanal === 'BANQUE' ? 'Banque' : 'Caisse' } : null,
+        workspaceCompteId ? { label: 'Compte', value: comptesBancaires.find((c) => String(c.id) === workspaceCompteId)?.intitule || `#${workspaceCompteId}` } : null,
+        workspaceCaisseId ? { label: 'Caisse', value: caisses.find((c) => String(c.id) === workspaceCaisseId)?.nom || `#${workspaceCaisseId}` } : null,
         filterOperationStatus !== 'ACTIVE'
           ? { label: 'Opérations', value: filterOperationStatus }
           : null,
@@ -922,8 +966,18 @@ export default function Encaissements() {
       budgetTree={budgetTree}
       variant={isCreatePage ? 'page' : 'modal'}
       formId="encaissement-form"
+      destinationContext={workspaceCanal ? {
+        canal: workspaceCanal,
+        compteBancaireId: workspaceCanal === 'BANQUE' ? workspaceCompteId || null : null,
+        caisseId: workspaceCanal === 'CAISSE' && workspaceCaisseId ? Number(workspaceCaisseId) : null,
+        label: workspaceCanal === 'BANQUE'
+          ? (workspaceCompteId
+            ? comptesBancaires.find((c) => String(c.id) === workspaceCompteId)?.intitule || `Compte #${workspaceCompteId}`
+            : 'Banque')
+          : caisses.find((c) => String(c.id) === workspaceCaisseId)?.nom || 'Caisse',
+      } : undefined}
       onClose={() => {
-        if (isCreatePage) navigate('/encaissements')
+        if (isCreatePage) navigate(`${listPath}${location.search}`)
         else setShowForm(false)
       }}
       onSuccess={(message, details) => {
@@ -957,42 +1011,58 @@ export default function Encaissements() {
 
   return (
     <div className={isCreatePage ? styles.container : `${styles.container} ${styles.listView}`}>
-      <PageHeader
-        title={isCreatePage ? 'Nouvel encaissement' : 'Encaissements'}
-        subtitle={isCreatePage ? 'Enregistrez un paiement ou une recette' : 'Enregistrement des paiements et recettes'}
-        actions={
-          isCreatePage ? (
-            <div className={styles.headerActions}>
-              <Link to="/" className={styles.breadcrumbLink}>Accueil</Link>
-              <span className={styles.breadcrumbSeparator}>›</span>
-              <Link to="/encaissements" className={styles.breadcrumbLink}>Encaissements</Link>
-              <span className={styles.breadcrumbSeparator}>›</span>
-              <span className={styles.breadcrumbCurrent}>Nouvel encaissement</span>
-              <Link to="/encaissements" className={styles.secondaryBtn}>
-                Retour à la liste
-              </Link>
-              <button
-                type="submit"
-                form="encaissement-form"
-                className={styles.primaryBtn}
-              >
-                Enregistrer l’encaissement
-              </button>
-            </div>
-          ) : hasPermission('encaissements') && (
+      {!embedded && (
+        <PageHeader
+          title={isCreatePage ? 'Nouvel encaissement' : 'Encaissements'}
+          subtitle={isCreatePage ? 'Enregistrez un paiement ou une recette' : 'Enregistrement des paiements et recettes'}
+          actions={
+            isCreatePage ? (
+              <div className={styles.headerActions}>
+                <Link to="/" className={styles.breadcrumbLink}>Accueil</Link>
+                <span className={styles.breadcrumbSeparator}>›</span>
+                <Link to={`${listPath}${location.search}`} className={styles.breadcrumbLink}>{dansEspace ? 'Trésorerie' : 'Encaissements'}</Link>
+                <span className={styles.breadcrumbSeparator}>›</span>
+                <span className={styles.breadcrumbCurrent}>Nouvel encaissement</span>
+                <Link to={`${listPath}${location.search}`} className={styles.secondaryBtn}>
+                  Retour à la liste
+                </Link>
+                <button
+                  type="submit"
+                  form="encaissement-form"
+                  className={styles.primaryBtn}
+                >
+                  Enregistrer l’encaissement
+                </button>
+              </div>
+            ) : hasPermission('encaissements') && (
+              <div className={`${styles.headerActions} ${styles.listHeaderActions}`}>
+                <Link to="/clients" className={styles.secondaryBtn}>
+                  Gérer les clients
+                </Link>
+                <Link to={`${createPath}${location.search}`} className={styles.primaryBtn}>
+                  + Nouvel encaissement
+                </Link>
+              </div>
+            )
+          }
+        />
+      )}
+      {embedded && !isCreatePage && (
+        <div className={styles.embeddedToolbar}>
+          {hasPermission('encaissements') && (
             <div className={`${styles.headerActions} ${styles.listHeaderActions}`}>
               <Link to="/clients" className={styles.secondaryBtn}>
                 Gérer les clients
               </Link>
-              <Link to="/encaissements/nouveau" className={styles.primaryBtn}>
+              <Link to={`${createPath}${location.search}`} className={styles.primaryBtn}>
                 + Nouvel encaissement
               </Link>
             </div>
-          )
-        }
-      />
+          )}
+        </div>
+      )}
 
-      <CaisseSessionBanner />
+      {!embedded && <CaisseSessionBanner caisseId={workspaceCaisseId ? Number(workspaceCaisseId) : null} />}
 
       {isCreatePage && (
         <>
@@ -1235,13 +1305,13 @@ export default function Encaissements() {
       {entreesCaisse.length > 0 && !masquerEntreesCaisse && (
         <div className={styles.proformaSection}>
           <div className={styles.sectionHeader}>
-            <h3>Entrées de caisse hors notes de débit</h3>
+            <h3>{espaceBanque ? 'Entrées sur le compte hors notes de débit' : 'Entrées de caisse hors notes de débit'}</h3>
             <span className={styles.countBadge}>{entreesCaisse.length}</span>
           </div>
           <p style={{ margin: '0 0 10px', fontSize: 12, color: '#64748b' }}>
-            Approvisionnements banque → caisse sur la période : une sortie pour le compte bancaire,
-            une entrée pour la caisse. Ce ne sont pas des recettes clients — ils ne sont donc pas
-            comptés dans les totaux d'encaissements ci-dessus.
+            {espaceBanque
+              ? "Versements de la caisse à la banque et transferts reçus sur la période : une sortie pour la caisse, une entrée pour ce compte. Ce ne sont pas des recettes clients — ils ne sont donc pas comptés dans les totaux d'encaissements ci-dessus."
+              : "Approvisionnements banque → caisse sur la période : une sortie pour le compte bancaire, une entrée pour la caisse. Ce ne sont pas des recettes clients — ils ne sont donc pas comptés dans les totaux d'encaissements ci-dessus."}
           </p>
           <div className={styles.proformaTableContainer}>
             <table className={styles.proformaTable}>
@@ -1249,7 +1319,7 @@ export default function Encaissements() {
                 <tr>
                   <th>Référence</th>
                   <th>Date</th>
-                  <th>Banque source</th>
+                  <th>{espaceBanque ? 'Provenance' : 'Banque source'}</th>
                   <th>Libellé</th>
                   <th>Entrée en caisse</th>
                 </tr>
@@ -1259,7 +1329,7 @@ export default function Encaissements() {
                   <tr key={`entree-${ligne.id}`}>
                     <td><strong>{ligne.reference || '—'}</strong></td>
                     <td>{ligne.date ? format(new Date(ligne.date), 'dd/MM/yyyy') : '—'}</td>
-                    <td>{ligne.source}</td>
+                    <td>{espaceBanque ? (ligne.caisse || ligne.provenance || '—') : ligne.source}</td>
                     <td>{ligne.libelle}</td>
                     <td style={{ color: '#166534', fontWeight: 700 }}>
                       + {toNumber(ligne.montant).toLocaleString('fr-FR', { minimumFractionDigits: 2 })}{' '}

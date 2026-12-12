@@ -253,6 +253,7 @@ async def _fake_payment_ecriture(
     devise: str,
     canal: str,
     compte_bancaire_id: int | None,
+    caisse_id: int | None = None,
     budget_poste_id: int | None,
     libelle: str,
     created_by=None,

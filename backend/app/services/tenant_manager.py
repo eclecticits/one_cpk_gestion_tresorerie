@@ -23,6 +23,7 @@ from app.models.system_settings import SystemSettings
 from app.models.user import User
 from app.models.user_service import user_services
 from app.models.organisation_settings import OrganisationSettings
+from app.services.caisses import NOM_CAISSE_PAR_DEFAUT
 from app.services.system_settings_service import get_system_settings
 from app.services.budget_template import CORE_BUDGET_POSTES, ensure_core_budget_postes
 
@@ -254,11 +255,21 @@ async def _ensure_system_settings(db: AsyncSession, *, organisation_id: int, now
 
 async def _ensure_caisse_centrale(db: AsyncSession, *, organisation_id: int) -> CaisseCentrale:
     res = await db.execute(
-        select(CaisseCentrale).where(CaisseCentrale.organisation_id == organisation_id).limit(1)
+        select(CaisseCentrale).where(
+            CaisseCentrale.organisation_id == organisation_id,
+            CaisseCentrale.is_default.is_(True),
+        )
     )
     caisse = res.scalar_one_or_none()
     if caisse is None:
-        caisse = CaisseCentrale(organisation_id=organisation_id, solde_usd=0, solde_cdf=0)
+        caisse = CaisseCentrale(
+            organisation_id=organisation_id,
+            nom=NOM_CAISSE_PAR_DEFAUT,
+            is_default=True,
+            is_active=True,
+            solde_usd=0,
+            solde_cdf=0,
+        )
         db.add(caisse)
         await db.flush()
     return caisse

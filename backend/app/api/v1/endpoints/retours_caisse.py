@@ -35,7 +35,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, get_current_tenant_id, has_permission
 from app.db.session import get_db
 from app.models.budget import BudgetPoste
-from app.models.caisse_centrale import CaisseCentrale
 from app.models.compte_bancaire import CompteBancaire
 from app.models.requisition import Requisition
 from app.models.retour_caisse import RetourCaisse
@@ -43,7 +42,8 @@ from app.models.sortie_fonds import SortieFonds
 from app.models.user import User
 # Réutilise les helpers de trésorerie/budget des sorties de fonds (source unique
 # de vérité pour la conversion budgétaire et l'accès à la caisse).
-from app.api.v1.endpoints.sorties_fonds import _get_or_create_caisse, _to_budget_currency
+from app.api.v1.endpoints.sorties_fonds import _to_budget_currency
+from app.services.caisses import charger_caisse, exiger_ouverte, mouvementer, solde as solde_caisse
 from app.modules.comptabilite.services.generation_service import (
     annuler_ecriture_operation,
     generer_ecriture_retour_caisse,
@@ -244,24 +244,14 @@ async def create_retour_caisse(
         budget_poste.montant_paye = max(Decimal("0"), (budget_poste.montant_paye or 0) - montant_budget)
 
     # --- Créditer la trésorerie de destination ----------------------------
+    caisse_retour_id = None
     if canal == "CAISSE":
-        caisse = await _get_or_create_caisse(db, tenant_id)
-        res = await db.execute(
-            select(CaisseCentrale)
-            .where(CaisseCentrale.id == caisse.id, CaisseCentrale.organisation_id == tenant_id)
-            .with_for_update()
-        )
-        caisse = res.scalar_one()
-        if not caisse.est_ouverte:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Caisse fermée : ouvrez la caisse avant d'enregistrer un retour.",
-            )
-        if devise == "USD":
-            caisse.solde_usd = (caisse.solde_usd or 0) + montant
-        else:
-            caisse.solde_cdf = (caisse.solde_cdf or 0) + montant
-        caisse.derniere_maj = datetime.now(timezone.utc)
+        # Le reliquat revient dans la caisse d'où l'avance est sortie, sauf
+        # choix contraire au guichet.
+        caisse = await charger_caisse(db, tenant_id, payload.caisse_id or sortie.caisse_id, for_update=True)
+        exiger_ouverte(caisse, "d'enregistrer un retour")
+        mouvementer(caisse, devise, montant)
+        caisse_retour_id = caisse.id
     else:
         res = await db.execute(
             select(CompteBancaire)
@@ -297,6 +287,7 @@ async def create_retour_caisse(
         devise=devise,
         canal=canal,
         compte_bancaire_id=compte_bancaire_id,
+        caisse_id=caisse_retour_id,
         mode=payload.mode or "cash",
         reference=payload.reference,
         reference_numero=reference_numero,
@@ -352,6 +343,7 @@ async def create_retour_caisse(
                     devise=devise,
                     canal=canal,
                     compte_bancaire_id=compte_bancaire_id,
+                    caisse_id=caisse_retour_id,
                     budget_poste_id=budget_poste_id,
                     libelle=libelle_ecriture,
                     created_by=user.id,
@@ -574,24 +566,14 @@ async def update_retour_statut(
 
     # --- Re-débiter la trésorerie (annuler le crédit du retour) -----------
     if retour.canal == "CAISSE":
-        caisse = await _get_or_create_caisse(db, tenant_id)
-        res = await db.execute(
-            select(CaisseCentrale)
-            .where(CaisseCentrale.id == caisse.id, CaisseCentrale.organisation_id == tenant_id)
-            .with_for_update()
-        )
-        caisse = res.scalar_one()
-        solde_courant = (caisse.solde_usd if retour.devise == "USD" else caisse.solde_cdf) or 0
+        caisse = await charger_caisse(db, tenant_id, retour.caisse_id, for_update=True, active=False)
+        solde_courant = solde_caisse(caisse, retour.devise)
         if montant > solde_courant:
             logger.warning(
                 "Annulation retour %s : solde caisse %s insuffisant pour re-débiter %s. Tronqué à 0.",
                 retour.reference_numero, solde_courant, montant,
             )
-        if retour.devise == "USD":
-            caisse.solde_usd = max(Decimal("0"), Decimal(str(solde_courant)) - montant)
-        else:
-            caisse.solde_cdf = max(Decimal("0"), Decimal(str(solde_courant)) - montant)
-        caisse.derniere_maj = now
+        mouvementer(caisse, retour.devise, -min(Decimal(str(montant)), solde_courant))
     elif retour.compte_bancaire_id is not None:
         res = await db.execute(
             select(CompteBancaire)

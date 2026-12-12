@@ -7,6 +7,8 @@ import { useToast } from '../hooks/useToast'
 interface Props {
   /** Appelé après une ouverture réussie (pour rafraîchir la page parente). */
   onChanged?: () => void
+  /** Caisse suivie ; absente = la caisse par défaut. */
+  caisseId?: number | null
 }
 
 /**
@@ -14,7 +16,7 @@ interface Props {
  * fermée. Fermée, il propose de l'ouvrir (comptage du fond de caisse) — tant
  * qu'elle n'est pas ouverte, le backend refuse toute opération de caisse.
  */
-export default function CaisseSessionBanner({ onChanged }: Props) {
+export default function CaisseSessionBanner({ onChanged, caisseId }: Props) {
   const { notifySuccess, notifyError } = useToast()
   const [status, setStatus] = useState<CaisseStatus | null>(null)
   const [loading, setLoading] = useState(true)
@@ -28,22 +30,30 @@ export default function CaisseSessionBanner({ onChanged }: Props) {
 
   const load = useCallback(async () => {
     try {
-      setStatus(await getCaisseStatus())
+      setStatus(await getCaisseStatus(caisseId))
     } catch {
       setStatus(null)
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [caisseId])
 
   useEffect(() => {
     void load()
+    // Un transfert ou une clôture ailleurs dans l'application change l'état.
+    const rafraichir = () => void load()
+    window.addEventListener('cash-closure-updated', rafraichir)
+    return () => window.removeEventListener('cash-closure-updated', rafraichir)
   }, [load])
+
+  // Une seule caisse : le bandeau parle de « la caisse », comme avant.
+  const plusieurs = (status?.caisses?.length ?? 0) > 1
 
   const submit = async () => {
     setSubmitting(true)
     try {
       const res = await openCaisse({
+        caisse_id: caisseId ?? status?.caisse_id ?? null,
         solde_ouverture_usd: parseFloat(usd) || 0,
         solde_ouverture_cdf: parseFloat(cdf) || 0,
         observation: obs.trim() || null,
@@ -84,7 +94,7 @@ export default function CaisseSessionBanner({ onChanged }: Props) {
         background: '#ecfdf5', border: '1px solid #6ee7b7', color: '#065f46',
         borderRadius: 12, padding: '10px 14px', marginBottom: 16, fontSize: 13, fontWeight: 600,
       }}>
-        <span>● Caisse ouverte</span>
+        <span>● {plusieurs ? `${status?.nom} ouverte` : 'Caisse ouverte'}</span>
         {status.ouverte_le && (
           <span style={{ fontWeight: 400 }}>depuis le {format(new Date(status.ouverte_le), 'dd/MM/yyyy HH:mm')}</span>
         )}
@@ -100,7 +110,7 @@ export default function CaisseSessionBanner({ onChanged }: Props) {
         borderRadius: 12, padding: '12px 16px', marginBottom: 16,
       }}>
         <div style={{ fontSize: 13.5, fontWeight: 600 }}>
-          ● Caisse fermée — les opérations de caisse sont bloquées.
+          ● {plusieurs ? `${status?.nom} fermée` : 'Caisse fermée'} — les opérations de caisse sont bloquées.
           <span style={{ fontWeight: 400, marginLeft: 6 }}>Ouvrez la caisse pour opérer.</span>
         </div>
         {(

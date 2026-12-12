@@ -9,6 +9,7 @@ import { TYPE_CLIENT_LABELS, estTypeClientExpert, libelleNomClient, typeClientDe
 import type { ProjetActivite } from '../api/projetsActivites'
 import type { CompteBancaire } from '../types/banque'
 import { uploadEncaissementPiece } from '../api/encaissementPieces'
+import { listCaisses, type Caisse } from '../api/caisses'
 import { listerNotesImpayees } from '../api/creances'
 import { listEncaissementTarifs, type EncaissementTarif } from '../api/encaissementTarifs'
 import { listRecettesAIdentifier, type RecetteAIdentifier } from '../api/recettesAIdentifier'
@@ -40,6 +41,13 @@ interface EncaissementFormProps {
   loadBudgetLines: (serviceId: number | null) => Promise<void>
   variant?: 'modal' | 'page'
   formId?: string
+  destinationContext?: {
+    canal: 'CAISSE' | 'BANQUE'
+    compteBancaireId: string | null
+    /** Caisse imposée par l'espace Caisse (canal CAISSE). */
+    caisseId?: number | null
+    label: string
+  }
 }
 
 const LIMITE_RECHERCHE_EC = 20
@@ -165,6 +173,7 @@ export default function EncaissementForm({
   loadBudgetLines,
   variant = 'modal',
   formId = 'encaissement-form',
+  destinationContext,
 }: EncaissementFormProps) {
   const roleUtilisateur = String(user?.role || '').toLowerCase()
   const [destinationLock, setDestinationLock] = useState<DestinationLock | null>(
@@ -172,18 +181,20 @@ export default function EncaissementForm({
   )
   const [formData, setFormData] = useState(() => {
     const lockedDestination = readDestinationLock(user)
-    const lockedBank = lockedDestination?.canal === 'BANQUE'
+    const initialCanal = destinationContext?.canal || lockedDestination?.canal || 'CAISSE'
+    const lockedBank = initialCanal === 'BANQUE'
+    const initialCompte = destinationContext?.compteBancaireId || (lockedBank ? lockedDestination?.compteBancaireId || '' : '')
     return {
       type_client: 'expert_comptable' as TypeClient,
       expert_comptable_id: '',
       client_nom: '',
       libelle: '',
       description: '',
-      devise_perception: lockedBank ? lockedDestination.devise : 'USD',
+      devise_perception: lockedBank ? (lockedDestination?.devise || 'USD') : 'USD',
       montant: '',
       montant_paye: '',
-      canal: (lockedBank ? 'BANQUE' : 'CAISSE') as 'CAISSE' | 'BANQUE',
-      compte_bancaire_id: lockedBank ? (lockedDestination.compteBancaireId || '') : '',
+      canal: initialCanal as 'CAISSE' | 'BANQUE',
+      compte_bancaire_id: initialCompte,
       mode_paiement: (lockedBank ? 'virement' : 'cash') as ModePaiement,
       reference: '',
       date_encaissement: format(new Date(), 'yyyy-MM-dd'),
@@ -200,6 +211,27 @@ export default function EncaissementForm({
       ft_reference: '',
     }
   })
+  const contextLocked = Boolean(destinationContext)
+  // La caisse qui reçoit l'argent : imposée par l'espace Caisse, sinon choisie
+  // (la caisse par défaut d'abord). Le serveur retombe sur la caisse par défaut
+  // si rien n'est envoyé.
+  const [caisses, setCaisses] = useState<Caisse[]>([])
+  const [caisseChoisie, setCaisseChoisie] = useState<string>(
+    destinationContext?.caisseId ? String(destinationContext.caisseId) : '',
+  )
+  useEffect(() => {
+    let actif = true
+    listCaisses()
+      .then((items) => {
+        if (!actif) return
+        setCaisses(items)
+        setCaisseChoisie((prev) => prev || String(items.find((c) => c.is_default)?.id ?? items[0]?.id ?? ''))
+      })
+      .catch(() => {})
+    return () => {
+      actif = false
+    }
+  }, [])
   // Antidater un encaissement revient à en réécrire la chronologie. Le super
   // administrateur le peut sans limite ; le caissier, l'administrateur et le
   // rapporteur, sur banque seulement et
@@ -281,7 +313,7 @@ export default function EncaissementForm({
   const tauxChange = recetteSource?.devise === 'CDF'
     ? toNumber(recetteSource.taux_change_applique) || tauxChangeParametres
     : tauxChangeParametres
-  const verrouBanque = destinationLock?.canal === 'BANQUE' || recetteSource !== null
+  const verrouBanque = contextLocked || destinationLock?.canal === 'BANQUE' || recetteSource !== null
   useEffect(() => {
     if (!identifierId) {
       setRecetteSource(null)
@@ -568,7 +600,7 @@ export default function EncaissementForm({
   }
 
   useEffect(() => {
-    if (isCashClosed && formData.canal === 'CAISSE') {
+    if (!contextLocked && isCashClosed && formData.canal === 'CAISSE') {
       setFormData((prev) => ({
         ...prev,
         canal: 'BANQUE',
@@ -576,16 +608,16 @@ export default function EncaissementForm({
         reference: prev.reference || '',
       }))
     }
-  }, [isCashClosed, formData.canal])
+  }, [contextLocked, isCashClosed, formData.canal])
 
   // Une caisse fermée invalide un ancien verrou « Caisse ». Le formulaire suit
   // alors la règle métier existante (banque uniquement) et n'annonce jamais un
   // contexte qui ne pourrait pas être enregistré.
   useEffect(() => {
-    if (!isCashClosed || destinationLock?.canal !== 'CAISSE') return
+    if (contextLocked || !isCashClosed || destinationLock?.canal !== 'CAISSE') return
     removeDestinationLock(user)
     setDestinationLock(null)
-  }, [destinationLock?.canal, isCashClosed, user])
+  }, [contextLocked, destinationLock?.canal, isCashClosed, user])
 
   useEffect(() => {
     // À l'ouverture, le verrou bancaire est déjà dans formData alors que les
@@ -595,7 +627,10 @@ export default function EncaissementForm({
       setFilteredComptes([])
       return
     }
-    const devise = formData.devise_perception || 'USD'
+    const contextCompte = destinationContext?.compteBancaireId
+      ? comptesBancaires.find((compte) => String(compte.id) === destinationContext.compteBancaireId)
+      : null
+    const devise = (String(contextCompte?.devise || formData.devise_perception || 'USD').toUpperCase() === 'CDF' ? 'CDF' : 'USD') as 'USD' | 'CDF'
     const next = formData.canal === 'BANQUE'
       ? comptesBancaires.filter(
           (compte) =>
@@ -609,7 +644,9 @@ export default function EncaissementForm({
       const selectedStillAvailable = next.some((c) => String(c.id) === String(prev.compte_bancaire_id))
       // Plusieurs comptes éligibles : on impose un choix explicite, se tromper de
       // compte de dépôt ne se rattrape qu'au rapprochement. Un seul : rien à choisir.
-      const nextCompteId = formData.canal !== 'BANQUE'
+      const nextCompteId = contextLocked && destinationContext?.compteBancaireId
+        ? (selectedStillAvailable ? destinationContext.compteBancaireId : '')
+        : formData.canal !== 'BANQUE'
         ? ''
         : selectedStillAvailable
           ? prev.compte_bancaire_id
@@ -621,12 +658,23 @@ export default function EncaissementForm({
         : { ...prev, compte_bancaire_id: nextCompteId }
     })
   }, [
+    contextLocked,
+    destinationContext?.compteBancaireId,
     formData.devise_perception,
     formData.canal,
     formData.compte_bancaire_id,
     comptesBancaires,
     comptesBancairesLoading,
   ])
+
+  useEffect(() => {
+    if (!destinationContext?.compteBancaireId || comptesBancairesLoading) return
+    const compte = comptesBancaires.find((item) => String(item.id) === destinationContext.compteBancaireId)
+    const devise = String(compte?.devise || '').toUpperCase() === 'CDF' ? 'CDF' : 'USD'
+    if (devise && devise !== String(formData.devise_perception || '').toUpperCase()) {
+      setFormData((prev) => ({ ...prev, devise_perception: devise }))
+    }
+  }, [comptesBancaires, comptesBancairesLoading, destinationContext?.compteBancaireId, formData.devise_perception])
 
   // Si un compte verrouillé a été désactivé, supprimé ou a changé de devise,
   // le verrou est abandonné. Conserver seulement « Banque » dans ce cas serait
@@ -983,19 +1031,19 @@ export default function EncaissementForm({
   }
 
   const resetForm = () => {
-    const lockedBank = destinationLock?.canal === 'BANQUE'
-    const resetToBank = lockedBank || isCashClosed
+    const lockedBank = destinationContext?.canal === 'BANQUE' || destinationLock?.canal === 'BANQUE'
+    const resetToBank = lockedBank || (!destinationContext && isCashClosed)
     setFormData({
       type_client: 'expert_comptable',
       expert_comptable_id: '',
       client_nom: '',
       libelle: '',
       description: '',
-      devise_perception: lockedBank ? destinationLock.devise : 'USD',
+      devise_perception: (String(selectedCompte?.devise || (lockedBank ? destinationLock?.devise || 'USD' : 'USD')).toUpperCase() === 'CDF' ? 'CDF' : 'USD'),
       montant: '',
       montant_paye: '',
-      canal: resetToBank ? 'BANQUE' : 'CAISSE',
-      compte_bancaire_id: lockedBank ? (destinationLock.compteBancaireId || '') : '',
+      canal: destinationContext?.canal || (resetToBank ? 'BANQUE' : 'CAISSE'),
+      compte_bancaire_id: destinationContext?.compteBancaireId || (lockedBank ? destinationLock?.compteBancaireId || '' : ''),
       mode_paiement: resetToBank ? 'virement' : 'cash',
       reference: '',
       date_encaissement: format(new Date(), 'yyyy-MM-dd'),
@@ -1142,6 +1190,7 @@ export default function EncaissementForm({
         date_encaissement: formData.date_encaissement,
         canal: formData.canal,
         compte_bancaire_id: formData.compte_bancaire_id ? Number(formData.compte_bancaire_id) : null,
+        caisse_id: formData.canal === 'CAISSE' && caisseChoisie ? Number(caisseChoisie) : null,
         created_by: user?.id,
         articles: buildArticlePayload(),
         identification_source_id: recetteSource?.id ?? null,
@@ -1205,6 +1254,7 @@ export default function EncaissementForm({
         date_encaissement: formData.date_encaissement,
         canal: formData.canal,
         compte_bancaire_id: formData.compte_bancaire_id ? Number(formData.compte_bancaire_id) : null,
+        caisse_id: formData.canal === 'CAISSE' && caisseChoisie ? Number(caisseChoisie) : null,
         created_by: user?.id,
         articles: buildArticlePayload(true),
       })
@@ -1461,7 +1511,7 @@ export default function EncaissementForm({
         : 'Référence de paiement'
 
   const selectCanal = (nextCanal: 'CAISSE' | 'BANQUE') => {
-    if (destinationLock || recetteSource) return
+    if (contextLocked || destinationLock || recetteSource) return
     setFormData(prev => ({
       ...prev,
       canal: nextCanal,
@@ -1475,6 +1525,7 @@ export default function EncaissementForm({
   }
 
   const toggleDestinationLock = () => {
+    if (contextLocked) return
     if (destinationLock) {
       removeDestinationLock(user)
       setDestinationLock(null)
@@ -1507,19 +1558,23 @@ export default function EncaissementForm({
     setDestinationLock(nextLock)
   }
 
-  const destinationName = formData.canal === 'CAISSE'
-    ? 'CAISSE'
-    : selectedCompte
-      ? `BANQUE — ${selectedCompte.banque?.nom || 'Banque'} — ${selectedCompte.intitule} (${selectedCompte.devise})`
-      : comptesBancairesLoading && formData.compte_bancaire_id
-        ? 'BANQUE — chargement du compte…'
-        : 'BANQUE — compte à sélectionner'
+  const destinationName = contextLocked
+    ? `${formData.canal === 'CAISSE' ? 'CAISSE' : 'BANQUE'} — ${destinationContext?.label || 'destination sélectionnée'}`
+    : formData.canal === 'CAISSE'
+      ? 'CAISSE'
+      : selectedCompte
+        ? `BANQUE — ${selectedCompte.banque?.nom || 'Banque'} — ${selectedCompte.intitule} (${selectedCompte.devise})`
+        : comptesBancairesLoading && formData.compte_bancaire_id
+          ? 'BANQUE — chargement du compte…'
+          : 'BANQUE — compte à sélectionner'
 
-  const destinationMessage = formData.canal === 'CAISSE'
-    ? 'Vous êtes actuellement en mode CAISSE. Cet encaissement sera enregistré dans la caisse.'
-    : selectedCompte
-      ? `Vous êtes actuellement en mode BANQUE — ${selectedCompte.banque?.nom || 'Banque'} — ${selectedCompte.intitule} (${selectedCompte.devise}). Cet encaissement sera enregistré sur ce compte bancaire.`
-      : 'Vous êtes actuellement en mode BANQUE. Sélectionnez le compte bancaire sur lequel cet encaissement sera enregistré.'
+  const destinationMessage = contextLocked
+    ? `La destination est fixée par l’espace ${formData.canal === 'CAISSE' ? 'Caisse' : 'Banque'}. Les paiements mixtes pourront ensuite être répartis depuis la fiche de l’encaissement.`
+    : formData.canal === 'CAISSE'
+      ? 'Vous êtes actuellement en mode CAISSE. Cet encaissement sera enregistré dans la caisse.'
+      : selectedCompte
+        ? `Vous êtes actuellement en mode BANQUE — ${selectedCompte.banque?.nom || 'Banque'} — ${selectedCompte.intitule} (${selectedCompte.devise}). Cet encaissement sera enregistré sur ce compte bancaire.`
+        : 'Vous êtes actuellement en mode BANQUE. Sélectionnez le compte bancaire sur lequel cet encaissement sera enregistré.'
 
   const renderDestinationContext = () => recetteSource ? (
     <div className={`${styles.destinationContext} ${styles.destinationContextLocked}`} data-canal="banque">
@@ -1542,21 +1597,21 @@ export default function EncaissementForm({
     </div>
   ) : (
     <div
-      className={`${styles.destinationContext} ${destinationLock ? styles.destinationContextLocked : ''}`}
+      className={`${styles.destinationContext} ${destinationLock || contextLocked ? styles.destinationContextLocked : ''}`}
       data-canal={formData.canal.toLowerCase()}
     >
       <div className={styles.destinationContextCopy} role="status" aria-live="polite">
         <span className={styles.destinationContextEyebrow}>Destination de l’encaissement</span>
         <strong className={styles.destinationContextTitle}>
           {destinationName}
-          {destinationLock && <Lock size={16} aria-label="Mode verrouillé" />}
+          {(destinationLock || contextLocked) && <Lock size={16} aria-label="Mode verrouillé" />}
         </strong>
         <p>{destinationMessage}</p>
-        {destinationLock && (
+        {destinationLock && !contextLocked && (
           <small>Cette destination précise sera reprise pour les prochains encaissements de votre session.</small>
         )}
       </div>
-      <button
+      {!contextLocked && <button
         type="button"
         className={destinationLock ? styles.destinationUnlockBtn : styles.destinationLockBtn}
         onClick={toggleDestinationLock}
@@ -1572,11 +1627,11 @@ export default function EncaissementForm({
       >
         {destinationLock ? <Unlock size={16} /> : <Lock size={16} />}
         {destinationLock ? 'Déverrouiller' : 'Verrouiller ce mode'}
-      </button>
+      </button>}
     </div>
   )
 
-  const renderCanalControl = () => (
+  const renderCanalControl = () => contextLocked ? null : (
     <div className={styles.destinationControlStack}>
       <div className={styles.destinationControl}>
         <span id={`${formId}-canal-label`} className={styles.destinationControlLabel}>Encaisser sur</span>
@@ -1611,6 +1666,23 @@ export default function EncaissementForm({
         <small id={`${formId}-canal-warning`} className={styles.destinationWarning}>
           Caisse fermée : seule la banque est disponible.
         </small>
+      )}
+      {/* Plusieurs caisses : on dit laquelle reçoit l'argent. Une seule : rien à choisir. */}
+      {formData.canal === 'CAISSE' && caisses.length > 1 && (
+        <label className={styles.destinationControl}>
+          <span className={styles.destinationControlLabel}>Caisse</span>
+          <select
+            value={caisseChoisie}
+            onChange={(event) => setCaisseChoisie(event.target.value)}
+            aria-label="Caisse qui reçoit l'encaissement"
+          >
+            {caisses.map((caisse) => (
+              <option key={caisse.id} value={String(caisse.id)}>
+                {caisse.nom}{caisse.est_ouverte ? '' : ' (fermée)'}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
     </div>
   )
@@ -2610,11 +2682,11 @@ export default function EncaissementForm({
 
           <div className={styles.formActions}>
             <button type="button" onClick={onClose} className={styles.secondaryBtn} disabled={activeSubmitAction !== null}>Annuler</button>
-            <button type="button" onClick={handleCreateProforma} className={styles.secondaryBtn} disabled={activeSubmitAction !== null}>
+            <button type="button" onClick={handleCreateProforma} className={styles.secondaryBtn} disabled={activeSubmitAction !== null || (contextLocked && isCashClosed && formData.canal === 'CAISSE')}>
               {activeSubmitAction === 'proforma' ? 'Génération en cours…' : 'Générer la pro forma'}
             </button>
             <button type="button" onClick={resetForm} className={styles.secondaryBtn} disabled={activeSubmitAction !== null}>Réinitialiser</button>
-            <button type="submit" className={styles.primaryBtn} disabled={activeSubmitAction !== null}>
+            <button type="submit" className={styles.primaryBtn} disabled={activeSubmitAction !== null || (contextLocked && isCashClosed && formData.canal === 'CAISSE')}>
               {activeSubmitAction === 'submit' ? 'Enregistrement en cours…' : 'Enregistrer et valider'}
             </button>
           </div>

@@ -53,10 +53,13 @@ from app.models.organisation import Organisation
 from app.models.print_settings import PrintSettings
 from app.services.encaissement_flux import (
     condition_canal_note,
+    condition_caisse_note,
+    condition_compte_note,
     nature_versement,
     normaliser_canal,
     versements_numerotes,
 )
+from app.services.caisses import charger_caisse, filtre_caisse
 from app.services.entrees_caisse import list_entrees_internes_caisse, list_entrees_internes_banque
 from app.services.encaissement_ventilation import payes_par_article
 from app.services.tenant_identity import tenant_display_name
@@ -2253,6 +2256,8 @@ async def construire_classeur_encaissements(
     inclure_annulations: bool = False,
     seuil_bascule: int | None = None,
     canal: str | None = None,
+    compte_bancaire_id: int | None = None,
+    caisse_id: int | None = None,
 ) -> tuple[Workbook, str]:
     """Construit le classeur `encaissements` et rend `(classeur, nom de fichier)`.
 
@@ -2276,6 +2281,13 @@ async def construire_classeur_encaissements(
         canal_filtre = normaliser_canal(canal)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # Appelée en direct (tests, worker d'export), la route passe l'objet
+    # `Query` par défaut : il ne vaut pas un identifiant.
+    if not isinstance(compte_bancaire_id, int):
+        compte_bancaire_id = None
+    if not isinstance(caisse_id, int):
+        caisse_id = None
+    caisse_filtre = await charger_caisse(db, organisation_id, caisse_id, active=False) if caisse_id else None
     Encaisseur = aliased(User)
     query = (
         select(Encaissement, ExpertComptable, Encaisseur, Client)
@@ -2333,6 +2345,10 @@ async def construire_classeur_encaissements(
     if canal_filtre:
         # Même règle que la liste : les versements de la note, l'en-tête à défaut.
         filtres_note.append(condition_canal_note(canal_filtre))
+    if compte_bancaire_id:
+        filtres_note.append(condition_compte_note(compte_bancaire_id))
+    if caisse_filtre is not None:
+        filtres_note.append(condition_caisse_note(caisse_filtre))
     if mode_paiement:
         query = query.where(Encaissement.mode_paiement == mode_paiement)
     if deleted_filter == "active":
@@ -2425,6 +2441,12 @@ async def construire_classeur_encaissements(
             # Une note mixte entre par le filtre ; ses versements de l'autre
             # canal restent hors de cette feuille.
             versements_query = versements_query.where(v.c.canal == canal_filtre)
+        if compte_bancaire_id:
+            versements_query = versements_query.where(v.c.compte_bancaire_id == compte_bancaire_id)
+        if caisse_filtre is not None:
+            versements_query = versements_query.where(
+                v.c.canal == "CAISSE", filtre_caisse(v.c.caisse_id, caisse_filtre)
+            )
         versements_periode = (
             await db.execute(versements_query.order_by(v.c.date_flux.desc(), v.c.rang.desc()))
         ).all()
@@ -2922,6 +2944,8 @@ async def export_encaissements(
     est_proforma: bool | None = Query(default=False),
     operation_status: Annotated[str | None, Query(description="ACTIVE, ANNULEE, ALL")] = None,
     canal: Annotated[str | None, Query(description="CAISSE, BANQUE")] = None,
+    compte_bancaire_id: int | None = Query(default=None),
+    caisse_id: int | None = Query(default=None),
     avec_annulations: Annotated[
         bool, Query(description="Faux : actives seules, sans annulées ni supprimées")
     ] = True,
@@ -2955,6 +2979,8 @@ async def export_encaissements(
             "operation_status": operation_status,
             "inclure_annulations": inclure_annulations,
             "canal": canal,
+            "compte_bancaire_id": compte_bancaire_id,
+            "caisse_id": caisse_id,
     }
     try:
         wb, filename = await construire_classeur_encaissements(
@@ -2975,6 +3001,8 @@ async def export_encaissements(
             inclure_annulations=inclure_annulations,
             seuil_bascule=_seuil_bascule("encaissements"),
             canal=canal,
+            compte_bancaire_id=compte_bancaire_id,
+            caisse_id=caisse_id,
         )
     except BasculeAsynchroneRequise as bascule:
         return await _soumettre_export_asynchrone(
@@ -3001,6 +3029,9 @@ async def construire_classeur_sorties_fonds(
     numero: str | None = None,
     inclure_annulations: bool = False,
     seuil_bascule: int | None = None,
+    canal: str | None = None,
+    compte_bancaire_id: int | None = None,
+    caisse_id: int | None = None,
 ) -> tuple[Workbook, str]:
     """Construit le classeur `sorties-fonds` et rend `(classeur, nom de fichier)`.
 
@@ -3041,6 +3072,19 @@ async def construire_classeur_sorties_fonds(
 
     if type_sortie:
         query = query.where(SortieFonds.type_sortie == type_sortie)
+    try:
+        canal = normaliser_canal(canal)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not isinstance(compte_bancaire_id, int):
+        compte_bancaire_id = None
+    if canal:
+        query = query.where(SortieFonds.canal == canal)
+    if compte_bancaire_id:
+        query = query.where(SortieFonds.compte_bancaire_id == compte_bancaire_id)
+    if isinstance(caisse_id, int):
+        caisse_filtre = await charger_caisse(db, organisation_id, caisse_id, active=False)
+        query = query.where(SortieFonds.canal == "CAISSE", filtre_caisse(SortieFonds.caisse_id, caisse_filtre))
     if mode_paiement:
         mode = mode_paiement.strip().lower()
         if mode == MODE_TRANSFERT_INTERNE:
@@ -3589,6 +3633,9 @@ async def export_sorties_fonds(
     requisition_numero: str | None = Query(default=None),
     reference: str | None = Query(default=None),
     numero: str | None = Query(default=None, description="N° de sortie ou de retour, ou référence externe"),
+    canal: str | None = Query(default=None, description="CAISSE, BANQUE"),
+    compte_bancaire_id: int | None = Query(default=None),
+    caisse_id: int | None = Query(default=None),
     avec_annulations: Annotated[
         bool, Query(description="Faux : validées seules, sans les annulées")
     ] = True,
@@ -3612,6 +3659,9 @@ async def export_sorties_fonds(
             "requisition_numero": requisition_numero,
             "reference": reference,
             "numero": numero,
+            "canal": canal,
+            "compte_bancaire_id": compte_bancaire_id,
+            "caisse_id": caisse_id,
             "inclure_annulations": inclure_annulations,
     }
     try:
@@ -3628,6 +3678,9 @@ async def export_sorties_fonds(
             numero=numero,
             inclure_annulations=inclure_annulations,
             seuil_bascule=_seuil_bascule("sorties-fonds"),
+            canal=canal,
+            compte_bancaire_id=compte_bancaire_id,
+            caisse_id=caisse_id,
         )
     except BasculeAsynchroneRequise as bascule:
         return await _soumettre_export_asynchrone(

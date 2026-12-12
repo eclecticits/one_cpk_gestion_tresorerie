@@ -35,6 +35,14 @@ class OuvertureCaisse(Base):
         nullable=False,
         index=True,
     )
+    # Caisse touchée par l'opération (cf. `app.services.caisses`). Vide pour une
+    # opération purement bancaire.
+    caisse_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("caisse_centrale.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     reference_numero: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     date_ouverture: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     caissier_id: Mapped[uuid.UUID | None] = mapped_column(

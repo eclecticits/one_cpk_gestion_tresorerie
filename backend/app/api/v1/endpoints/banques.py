@@ -94,7 +94,7 @@ async def _ensure_account_unique(
     db: AsyncSession,
     *,
     tenant_id: int,
-    banque_id: int,
+    banque_id: int | None,
     devise: str,
     numero_compte: str,
     exclude_id: int | None = None,
@@ -111,6 +111,27 @@ async def _ensure_account_unique(
     dupe = await db.execute(stmt.limit(1))
     if dupe.first() is not None:
         raise HTTPException(status_code=409, detail="numero_compte déjà utilisé pour cette banque et cette devise")
+
+
+async def _ensure_cash_unique(
+    db: AsyncSession,
+    *,
+    tenant_id: int,
+    devise: str,
+    numero_compte: str,
+    exclude_id: int | None = None,
+) -> None:
+    query = select(CompteBancaire.id).where(
+        CompteBancaire.organisation_id == tenant_id,
+        CompteBancaire.account_type == "CASH",
+        CompteBancaire.devise == devise,
+        CompteBancaire.numero_compte == numero_compte,
+    )
+    if exclude_id is not None:
+        query = query.where(CompteBancaire.id != exclude_id)
+    dupe = await db.execute(query.limit(1))
+    if dupe.first() is not None:
+        raise HTTPException(status_code=409, detail="identifiant de caisse déjà utilisé pour cette devise")
 
 
 async def _ensure_rib_unique(
@@ -312,10 +333,20 @@ async def create_compte_bancaire(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> CompteBancaireOut:
-    if (payload.account_type or "BANK").upper() != "BANK":
+    account_type = (payload.account_type or "BANK").upper()
+    if account_type == "CASH":
+        # Une caisse n'est pas un compte : elle se crée dans Paramètres >
+        # Caisses (`POST /caisses`), avec ses soldes USD et CDF et sa session.
+        raise HTTPException(
+            status_code=400,
+            detail="Une caisse s'ajoute dans Paramètres > Caisses, pas comme compte bancaire.",
+        )
+    if account_type != "BANK":
         raise HTTPException(status_code=400, detail="account_type invalide")
-
-    await _ensure_banque_exists(db, banque_id=payload.banque_id, tenant_id=tenant_id)
+    if account_type == "BANK":
+        await _ensure_banque_exists(db, banque_id=payload.banque_id, tenant_id=tenant_id)
+    elif payload.banque_id is not None:
+        raise HTTPException(status_code=400, detail="Une caisse ne peut pas être rattachée à une banque")
 
     devise = (payload.devise or "USD").upper()
     if devise not in {"USD", "CDF"}:
@@ -328,16 +359,19 @@ async def create_compte_bancaire(
         raise HTTPException(status_code=400, detail="intitule requis")
 
     principal_changes: list[tuple[int, dict[str, object], dict[str, object]]] = []
-    if payload.is_principal:
+    if account_type == "BANK" and payload.is_principal:
         principal_changes.extend(await _set_unique_principal(db, tenant_id=tenant_id, compte_id=-1, devise=devise))
-    await _ensure_account_unique(
-        db,
-        tenant_id=tenant_id,
-        banque_id=payload.banque_id,
-        devise=devise,
-        numero_compte=numero,
-    )
-    await _ensure_rib_unique(db, tenant_id=tenant_id, rib=payload.rib)
+    if account_type == "BANK":
+        await _ensure_account_unique(
+            db,
+            tenant_id=tenant_id,
+            banque_id=payload.banque_id,
+            devise=devise,
+            numero_compte=numero,
+        )
+        await _ensure_rib_unique(db, tenant_id=tenant_id, rib=payload.rib)
+    else:
+        await _ensure_cash_unique(db, tenant_id=tenant_id, devise=devise, numero_compte=numero)
 
     solde_initial = payload.solde_initial
     compte = CompteBancaire(
@@ -355,10 +389,10 @@ async def create_compte_bancaire(
         solde_initial=solde_initial,
         solde_actuel=solde_initial,
         is_active=payload.is_active,
-        is_principal=payload.is_principal,
+        is_principal=payload.is_principal if account_type == "BANK" else False,
         agence_bancaire=payload.agence_bancaire,
         observations=payload.observations,
-        account_type="BANK",
+        account_type=account_type,
     )
     db.add(compte)
     await db.flush()
@@ -411,8 +445,7 @@ async def update_compte_bancaire(
     compte = res.scalar_one_or_none()
     if compte is None:
         raise HTTPException(status_code=404, detail="Compte bancaire introuvable")
-    if (compte.account_type or "").upper() == "CASH":
-        raise HTTPException(status_code=400, detail="Suppression impossible: compte caisse")
+    is_cash = (compte.account_type or "").upper() == "CASH"
 
     data = payload.model_dump(exclude_unset=True)
     if "solde_actuel" in data:
@@ -456,6 +489,8 @@ async def update_compte_bancaire(
     if "is_active" in data:
         compte.is_active = bool(data["is_active"])
     if "is_principal" in data:
+        if is_cash and bool(data["is_principal"]):
+            raise HTTPException(status_code=400, detail="Une caisse ne peut pas être un compte principal bancaire")
         if bool(data["is_principal"]):
             with db.no_autoflush:
                 principal_changes.extend(
@@ -476,19 +511,28 @@ async def update_compte_bancaire(
         raise HTTPException(status_code=400, detail="intitule requis")
     if not compte.numero_compte:
         raise HTTPException(status_code=400, detail="numero_compte requis")
-    if compte.banque_id is None:
+    if not is_cash and compte.banque_id is None:
         raise HTTPException(status_code=400, detail="banque_id requis")
     with db.no_autoflush:
-        await _ensure_account_unique(
-            db,
-            tenant_id=tenant_id,
-            banque_id=compte.banque_id,
-            devise=compte.devise,
-            numero_compte=compte.numero_compte,
-            exclude_id=compte.id,
-        )
-        await _ensure_rib_unique(db, tenant_id=tenant_id, rib=compte.rib, exclude_id=compte.id)
-        if compte.is_principal:
+        if is_cash:
+            await _ensure_cash_unique(
+                db,
+                tenant_id=tenant_id,
+                devise=compte.devise,
+                numero_compte=compte.numero_compte,
+                exclude_id=compte.id,
+            )
+        else:
+            await _ensure_account_unique(
+                db,
+                tenant_id=tenant_id,
+                banque_id=compte.banque_id,
+                devise=compte.devise,
+                numero_compte=compte.numero_compte,
+                exclude_id=compte.id,
+            )
+            await _ensure_rib_unique(db, tenant_id=tenant_id, rib=compte.rib, exclude_id=compte.id)
+        if compte.is_principal and not is_cash:
             principal_changes.extend(
                 await _set_unique_principal(db, tenant_id=tenant_id, compte_id=compte.id, devise=compte.devise)
             )

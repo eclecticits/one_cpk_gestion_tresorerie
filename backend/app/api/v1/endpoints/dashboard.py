@@ -349,17 +349,21 @@ async def stats(
     # RECALCULE pas ici à partir de enc_all - sorties_all : cette ancienne
     # formule oubliait les approvisionnements et, pour « tous canaux »,
     # double-comptait les mouvements bancaires (déjà dans bank_current).
+    # Plusieurs caisses : le solde caisse est leur somme.
     try:
-        caisse_bal_res = await db.execute(
-            select(CaisseCentrale).where(CaisseCentrale.organisation_id == org_id).limit(1)
-        )
-        caisse_bal = caisse_bal_res.scalar_one_or_none()
+        caisse_bal = (
+            await db.execute(
+                select(
+                    func.count(CaisseCentrale.id),
+                    func.coalesce(func.sum(CaisseCentrale.solde_usd), 0),
+                    func.coalesce(func.sum(CaisseCentrale.solde_cdf), 0),
+                ).where(CaisseCentrale.organisation_id == org_id)
+            )
+        ).one()
     except Exception:
         caisse_bal = None
-    if caisse_bal is not None:
-        caisse_solde = Decimal(
-            (caisse_bal.solde_cdf if devise_value == "CDF" else caisse_bal.solde_usd) or 0
-        )
+    if caisse_bal is not None and caisse_bal[0]:
+        caisse_solde = Decimal((caisse_bal[2] if devise_value == "CDF" else caisse_bal[1]) or 0)
     else:
         # Repli : reconstruction à partir des mouvements de caisse uniquement.
         caisse_solde = cash_initial + (enc_all_v - sorties_all_v)

@@ -37,6 +37,7 @@ from app.schemas.ordre_decaissement import (
 )
 from app.services import beneficiaires as beneficiaires_service
 from app.services.audit_service import get_request_ip, log_action
+from app.services.caisses import charger_caisse
 from app.services.budget_execution import bornes_periode
 from app.services.document_sequences import generate_document_number
 from app.services.projets_activites import resoudre_projet_activite
@@ -48,6 +49,21 @@ from app.services.reglement import (
     normaliser_mode,
     resoudre_compte_bancaire,
 )
+
+
+async def _caisse_de_l_ordre(
+    db: AsyncSession, tenant_id: int, canal: str | None, caisse_id: int | None
+) -> int | None:
+    """La caisse désignée par l'ordre, pour un volet en espèces seulement.
+
+    Désignée, elle s'impose au paiement comme le compte bancaire d'un volet
+    bancaire : la caisse exécute, elle ne choisit pas d'où l'argent sort.
+    Elle doit exister et ne pas être retirée ; être ouverte n'est exigé qu'au
+    paiement.
+    """
+    if (canal or "").upper() != "CAISSE" or not isinstance(caisse_id, int):
+        return None
+    return (await charger_caisse(db, tenant_id, caisse_id)).id
 
 router = APIRouter()
 
@@ -550,6 +566,7 @@ def _ordre_out(
         "mode_paiement": ordre.mode_paiement,
         "canal": ordre.canal,
         "compte_bancaire_id": ordre.compte_bancaire_id,
+        "caisse_id": getattr(ordre, "caisse_id", None),
         "statut": ordre.statut,
         "autorise_par": str(ordre.autorise_par) if ordre.autorise_par else None,
         "autorise_le": ordre.autorise_le,
@@ -732,6 +749,7 @@ async def create_ordre_decaissement(
             mode_paiement=mode_direct,
             canal=canal_direct,
             compte_bancaire_id=compte_direct,
+            caisse_id=await _caisse_de_l_ordre(db, tenant_id, canal_direct, payload.caisse_id),
             statut="AUTORISE",
             autorise_par=user.id,
             autorise_le=_utcnow(),
@@ -984,6 +1002,7 @@ async def create_ordre_decaissement(
         mode_paiement=mode_ordre,
         canal=canal_ordre,
         compte_bancaire_id=compte_ordre,
+        caisse_id=await _caisse_de_l_ordre(db, tenant_id, canal_ordre, payload.caisse_id),
         statut="AUTORISE",
         autorise_par=user.id,
         autorise_le=_utcnow(),
@@ -1268,6 +1287,7 @@ async def update_ordre_decaissement(
     ordre.mode_paiement = mode_direct
     ordre.canal = canal_direct
     ordre.compte_bancaire_id = compte_direct
+    ordre.caisse_id = await _caisse_de_l_ordre(db, tenant_id, canal_direct, payload.caisse_id)
     _appliquer_a_valoir(ordre, payload)
     beneficiaires_service.appliquer(
         ordre,

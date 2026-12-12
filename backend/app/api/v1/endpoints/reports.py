@@ -17,6 +17,7 @@ from app.services.encaissement_flux import (
     versements_numerotes,
 )
 from app.services import recherche_numero
+from app.services.caisses import charger_caisse, filtre_caisse
 from app.services.report_cache import report_summary_cache_key
 from app.core.config import settings
 from app.db.session import get_db
@@ -1355,6 +1356,8 @@ async def versements(
     date_fin: str | None = None,
     canal: str | None = None,
     devise: str | None = None,
+    compte_bancaire_id: int | None = None,
+    caisse_id: int | None = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     tenant_id: int = Depends(get_current_tenant_id),
@@ -1391,6 +1394,12 @@ async def versements(
     ]
     if canal_value:
         conditions.append(v.c.canal == canal_value)
+    if isinstance(compte_bancaire_id, int):
+        conditions.append(v.c.compte_bancaire_id == compte_bancaire_id)
+    if isinstance(caisse_id, int):
+        caisse_filtre = await charger_caisse(db, tenant_id, caisse_id, active=False)
+        conditions.append(v.c.canal == "CAISSE")
+        conditions.append(filtre_caisse(v.c.caisse_id, caisse_filtre))
     if devise_value:
         conditions.append(v.c.devise == devise_value)
     if date_start:
@@ -1706,6 +1715,7 @@ async def journal_tresorerie(
     compte_bancaire_id: int | None = None,
     date_debut: str | None = None,
     date_fin: str | None = None,
+    caisse_id: int | None = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     tenant_id: int = Depends(get_current_tenant_id),
@@ -1718,6 +1728,16 @@ async def journal_tresorerie(
         raise HTTPException(status_code=400, detail="devise invalide")
     if canal == "BANQUE" and not compte_bancaire_id:
         raise HTTPException(status_code=400, detail="compte_bancaire_id requis pour BANQUE")
+    if not isinstance(caisse_id, int):
+        caisse_id = None
+    # Le journal de caisse est celui d'UNE caisse : celle demandée, la caisse
+    # par défaut sinon. Chaque caisse a ses clôtures, donc son solde de départ.
+    caisse_journal = (
+        await charger_caisse(db, tenant_id, caisse_id, active=False) if canal == "CAISSE" else None
+    )
+
+    def filtre_caisse_journal(colonne):
+        return filtre_caisse(colonne, caisse_journal) if caisse_journal is not None else true()
 
     start_dt = _parse_datetime_value(date_debut)
     end_dt = _parse_datetime_value(date_fin, end_of_day=True)
@@ -1759,10 +1779,16 @@ async def journal_tresorerie(
             if (compte.devise or "").upper() != devise:
                 raise HTTPException(status_code=400, detail="devise incompatible avec le compte bancaire")
             compte_label = compte.intitule
+        else:
+            compte_label = caisse_journal.nom
         if start_dt:
             last_res = await db.execute(
                 select(ClotureCaisse)
-                .where(ClotureCaisse.date_cloture < start_dt, ClotureCaisse.organisation_id == tenant_id)
+                .where(
+                    ClotureCaisse.date_cloture < start_dt,
+                    ClotureCaisse.organisation_id == tenant_id,
+                    filtre_caisse_journal(ClotureCaisse.caisse_id),
+                )
                 .order_by(ClotureCaisse.date_cloture.desc())
                 .limit(1)
             )
@@ -1781,6 +1807,8 @@ async def journal_tresorerie(
 
     def _flux_du_compte(query):
         query = query.where(flux.c.canal == canal, flux.c.devise == devise)
+        if canal == "CAISSE":
+            query = query.where(filtre_caisse_journal(flux.c.caisse_id))
         if compte_bancaire_id:
             query = query.where(flux.c.compte_bancaire_id == compte_bancaire_id)
         return query
@@ -1803,6 +1831,8 @@ async def journal_tresorerie(
             SortieFonds.devise == devise,
             SortieFonds.organisation_id == tenant_id,
         )
+        if canal == "CAISSE":
+            query = query.where(filtre_caisse_journal(SortieFonds.caisse_id))
         if compte_bancaire_id:
             query = query.where(SortieFonds.compte_bancaire_id == compte_bancaire_id)
         if base_date:
@@ -1827,14 +1857,14 @@ async def journal_tresorerie(
                 TransfertInterne.destination_type == canal,
                 (TransfertInterne.destination_id == compte_bancaire_id)
                 if canal == "BANQUE"
-                else TransfertInterne.destination_id.is_(None),
+                else filtre_caisse_journal(TransfertInterne.destination_id),
             )
         else:
             query = query.where(
                 TransfertInterne.source_type == canal,
                 (TransfertInterne.source_id == compte_bancaire_id)
                 if canal == "BANQUE"
-                else TransfertInterne.source_id.is_(None),
+                else filtre_caisse_journal(TransfertInterne.source_id),
             )
         if base_date:
             query = query.where(TransfertInterne.date_transfert >= base_date)
@@ -1859,6 +1889,7 @@ async def journal_tresorerie(
             SortieFonds.type_sortie == "approvisionnement_caisse",
             SortieFonds.devise == devise,
             SortieFonds.organisation_id == tenant_id,
+            filtre_caisse_journal(SortieFonds.caisse_id),
         )
         if base_date:
             query = query.where(_sortie_ts >= base_date)
@@ -1897,6 +1928,8 @@ async def journal_tresorerie(
             RetourCaisse.canal == canal,
             RetourCaisse.devise == devise,
         )
+        if canal == "CAISSE":
+            query = query.where(filtre_caisse_journal(RetourCaisse.caisse_id))
         if compte_bancaire_id:
             query = query.where(RetourCaisse.compte_bancaire_id == compte_bancaire_id)
         if base_date:
@@ -1960,6 +1993,8 @@ async def journal_tresorerie(
             v.c.devise == devise,
         )
     )
+    if canal == "CAISSE":
+        enc_query = enc_query.where(filtre_caisse_journal(v.c.caisse_id))
     if compte_bancaire_id:
         enc_query = enc_query.where(v.c.compte_bancaire_id == compte_bancaire_id)
     if start_dt:
@@ -2045,6 +2080,8 @@ async def journal_tresorerie(
         SortieFonds.devise == devise,
         SortieFonds.organisation_id == tenant_id,
     )
+    if canal == "CAISSE":
+        sortie_query = sortie_query.where(filtre_caisse_journal(SortieFonds.caisse_id))
     if compte_bancaire_id:
         sortie_query = sortie_query.where(SortieFonds.compte_bancaire_id == compte_bancaire_id)
     if start_dt:
@@ -2198,6 +2235,7 @@ async def journal_tresorerie(
             SortieFonds.type_sortie == "approvisionnement_caisse",
             SortieFonds.devise == devise,
             SortieFonds.organisation_id == tenant_id,
+            filtre_caisse_journal(SortieFonds.caisse_id),
         )
         if start_dt:
             appro_query = appro_query.where(_sortie_ts >= start_dt)
@@ -2288,10 +2326,15 @@ async def journal_tresorerie(
             | (TransfertInterne.destination_type == canal)
         ),
     )
+    if canal == "CAISSE":
+        transfert_query = transfert_query.where(
+            ((TransfertInterne.source_type == "CAISSE") & filtre_caisse_journal(TransfertInterne.source_id))
+            | ((TransfertInterne.destination_type == "CAISSE") & filtre_caisse_journal(TransfertInterne.destination_id))
+        )
     if canal == "BANQUE":
         transfert_query = transfert_query.where(
-            (TransfertInterne.source_id == compte_bancaire_id)
-            | (TransfertInterne.destination_id == compte_bancaire_id)
+            ((TransfertInterne.source_type == "BANQUE") & (TransfertInterne.source_id == compte_bancaire_id))
+            | ((TransfertInterne.destination_type == "BANQUE") & (TransfertInterne.destination_id == compte_bancaire_id))
         )
     if True:
         if start_dt:
@@ -2304,8 +2347,11 @@ async def journal_tresorerie(
                 is_source = src_type == canal and src_id == compte_bancaire_id
                 is_dest = dst_type == canal and dst_id == compte_bancaire_id
             else:
-                is_source = src_type == canal
-                is_dest = dst_type == canal
+                # Caisse → caisse : seule la jambe de CETTE caisse compte ici.
+                ma_caisse = caisse_journal.id if caisse_journal is not None else None
+                defaut = caisse_journal is not None and caisse_journal.is_default
+                is_source = src_type == canal and (src_id == ma_caisse or (src_id is None and defaut))
+                is_dest = dst_type == canal and (dst_id == ma_caisse or (dst_id is None and defaut))
             if is_source:
                 mouvements.append(_preciser(
                     {

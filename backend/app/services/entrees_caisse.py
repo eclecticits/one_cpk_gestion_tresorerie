@@ -38,15 +38,17 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models.banque import Banque
+from app.models.caisse_centrale import CaisseCentrale
 from app.models.compte_bancaire import CompteBancaire
 from app.models.sortie_fonds import SortieFonds
 from app.models.transfert_interne import TransfertInterne
 from app.models.user import User
+from app.services.caisses import filtre_caisse
 
 # `created_by` n'est pas une clé étrangère déclarée : la jointure est explicite.
 Auteur = aliased(User)
@@ -60,6 +62,10 @@ CompteSource = aliased(CompteBancaire)
 BanqueSource = aliased(Banque)
 CompteDestination = aliased(CompteBancaire)
 BanqueDestination = aliased(Banque)
+# La caisse d'une jambe CAISSE : son nom, pour qu'avec plusieurs caisses on
+# sache laquelle a reçu ou versé (la provenance, elle, reste inchangée).
+CaisseSource = aliased(CaisseCentrale)
+CaisseDestination = aliased(CaisseCentrale)
 
 
 def sortie_timestamp():
@@ -119,12 +125,29 @@ def _requete_transferts(tenant_id: int):
             CompteSource, BanqueSource,
             CompteDestination, BanqueDestination,
             Executant,
+            CaisseSource.nom, CaisseDestination.nom,
         )
-        .outerjoin(CompteSource, TransfertInterne.source_id == CompteSource.id)
+        # Une jambe CAISSE porte l'id d'une caisse, pas d'un compte : ne la
+        # joindre aux comptes bancaires que si elle est BANQUE.
+        .outerjoin(
+            CompteSource,
+            and_(TransfertInterne.source_type == "BANQUE", TransfertInterne.source_id == CompteSource.id),
+        )
         .outerjoin(BanqueSource, CompteSource.banque_id == BanqueSource.id)
-        .outerjoin(CompteDestination, TransfertInterne.destination_id == CompteDestination.id)
+        .outerjoin(
+            CompteDestination,
+            and_(TransfertInterne.destination_type == "BANQUE", TransfertInterne.destination_id == CompteDestination.id),
+        )
         .outerjoin(BanqueDestination, CompteDestination.banque_id == BanqueDestination.id)
         .outerjoin(Executant, TransfertInterne.execute_par == Executant.id)
+        .outerjoin(
+            CaisseSource,
+            and_(TransfertInterne.source_type == "CAISSE", TransfertInterne.source_id == CaisseSource.id),
+        )
+        .outerjoin(
+            CaisseDestination,
+            and_(TransfertInterne.destination_type == "CAISSE", TransfertInterne.destination_id == CaisseDestination.id),
+        )
         .where(TransfertInterne.organisation_id == tenant_id)
         .order_by(TransfertInterne.date_transfert.desc())
     )
@@ -164,11 +187,18 @@ def _ligne_transfert(ligne_sql, *, cle_contrepartie: str) -> dict:
     bancaire, celui qui **envoie** pour une entrée en caisse — dans les deux
     cas, celui que l'écran a besoin de montrer.
     """
-    transfert, compte_source, banque_source, compte_dest, banque_dest, executant = ligne_sql
+    (
+        transfert, compte_source, banque_source, compte_dest, banque_dest, executant,
+        caisse_source_nom, caisse_destination_nom,
+    ) = ligne_sql
     if cle_contrepartie == "destination":
         compte, banque = compte_dest, banque_dest
+        # Entrée bancaire : la caisse est celle qui a versé, s'il y en a une.
+        caisse_nom = caisse_source_nom
     else:
         compte, banque = compte_source, banque_source
+        # Entrée en caisse : la caisse est celle qui a reçu.
+        caisse_nom = caisse_destination_nom
     contrepartie = _libelle_compte(banque, compte)
     provenance = (
         "Caisse centrale"
@@ -206,6 +236,7 @@ def _ligne_transfert(ligne_sql, *, cle_contrepartie: str) -> dict:
             getattr(executant, "email", None),
         ),
         "type_operation": "TRANSFERT_INTERNE",
+        "caisse": caisse_nom,
         "sens": "ENTREE",
     }
 
@@ -229,8 +260,11 @@ def _requete_sorties(tenant_id: int, type_sortie: str):
             Auteur.prenom,
             Auteur.nom,
             Auteur.email,
+            CaisseCentrale.nom,
         )
         .outerjoin(CompteBancaire, SortieFonds.compte_bancaire_id == CompteBancaire.id)
+        # Versement : la caisse qui a versé ; approvisionnement : celle qui reçoit.
+        .outerjoin(CaisseCentrale, SortieFonds.caisse_id == CaisseCentrale.id)
         .outerjoin(Banque, CompteBancaire.banque_id == Banque.id)
         .outerjoin(Auteur, SortieFonds.created_by == Auteur.id)
         .where(
@@ -259,6 +293,7 @@ def _ligne_sortie(row, *, libelle_defaut: str, cle_contrepartie: str, defaut: st
         auteur_prenom,
         auteur_nom,
         auteur_email,
+        caisse_nom,
     ) = row
     contrepartie = " - ".join(part for part in (banque_nom, compte_intitule) if part)
     return {
@@ -281,6 +316,7 @@ def _ligne_sortie(row, *, libelle_defaut: str, cle_contrepartie: str, defaut: st
         "compte_numero": compte_numero or "",
         "auteur": _nom_personne(auteur_prenom, auteur_nom, auteur_email),
         "type_operation": type_operation,
+        "caisse": caisse_nom,
         "sens": "ENTREE",
     }
 
@@ -294,8 +330,12 @@ async def list_entrees_internes_caisse(
     devise: str | None = None,
     strict_debut: bool = False,
     limit: int | None = None,
+    caisse: CaisseCentrale | None = None,
 ) -> list[dict]:
     """Argent qui entre en caisse sans être une recette client.
+
+    `caisse` borne à une caisse précise (clôture d'une caisse) ; absente, toutes
+    les caisses de l'organisation.
 
     Les deux sources réunies : approvisionnements banque → caisse de
     `sorties_fonds`, et transferts du moteur dédié dont la destination est la
@@ -308,6 +348,8 @@ async def list_entrees_internes_caisse(
     """
     query = _requete_sorties(tenant_id, "approvisionnement_caisse")
     ts = sortie_timestamp()
+    if caisse is not None:
+        query = query.where(filtre_caisse(SortieFonds.caisse_id, caisse))
     if devise:
         query = query.where(SortieFonds.devise == devise.upper())
     if date_debut is not None:
@@ -328,8 +370,11 @@ async def list_entrees_internes_caisse(
         for row in (await db.execute(query)).all()
     ]
 
+    transferts_caisse = _requete_transferts(tenant_id).where(TransfertInterne.destination_type == "CAISSE")
+    if caisse is not None:
+        transferts_caisse = transferts_caisse.where(filtre_caisse(TransfertInterne.destination_id, caisse))
     transferts_query = _borner_transferts(
-        _requete_transferts(tenant_id).where(TransfertInterne.destination_type == "CAISSE"),
+        transferts_caisse,
         date_debut=date_debut,
         date_fin=date_fin,
         devise=devise,
@@ -351,8 +396,11 @@ async def list_entrees_internes_banque(
     date_fin: datetime | None = None,
     devise: str | None = None,
     limit: int | None = None,
+    compte_bancaire_id: int | None = None,
 ) -> list[dict]:
     """Argent qui entre sur un compte bancaire sans être une recette client.
+
+    `compte_bancaire_id` borne à un compte (espace Banque) ; absent, tous.
 
     Les deux sources réunies : versements caisse → banque de `sorties_fonds`,
     et transferts du moteur dédié dont la destination est un compte bancaire —
@@ -360,6 +408,8 @@ async def list_entrees_internes_banque(
     """
     query = _requete_sorties(tenant_id, "versement_banque")
     ts = sortie_timestamp()
+    if compte_bancaire_id is not None:
+        query = query.where(SortieFonds.compte_bancaire_id == compte_bancaire_id)
     if devise:
         query = query.where(SortieFonds.devise == devise.upper())
     if date_debut is not None:
@@ -380,8 +430,11 @@ async def list_entrees_internes_banque(
         for row in (await db.execute(query)).all()
     ]
 
+    transferts_banque = _requete_transferts(tenant_id).where(TransfertInterne.destination_type == "BANQUE")
+    if compte_bancaire_id is not None:
+        transferts_banque = transferts_banque.where(TransfertInterne.destination_id == compte_bancaire_id)
     transferts_query = _borner_transferts(
-        _requete_transferts(tenant_id).where(TransfertInterne.destination_type == "BANQUE"),
+        transferts_banque,
         date_debut=date_debut,
         date_fin=date_fin,
         devise=devise,

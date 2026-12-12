@@ -37,11 +37,19 @@ export type EntreeCaisseLigne = {
   devise: 'USD' | 'CDF'
   mode_paiement?: string | null
   source: string
+  /** Entrée bancaire : le compte qui reçoit. */
+  destination?: string
+  /** D'où vient l'argent (« Caisse », « Banque - Compte »…). */
+  provenance?: string
+  /** La caisse concernée : celle qui reçoit, ou celle qui a versé à la banque. */
+  caisse?: string | null
   type_operation: string
   sens: 'ENTREE'
 }
 
 export type ClotureCreate = {
+  /** Caisse clôturée ; absente = la caisse par défaut. */
+  caisse_id?: number | null
   solde_physique_usd: number | string
   solde_physique_cdf: number | string
   billetage_usd?: Record<string, number>
@@ -123,8 +131,10 @@ export type ClotureOut = {
   statut: string
 }
 
-export async function getClotureBalance(): Promise<ClotureBalance> {
-  return apiRequest('GET', '/clotures/balance-check')
+export async function getClotureBalance(caisseId?: number | null): Promise<ClotureBalance> {
+  return apiRequest('GET', '/clotures/balance-check', {
+    params: caisseId ? { caisse_id: caisseId } : undefined,
+  })
 }
 
 export async function createCloture(payload: ClotureCreate): Promise<ClotureOut> {
@@ -169,8 +179,10 @@ export async function getCloturePdfData(id: number): Promise<CloturePdfData> {
   return apiRequest('GET', `/clotures/${id}/pdf-data`)
 }
 
-export async function listClotures(limit = 50, offset = 0): Promise<ClotureOut[]> {
-  return apiRequest('GET', '/clotures', { params: { limit, offset } })
+export async function listClotures(limit = 50, offset = 0, caisseId?: number | null): Promise<ClotureOut[]> {
+  return apiRequest('GET', '/clotures', {
+    params: caisseId ? { limit, offset, caisse_id: caisseId } : { limit, offset },
+  })
 }
 
 export async function getLastCloture(): Promise<ClotureOut | null> {
@@ -182,6 +194,7 @@ export type ClotureListFilters = {
   date_debut?: string
   date_fin?: string
   caissier_id?: string
+  caisse_id?: number
   limit?: number
   offset?: number
 }

@@ -116,6 +116,7 @@ async def create_payment(
         user_id=user.id,
         canal=payload.canal,
         compte_bancaire_id=payload.compte_bancaire_id,
+        caisse_id=payload.caisse_id,
         ip_address=get_request_ip(request),
         ventilation=(
             {ligne.article_id: ligne.montant for ligne in payload.ventilation} if payload.ventilation else None

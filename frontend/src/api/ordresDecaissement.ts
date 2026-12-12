@@ -130,6 +130,8 @@ export async function createOrdreDecaissement(input: {
    */
   mode_paiement?: string | null
   compte_bancaire_id?: number | null
+  /** Caisse qui paiera un volet en espèces ; absente = au choix du guichet. */
+  caisse_id?: number | null
 }): Promise<OrdreDecaissement> {
   return apiRequest('POST', '/ordres-decaissement', input)
 }
@@ -164,6 +166,7 @@ export async function updateOrdreDecaissement(
     notes_a_valoir?: string | null
     mode_paiement?: string | null
     compte_bancaire_id?: number | null
+    caisse_id?: number | null
   }
 ): Promise<OrdreDecaissement> {
   return apiRequest('PUT', `/ordres-decaissement/${ordreId}`, input)

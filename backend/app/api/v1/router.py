@@ -9,6 +9,7 @@ from app.api.v1.endpoints import (
     audit_logs,
     auth,
     banques,
+    caisses,
     encaissement_tarifs,
     projets_activites,
     budget,
@@ -182,6 +183,7 @@ api_router.include_router(reports.router, prefix="/reports", tags=["reports"], d
 api_router.include_router(envoi_rapports.router, prefix="/rapports-envoi", tags=["reports"], dependencies=[Depends(has_permission("rapports"))])
 api_router.include_router(reconciliation.router, prefix="/reconciliation", tags=["reconciliation"], dependencies=[Depends(has_any_permission(["encaissements", "sorties_fonds"]))])
 api_router.include_router(treasury.router, prefix="/tresorerie", tags=["tresorerie"])
+api_router.include_router(caisses.router, prefix="/caisses", tags=["caisses"])
 api_router.include_router(denominations.router, prefix="/denominations", tags=["denominations"], dependencies=[Depends(has_permission("denominations"))])
 api_router.include_router(services.router, prefix="/services", tags=["services"])
 api_router.include_router(hr_attendance_agent.router, prefix="/hr", tags=["hr-attendance-agent"])

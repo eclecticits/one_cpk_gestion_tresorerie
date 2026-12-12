@@ -22,7 +22,7 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from openpyxl import load_workbook
 from openpyxl.utils.datetime import from_excel
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.compte_bancaire import CompteBancaire
@@ -506,8 +506,11 @@ async def _candidats(
                 TransfertInterne.date_transfert >= debut,
                 TransfertInterne.date_transfert < fin,
                 or_(
-                    TransfertInterne.source_id == compte_bancaire_id,
-                    TransfertInterne.destination_id == compte_bancaire_id,
+                    and_(TransfertInterne.source_type == "BANQUE", TransfertInterne.source_id == compte_bancaire_id),
+                    and_(
+                        TransfertInterne.destination_type == "BANQUE",
+                        TransfertInterne.destination_id == compte_bancaire_id,
+                    ),
                 ),
             )
         )

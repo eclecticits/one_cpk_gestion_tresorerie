@@ -82,6 +82,15 @@ interface NavItem {
 const TREASURY_NAV: NavItem[] = [
   { path: '/', label: 'Tableau de bord', permission: 'dashboard', icon: <LayoutDashboard size={18} /> },
   {
+    label: 'Trésorerie',
+    permission: ['encaissements', 'sorties_fonds'],
+    icon: <Wallet size={18} />,
+    subItems: [
+      { path: '/tresorerie/caisse', label: 'Caisse', permission: ['encaissements', 'sorties_fonds'], icon: <Wallet size={16} />, matchPathPrefixes: ['/tresorerie/caisse'] },
+      { path: '/tresorerie/banque', label: 'Banque', permission: ['encaissements', 'sorties_fonds'], icon: <Landmark size={16} />, matchPathPrefixes: ['/tresorerie/banque'] },
+    ],
+  },
+  {
     label: 'Encaissements',
     permission: 'encaissements',
     icon: <CircleDollarSign size={18} />,

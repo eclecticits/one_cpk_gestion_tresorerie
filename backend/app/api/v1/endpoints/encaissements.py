@@ -11,7 +11,6 @@ from typing import Any
 import logging
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, status, Request, UploadFile
 from sqlalchemy import String, and_, case, cast, func, or_, select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -27,7 +26,6 @@ from app.domain.notes_debit import CATEGORIES, normaliser_categorie
 from app.models.budget import BudgetPoste
 from app.models.client import Client
 from app.models.cloture_caisse import ClotureCaisse
-from app.models.caisse_centrale import CaisseCentrale
 from app.models.encaissement import Encaissement, EncaissementArticle
 from app.models.encaissement_piece_jointe import EncaissementPieceJointe
 from app.models.fonds_tiers_operation import FondsTiersOperation
@@ -49,8 +47,9 @@ from app.modules.comptabilite.services.integration_mode import is_accounting_aut
 from app.schemas.client import TYPES_CLIENT, TYPES_CLIENT_AVEC_SEXE, TYPES_CLIENT_EXPERT
 from app.schemas.payment import AffecterBudgetPayload, EncaissementCancelPayload, EncaissementCreate, EncaissementResponse, EncaissementsListResponse, ProformaConversion
 from app.services.document_sequences import generate_document_number
-from app.services.entrees_caisse import list_entrees_internes_caisse
-from app.services.encaissement_flux import condition_canal_note, normaliser_canal
+from app.services.caisses import charger_caisse, mouvementer, solde as solde_caisse
+from app.services.entrees_caisse import list_entrees_internes_banque, list_entrees_internes_caisse
+from app.services.encaissement_flux import condition_caisse_note, condition_canal_note, condition_compte_note, normaliser_canal
 from app.services.report_cache import invalidate_report_summary_cache
 from app.services.recherche_documents import condition_numero
 from app.services.service_access import get_user_service_ids, has_module_menu_access
@@ -1033,20 +1032,6 @@ def _add_encaissement_articles(
     return crees
 
 
-async def _get_or_create_caisse(db: AsyncSession, tenant_id: int) -> CaisseCentrale:
-    res = await db.execute(select(CaisseCentrale).where(CaisseCentrale.organisation_id == tenant_id).limit(1))
-    caisse = res.scalar_one_or_none()
-    if caisse is None:
-        await db.execute(
-            pg_insert(CaisseCentrale)
-            .values(organisation_id=tenant_id, solde_usd=0, solde_cdf=0)
-            .on_conflict_do_nothing(index_elements=["organisation_id"])
-        )
-        res = await db.execute(select(CaisseCentrale).where(CaisseCentrale.organisation_id == tenant_id).limit(1))
-        caisse = res.scalar_one()
-    return caisse
-
-
 async def _resolve_service(service_id: int, db: AsyncSession) -> Service:
     res = await db.execute(select(Service).where(Service.id == service_id, Service.is_active.is_(True)))
     service = res.scalar_one_or_none()
@@ -1594,11 +1579,14 @@ async def list_entrees_caisse(
     date_fin: str | None = Query(default=None),
     devise: str | None = Query(default=None, description="USD ou CDF"),
     limit: int = Query(default=200, ge=1, le=1000),
+    caisse_id: int | None = Query(default=None, description="Une caisse précise ; absente, toutes"),
     tenant_id: int = Depends(get_current_tenant_id),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """Entrées de caisse qui ne passent pas par une note de débit.
+
+    `caisse_id` : l'espace d'une caisse ne montre que ce qu'elle a reçu.
 
     Les approvisionnements banque → caisse du chemin historique, et les
     transferts du moteur dédié dont la destination est la caisse. Les premiers
@@ -1609,6 +1597,7 @@ async def list_entrees_caisse(
     """
     if devise and devise.upper() not in {"USD", "CDF"}:
         raise HTTPException(status_code=400, detail="devise invalide")
+    caisse = await charger_caisse(db, tenant_id, caisse_id, active=False) if isinstance(caisse_id, int) else None
     lignes = await list_entrees_internes_caisse(
         db,
         tenant_id=tenant_id,
@@ -1616,7 +1605,39 @@ async def list_entrees_caisse(
         date_fin=_parse_datetime(date_fin, end_of_day=True),
         devise=devise,
         limit=limit,
+        caisse=caisse,
     )
+    return _entrees_internes_reponse(lignes)
+
+
+@router.get("/entrees-banque")
+async def list_entrees_banque(
+    compte_bancaire_id: int = Query(..., description="Le compte bancaire de l'espace Banque"),
+    date_debut: str | None = Query(default=None),
+    date_fin: str | None = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=1000),
+    tenant_id: int = Depends(get_current_tenant_id),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Entrées d'un compte bancaire qui ne passent pas par une note de débit.
+
+    Le miroir de `/entrees-caisse` pour l'espace Banque : versements caisse →
+    banque et transferts reçus par ce compte. Ce ne sont pas des recettes
+    clients : renvoyées à part, jamais additionnées aux encaissements.
+    """
+    lignes = await list_entrees_internes_banque(
+        db,
+        tenant_id=tenant_id,
+        date_debut=_parse_datetime(date_debut),
+        date_fin=_parse_datetime(date_fin, end_of_day=True),
+        limit=limit,
+        compte_bancaire_id=compte_bancaire_id,
+    )
+    return _entrees_internes_reponse(lignes)
+
+
+def _entrees_internes_reponse(lignes: list[dict]) -> dict[str, Any]:
     total_usd = sum((l["montant"] for l in lignes if l["devise"] == "USD"), Decimal("0"))
     total_cdf = sum((l["montant"] for l in lignes if l["devise"] == "CDF"), Decimal("0"))
     return {
@@ -1640,6 +1661,7 @@ async def list_encaissements(
     mode_paiement: str | None = Query(default=None),
     canal: str | None = Query(default=None),
     compte_bancaire_id: int | None = Query(default=None),
+    caisse_id: int | None = Query(default=None, description="Une caisse précise"),
     expert_comptable_id: str | None = Query(default=None),
     operation_status: str | None = Query(default="ACTIVE", description="ACTIVE, ANNULEE, ALL"),
     deleted_status: str | None = Query(default="all", description="all, active, deleted"),
@@ -1726,7 +1748,10 @@ async def list_encaissements(
     if canal_filtre:
         conditions.append(condition_canal_note(canal_filtre))
     if compte_bancaire_id:
-        conditions.append(Encaissement.compte_bancaire_id == compte_bancaire_id)
+        conditions.append(condition_compte_note(compte_bancaire_id))
+    if isinstance(caisse_id, int):
+        caisse_filtre = await charger_caisse(db, tenant_id, caisse_id, active=False)
+        conditions.append(condition_caisse_note(caisse_filtre))
     if expert_comptable_id:
         try:
             exp_uid = uuid.UUID(expert_comptable_id)
@@ -1933,6 +1958,8 @@ async def create_proforma(
             raise HTTPException(status_code=400, detail="compte_bancaire_id invalide")
     if canal == "BANQUE" and payload.compte_bancaire_id is None:
         raise HTTPException(status_code=400, detail="compte_bancaire_id requis pour canal BANQUE")
+    # La caisse de la note : celle choisie, la caisse par défaut sinon.
+    caisse_id = (await charger_caisse(db, tenant_id, payload.caisse_id)).id if canal == "CAISSE" else None
 
     taux_change = _clean_money(payload.taux_change_applique or 0)
     if devise == "CDF":
@@ -2096,6 +2123,7 @@ async def create_proforma(
         reference=payload.reference,
         canal=canal,
         compte_bancaire_id=payload.compte_bancaire_id,
+        caisse_id=caisse_id,
         piece_jointe=payload.piece_jointe,
         date_encaissement=date_emission,
         date_paiement=None,
@@ -2294,6 +2322,8 @@ async def create_encaissement(
             raise HTTPException(status_code=400, detail="compte_bancaire_id invalide")
     if canal == "BANQUE" and payload.compte_bancaire_id is None:
         raise HTTPException(status_code=400, detail="compte_bancaire_id requis pour canal BANQUE")
+    # La caisse de la note : celle choisie, la caisse par défaut sinon.
+    caisse_id = (await charger_caisse(db, tenant_id, payload.caisse_id)).id if canal == "CAISSE" else None
 
     taux_change = _clean_money(payload.taux_change_applique or 0)
     if devise == "CDF":
@@ -2550,6 +2580,7 @@ async def create_encaissement(
             reference=payload.reference,
             canal=canal,
             compte_bancaire_id=payload.compte_bancaire_id,
+            caisse_id=caisse_id,
             piece_jointe=payload.piece_jointe,
             date_encaissement=date_encaissement,
             date_paiement=None,
@@ -3090,6 +3121,11 @@ async def convertir_proforma(
     encaissement.reference = payload.reference or encaissement.reference
     encaissement.canal = canal
     encaissement.compte_bancaire_id = compte_bancaire_id
+    encaissement.caisse_id = (
+        (await charger_caisse(db, tenant_id, payload.caisse_id or encaissement.caisse_id)).id
+        if canal == "CAISSE"
+        else None
+    )
     encaissement.montant = montant
     encaissement.montant_total = montant_total
     encaissement.montant_paye = Decimal("0.00")
@@ -3623,26 +3659,16 @@ async def cancel_encaissement_operation(
             )
     else:
         if montant_paye > 0 and encaissement.canal == "CAISSE":
-            caisse = await _get_or_create_caisse(db, tenant_id)
-            res = await db.execute(
-                select(CaisseCentrale)
-                .where(CaisseCentrale.id == caisse.id, CaisseCentrale.organisation_id == tenant_id)
-                .with_for_update()
+            caisse = await charger_caisse(
+                db, tenant_id, encaissement.caisse_id, for_update=True, active=False
             )
-            caisse = res.scalar_one()
-            solde_courant = _clean_money(
-                (caisse.solde_usd if encaissement.devise_perception == "USD" else caisse.solde_cdf) or 0
-            )
-            if montant_paye > solde_courant:
+            devise_note = encaissement.devise_perception or "USD"
+            if montant_paye > solde_caisse(caisse, devise_note):
                 raise HTTPException(
                     status_code=400,
                     detail="Solde caisse insuffisant pour neutraliser exactement cet encaissement.",
                 )
-            if encaissement.devise_perception == "USD":
-                caisse.solde_usd = solde_courant - montant_paye
-            else:
-                caisse.solde_cdf = solde_courant - montant_paye
-            caisse.derniere_maj = datetime.now(timezone.utc)
+            mouvementer(caisse, devise_note, -montant_paye)
         elif montant_paye > 0 and encaissement.compte_bancaire_id:
             res = await db.execute(
                 select(CompteBancaire)

@@ -32,7 +32,7 @@ export async function listComptesBancaires(params?: {
 }
 
 export async function createCompteBancaire(payload: {
-  banque_id: number
+  banque_id?: number | null
   intitule: string
   numero_compte: string
   rib?: string | null
@@ -47,6 +47,7 @@ export async function createCompteBancaire(payload: {
   is_active?: boolean
   is_principal?: boolean
   observations?: string | null
+  account_type?: 'BANK' | 'CASH'
 }): Promise<CompteBancaire> {
   return apiRequest<CompteBancaire>('POST', '/comptes-bancaires', payload)
 }
@@ -54,7 +55,7 @@ export async function createCompteBancaire(payload: {
 export async function updateCompteBancaire(
   compteId: number,
   payload: {
-    banque_id?: number
+    banque_id?: number | null
     intitule?: string
     numero_compte?: string
     rib?: string | null
@@ -69,6 +70,7 @@ export async function updateCompteBancaire(
     is_active?: boolean
     is_principal?: boolean
     observations?: string | null
+    account_type?: 'BANK' | 'CASH'
   }
 ): Promise<CompteBancaire> {
   return apiRequest<CompteBancaire>('PATCH', `/comptes-bancaires/${compteId}`, payload)

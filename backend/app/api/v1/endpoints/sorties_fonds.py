@@ -13,7 +13,6 @@ from decimal import Decimal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Header, HTTPException, Query, UploadFile, status, Request
 from sqlalchemy import func, or_, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -27,7 +26,6 @@ from app.core.horodatage import resoudre_date_operation
 from app.db.session import get_db
 from app.models.budget import BudgetPoste
 from app.models.ligne_requisition import LigneRequisition
-from app.models.caisse_centrale import CaisseCentrale
 from app.models.print_settings import PrintSettings
 from app.models.ordre_decaissement import OrdreDecaissement
 from app.models.requisition import Requisition
@@ -69,6 +67,7 @@ from app.schemas.sortie_fonds import (
     TrancheDecaissementOut,
 )
 from app.services.document_sequences import generate_document_number
+from app.services.caisses import charger_caisse, exiger_ouverte, filtre_caisse, mouvementer, solde as solde_caisse
 from app.services.tranches_decaissement import TrancheDecaissement, tranches_par_sortie
 from app.services import beneficiaires as beneficiaires_service
 from app.services import justificatifs
@@ -646,20 +645,6 @@ def _parse_order(order: str | None):
     return col.desc().nulls_last() if direction.lower() == "desc" else col.asc().nulls_first()
 
 
-async def _get_or_create_caisse(db: AsyncSession, tenant_id: int) -> CaisseCentrale:
-    res = await db.execute(select(CaisseCentrale).where(CaisseCentrale.organisation_id == tenant_id).limit(1))
-    caisse = res.scalar_one_or_none()
-    if caisse is None:
-        await db.execute(
-            pg_insert(CaisseCentrale)
-            .values(organisation_id=tenant_id, solde_usd=0, solde_cdf=0)
-            .on_conflict_do_nothing(index_elements=["organisation_id"])
-        )
-        res = await db.execute(select(CaisseCentrale).where(CaisseCentrale.organisation_id == tenant_id).limit(1))
-        caisse = res.scalar_one()
-    return caisse
-
-
 @router.get("", response_model=list[SortieFondsOut] | SortiesFondsListResponse)
 async def list_sorties_fonds(
     include: str | None = Query(default=None, description="Relations à inclure (requisition)"),
@@ -669,6 +654,7 @@ async def list_sorties_fonds(
     mode_paiement: str | None = Query(default=None),
     canal: str | None = Query(default=None),
     compte_bancaire_id: int | None = Query(default=None),
+    caisse_id: int | None = Query(default=None, description="Une caisse précise"),
     statut: str | None = Query(default=None),
     requisition_id: str | None = Query(default=None),
     requisition_numero: str | None = Query(default=None),
@@ -717,6 +703,11 @@ async def list_sorties_fonds(
         if isinstance(canal, str) and canal.strip() and canal.strip().upper() != "CAISSE":
             _refuser_banque()
         canal = "CAISSE"
+    # Une caisse précise ne montre que ce qui sort d'elle : canal caisse.
+    if not isinstance(caisse_id, int):
+        caisse_id = None
+    if caisse_id:
+        canal = "CAISSE"
 
     start_dt = _parse_datetime(date_debut)
     end_dt = _parse_datetime(date_fin, end_of_day=True)
@@ -733,6 +724,10 @@ async def list_sorties_fonds(
         conditions.append(SortieFonds.canal == canal.upper())
     if compte_bancaire_id:
         conditions.append(SortieFonds.compte_bancaire_id == compte_bancaire_id)
+    # Une caisse précise : l'argent sorti de ce tiroir-là (canal caisse).
+    caisse_filtre = await charger_caisse(db, tenant_id, caisse_id, active=False) if caisse_id else None
+    if caisse_filtre is not None:
+        conditions.append(filtre_caisse(SortieFonds.caisse_id, caisse_filtre))
     if statut:
         statut_value = statut.strip().upper()
         if statut_value == "ALL":
@@ -786,6 +781,7 @@ async def list_sorties_fonds(
         mode_paiement=mode_paiement,
         canal=canal,
         compte_bancaire_id=compte_bancaire_id,
+        caisse=caisse_filtre,
         statut=statut,
         reference=reference,
         numero=numero if motif_numero else None,
@@ -991,6 +987,8 @@ async def list_sorties_fonds(
             r_conditions.append(RetourCaisse.canal == canal.upper())
         if compte_bancaire_id:
             r_conditions.append(RetourCaisse.compte_bancaire_id == compte_bancaire_id)
+        if caisse_filtre is not None:
+            r_conditions.append(filtre_caisse(RetourCaisse.caisse_id, caisse_filtre))
         # Le total des retours suit la recherche par numéro, comme la liste.
         if motif_numero:
             r_conditions.append(recherche_numero.condition_retour(motif_numero))
@@ -1476,6 +1474,7 @@ async def _deleguer_transfert_interne(
     request: Request,
     idempotency_key: str | None,
     payload_hash: str | None,
+    caisse_id: int | None = None,
 ) -> SortieFondsOut:
     """Écrit le mouvement dans `transferts_internes` et le rend comme une sortie.
 
@@ -1493,9 +1492,10 @@ async def _deleguer_transfert_interne(
     """
     transfert_payload = TransfertInterneCreate(
         source_type="CAISSE" if vers_la_banque else "BANQUE",
-        source_id=None if vers_la_banque else compte_bancaire_id,
+        # Côté caisse : la caisse choisie, la caisse par défaut si `None`.
+        source_id=caisse_id if vers_la_banque else compte_bancaire_id,
         destination_type="BANQUE" if vers_la_banque else "CAISSE",
-        destination_id=compte_bancaire_id if vers_la_banque else None,
+        destination_id=compte_bancaire_id if vers_la_banque else caisse_id,
         montant=Decimal(str(montant)),
         devise=devise,
         date_transfert=date_operation,
@@ -2322,6 +2322,7 @@ async def create_sortie_fonds(
             request=request,
             idempotency_key=effective_idempotency_key,
             payload_hash=payload_hash,
+            caisse_id=payload.caisse_id,
         )
 
     # --- Contrôle final du compte, tous les écrasements arrêtés.
@@ -2354,25 +2355,31 @@ async def create_sortie_fonds(
             )
 
     solde_disponible = None
-    if canal == "CAISSE":
-        caisse = await _get_or_create_caisse(db, tenant_id)
-        res = await db.execute(
-            select(CaisseCentrale)
-            .where(CaisseCentrale.id == caisse.id, CaisseCentrale.organisation_id == tenant_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        caisse = res.scalar_one()
-        if not caisse.est_ouverte:
+    caisse = None
+    # La caisse de la sortie : celle choisie au guichet, celle de l'ordre à
+    # défaut, la caisse par défaut sinon. L'approvisionnement la désigne aussi :
+    # c'est la caisse qui reçoit l'argent retiré de la banque.
+    caisse_demandee = payload.caisse_id or (ordre.caisse_id if ordre is not None else None)
+    # Une caisse désignée par l'ordre est verrouillée, comme son compte bancaire.
+    if ordre is not None and ordre.caisse_id is not None and (canal == "CAISSE" or is_appro_caisse):
+        if payload.caisse_id is not None and payload.caisse_id != ordre.caisse_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Caisse fermée : ouvrez la caisse avant d'enregistrer une sortie.",
+                detail="Caisse différente de celle de l'ordre de décaissement autorisé",
             )
-        solde_disponible = caisse.solde_usd if devise == "USD" else caisse.solde_cdf
+        caisse_demandee = ordre.caisse_id
+    caisse_appro = None
+    if is_appro_caisse:
+        caisse_appro = await charger_caisse(db, tenant_id, caisse_demandee, for_update=True)
+        exiger_ouverte(caisse_appro, "de l'approvisionner")
+    if canal == "CAISSE":
+        caisse = await charger_caisse(db, tenant_id, caisse_demandee, for_update=True)
+        exiger_ouverte(caisse, "d'enregistrer une sortie")
+        solde_disponible = solde_caisse(caisse, devise)
         if montant_paye > solde_disponible:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Fonds insuffisants en caisse ({solde_disponible} {devise})",
+                detail=f"Fonds insuffisants dans la caisse « {caisse.nom} » ({solde_disponible} {devise})",
             )
     else:
         # Rechargé sous verrou, et revalidé au passage : c'est CETTE ligne qui
@@ -2501,6 +2508,7 @@ async def create_sortie_fonds(
     sortie = SortieFonds(
         type_sortie=payload.type_sortie,
         organisation_id=tenant_id,
+        caisse_id=(caisse.id if canal == "CAISSE" else (caisse_appro.id if caisse_appro is not None else None)),
         requisition_id=requisition_uid,
         ligne_requisition_id=await _ligne_unique_de_requisition(db, requisition_uid),
         rubrique_code=payload.rubrique_code,
@@ -2560,35 +2568,15 @@ async def create_sortie_fonds(
     db.add(sortie)
     await db.flush()  # garantit sortie.id, requis par la génération comptable et par le règlement d'un ordre
     if canal == "CAISSE":
-        if devise == "USD":
-            caisse.solde_usd = (caisse.solde_usd or 0) - montant_paye
-        else:
-            caisse.solde_cdf = (caisse.solde_cdf or 0) - montant_paye
-        caisse.derniere_maj = datetime.now(timezone.utc)
+        mouvementer(caisse, devise, -Decimal(montant_paye))
     else:
         compte_bancaire.solde_actuel = (compte_bancaire.solde_actuel or 0) - montant_paye
     # Versement à la banque : créditer le compte bancaire de destination.
     if is_versement_banque and compte_destination is not None:
         compte_destination.solde_actuel = (compte_destination.solde_actuel or 0) + montant_paye
     # Approvisionnement de la caisse : créditer la caisse (banque déjà débitée).
-    if is_appro_caisse:
-        caisse_appro = await _get_or_create_caisse(db, tenant_id)
-        res = await db.execute(
-            select(CaisseCentrale)
-            .where(CaisseCentrale.id == caisse_appro.id, CaisseCentrale.organisation_id == tenant_id)
-            .with_for_update()
-        )
-        caisse_appro = res.scalar_one()
-        if not caisse_appro.est_ouverte:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Caisse fermée : ouvrez la caisse avant de l'approvisionner.",
-            )
-        if devise == "USD":
-            caisse_appro.solde_usd = (caisse_appro.solde_usd or 0) + montant_paye
-        else:
-            caisse_appro.solde_cdf = (caisse_appro.solde_cdf or 0) + montant_paye
-        caisse_appro.derniere_maj = datetime.now(timezone.utc)
+    if caisse_appro is not None:
+        mouvementer(caisse_appro, devise, Decimal(montant_paye))
     for (poste_impute, montant_impute), montant_mouvement, ligne_imputee in zip(
         imputations, montants_mouvement, lignes_imputees, strict=True
     ):
@@ -2629,6 +2617,8 @@ async def create_sortie_fonds(
                     devise=devise,
                     compte_origine_bancaire_id=(payload.compte_bancaire_id if is_appro_caisse else None),
                     compte_destination_bancaire_id=(payload.compte_bancaire_id if is_versement_banque else None),
+                    caisse_origine_id=sortie.caisse_id if is_versement_banque else None,
+                    caisse_destination_id=sortie.caisse_id if is_appro_caisse else None,
                     libelle=libelle_ecriture,
                     created_by=user.id,
                 )
@@ -2642,6 +2632,7 @@ async def create_sortie_fonds(
                     devise=devise,
                     canal=canal,
                     compte_bancaire_id=payload.compte_bancaire_id,
+                    caisse_id=sortie.caisse_id,
                     budget_poste_id=(None if multi_poste else payload.budget_poste_id),
                     libelle=libelle_ecriture,
                     created_by=user.id,
@@ -2659,6 +2650,7 @@ async def create_sortie_fonds(
                     devise=devise,
                     canal=canal,
                     compte_bancaire_id=payload.compte_bancaire_id,
+                    caisse_id=sortie.caisse_id,
                     budget_poste_id=None,
                     libelle=libelle_ecriture,
                     created_by=user.id,
@@ -3244,19 +3236,11 @@ async def update_sortie_statut(
         # re-débitée plus bas. Même contrôle préalable, sinon la banque serait
         # recréditée avant de découvrir que la caisse ne peut pas rendre.
         if transfer_type == "approvisionnement_caisse":
-            caisse_dest = await _get_or_create_caisse(db, tenant_id)
-            caisse_res = await db.execute(
-                select(CaisseCentrale)
-                .where(CaisseCentrale.id == caisse_dest.id, CaisseCentrale.organisation_id == tenant_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
+            caisse_dest = await charger_caisse(
+                db, tenant_id, sortie.caisse_id, for_update=True, active=False
             )
-            caisse_dest = caisse_res.scalar_one()
             montant_transfert = Decimal(str(sortie.montant_paye or 0))
-            solde_caisse = Decimal(str(
-                (caisse_dest.solde_usd if sortie.devise == "USD" else caisse_dest.solde_cdf) or 0
-            ))
-            if solde_caisse < montant_transfert:
+            if solde_caisse(caisse_dest, sortie.devise) < montant_transfert:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=(
@@ -3320,18 +3304,10 @@ async def update_sortie_statut(
 
     if previous_statut == "VALIDE" and statut == "ANNULEE":
         if sortie.canal == "CAISSE":
-            caisse = await _get_or_create_caisse(db, tenant_id)
-            res = await db.execute(
-                select(CaisseCentrale)
-                .where(CaisseCentrale.id == caisse.id, CaisseCentrale.organisation_id == tenant_id)
-                .with_for_update()
-            )
-            caisse = res.scalar_one()
-            if sortie.devise == "USD":
-                caisse.solde_usd = (caisse.solde_usd or 0) + (sortie.montant_paye or 0)
-            else:
-                caisse.solde_cdf = (caisse.solde_cdf or 0) + (sortie.montant_paye or 0)
-            caisse.derniere_maj = now
+            # L'argent revient dans la caisse d'où il est sorti, même retirée
+            # depuis : c'est là qu'il manque.
+            caisse = await charger_caisse(db, tenant_id, sortie.caisse_id, for_update=True, active=False)
+            mouvementer(caisse, sortie.devise, Decimal(str(sortie.montant_paye or 0)))
         elif sortie.compte_bancaire_id is not None:
             res = await db.execute(
                 select(CompteBancaire)
@@ -3376,33 +3352,24 @@ async def update_sortie_statut(
         # Annulation d'un approvisionnement banque -> caisse : re-débiter la
         # caisse (le compte bancaire source a déjà été re-crédité ci-dessus).
         if (sortie.type_sortie or "").lower() == "approvisionnement_caisse":
-            caisse_appro = await _get_or_create_caisse(db, tenant_id)
-            res = await db.execute(
-                select(CaisseCentrale)
-                .where(CaisseCentrale.id == caisse_appro.id, CaisseCentrale.organisation_id == tenant_id)
-                .with_for_update()
+            caisse_appro = await charger_caisse(
+                db, tenant_id, sortie.caisse_id, for_update=True, active=False
             )
-            caisse_appro = res.scalar_one()
-            montant = sortie.montant_paye or 0
-            solde_courant = (caisse_appro.solde_usd if sortie.devise == "USD" else caisse_appro.solde_cdf) or 0
+            montant = Decimal(str(sortie.montant_paye or 0))
             # Symétrique du versement ci-dessus : tronquer à 0 détruisait la
             # différence sans laisser de trace exploitable, et le solde affiché
             # cessait d'être la somme de ses mouvements. Refuser laisse le choix
             # à l'utilisateur d'une opération corrective identifiable.
-            if montant > solde_courant:
+            if montant > solde_caisse(caisse_appro, sortie.devise):
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail=(
-                        f"Annulation refusée : le solde de caisse est insuffisant "
+                        f"Annulation refusée : le solde de la caisse « {caisse_appro.nom} » est insuffisant "
                         f"pour contre-passer {montant} {sortie.devise}. "
                         "Une opération corrective autorisée est nécessaire."
                     ),
                 )
-            if sortie.devise == "USD":
-                caisse_appro.solde_usd = solde_courant - montant
-            else:
-                caisse_appro.solde_cdf = solde_courant - montant
-            caisse_appro.derniere_maj = now
+            mouvementer(caisse_appro, sortie.devise, -montant)
 
     # --- Annulation d'une sortie liée à un ordre de décaissement :
     # l'ordre redevient AUTORISE (l'autorisation du demandeur reste valable)

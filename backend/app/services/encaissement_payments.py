@@ -6,11 +6,9 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.budget import BudgetPoste
-from app.models.caisse_centrale import CaisseCentrale
 from app.models.compte_bancaire import CompteBancaire
 from app.models.encaissement import Encaissement
 from app.models.mouvement_budget_imputation import MouvementBudgetImputation
@@ -22,6 +20,7 @@ from app.modules.comptabilite.services.generation_service import (
 from app.modules.comptabilite.models import RUBRIQUE_RECETTE_A_IDENTIFIER
 from app.modules.comptabilite.services.integration_mode import get_accounting_integration_mode
 from app.services.audit_service import log_action
+from app.services.caisses import charger_caisse, exiger_ouverte, mouvementer, solde as solde_caisse
 from app.services.encaissement_repartition import repartir
 from app.services.encaissement_ventilation import enregistrer_parts, postes_des_parts, preparer_ventilation
 from app.services.mouvements_budgetaires import (
@@ -137,29 +136,13 @@ async def _credit_treasury(
     devise: str,
     compte_bancaire_id: int | None,
     montant: Decimal,
+    caisse_id: int | None = None,
 ) -> None:
     if canal == "CAISSE":
-        await db.execute(
-            pg_insert(CaisseCentrale)
-            .values(organisation_id=organisation_id, solde_usd=0, solde_cdf=0)
-            .on_conflict_do_nothing(index_elements=["organisation_id"])
-        )
-        res = await db.execute(
-            select(CaisseCentrale)
-            .where(CaisseCentrale.organisation_id == organisation_id)
-            .limit(1)
-            .with_for_update()
-        )
-        caisse = res.scalar_one_or_none()
-        if caisse is None:
-            raise HTTPException(status_code=500, detail="Caisse centrale indisponible")
-        if not caisse.est_ouverte:
-            raise HTTPException(status_code=400, detail="Caisse fermée : ouvrez la caisse avant d'encaisser le paiement.")
-        if devise == "USD":
-            caisse.solde_usd = clean_money((caisse.solde_usd or 0) + montant)
-        else:
-            caisse.solde_cdf = clean_money((caisse.solde_cdf or 0) + montant)
-        caisse.derniere_maj = datetime.now(timezone.utc)
+        # Une caisse précise : celle du versement, la caisse par défaut sinon.
+        caisse = await charger_caisse(db, organisation_id, caisse_id, for_update=True)
+        exiger_ouverte(caisse, "d'encaisser le paiement")
+        mouvementer(caisse, devise, clean_money(montant))
         return
 
     if compte_bancaire_id is None:
@@ -188,25 +171,15 @@ async def _debit_treasury(
     devise: str,
     compte_bancaire_id: int | None,
     montant: Decimal,
+    caisse_id: int | None = None,
 ) -> None:
     if canal == "CAISSE":
-        res = await db.execute(
-            select(CaisseCentrale)
-            .where(CaisseCentrale.organisation_id == organisation_id)
-            .limit(1)
-            .with_for_update()
-        )
-        caisse = res.scalar_one_or_none()
-        if caisse is None:
-            raise HTTPException(status_code=400, detail="Caisse centrale indisponible")
-        solde = clean_money((caisse.solde_usd if devise == "USD" else caisse.solde_cdf) or 0)
-        if montant > solde:
+        # Annuler rend l'argent par la caisse où il est entré, même retirée
+        # depuis : son solde nul refusera alors l'annulation, à raison.
+        caisse = await charger_caisse(db, organisation_id, caisse_id, for_update=True, active=False)
+        if montant > solde_caisse(caisse, devise):
             raise HTTPException(status_code=400, detail="Solde caisse insuffisant pour neutraliser exactement ce paiement.")
-        if devise == "USD":
-            caisse.solde_usd = solde - montant
-        else:
-            caisse.solde_cdf = solde - montant
-        caisse.derniere_maj = datetime.now(timezone.utc)
+        mouvementer(caisse, devise, -clean_money(montant))
         return
 
     if compte_bancaire_id is None:
@@ -318,6 +291,7 @@ async def record_encaissement_payment(
     compte_bancaire_id: int | None = None,
     date_paiement: datetime | None = None,
     ip_address: str | None = None,
+    caisse_id: int | None = None,
     rubrique_produit_defaut: str | None = None,
     identification_source_id: uuid.UUID | None = None,
     montant_devise: Decimal | None = None,
@@ -373,6 +347,14 @@ async def record_encaissement_payment(
         compte_bancaire_id=compte_bancaire_id,
         devise=devise,
     )
+    # La caisse du versement : celle demandée ; sinon celle de la note si le
+    # versement entre par le même canal ; sinon la caisse par défaut.
+    if canal == "CAISSE":
+        if caisse_id is None and canal == (encaissement.canal or "CAISSE").upper():
+            caisse_id = encaissement.caisse_id
+        caisse_id = (await charger_caisse(db, organisation_id, caisse_id)).id
+    else:
+        caisse_id = None
 
     now = datetime.now(timezone.utc)
     recent_payment_res = await db.execute(
@@ -401,6 +383,7 @@ async def record_encaissement_payment(
             # versement, pas le rejeu du premier.
             and (recent_payment.canal or "CAISSE").upper() == canal
             and recent_payment.compte_bancaire_id == compte_bancaire_id
+            and recent_payment.caisse_id == caisse_id
         )
         if same_double_click_payment:
             setattr(recent_payment, "_idempotent_replay", True)
@@ -464,6 +447,7 @@ async def record_encaissement_payment(
         devise=devise,
         canal=canal,
         compte_bancaire_id=compte_bancaire_id,
+        caisse_id=caisse_id,
         budget_poste_id=budget_poste_id,
         taux_change_applique=taux_change,
         date_paiement=payment_date,
@@ -512,6 +496,7 @@ async def record_encaissement_payment(
     if recent_payment is None and previous_paid == 0:
         encaissement.canal = canal
         encaissement.compte_bancaire_id = compte_bancaire_id
+        encaissement.caisse_id = caisse_id
         # Une note née d'une recette à identifier ne porte que cet argent-là :
         # la ligne du relevé déjà rapprochée l'est aussi pour elle.
         if source is not None and source.is_reconciled and not encaissement.is_reconciled:
@@ -552,6 +537,7 @@ async def record_encaissement_payment(
             devise=devise,
             compte_bancaire_id=compte_bancaire_id,
             montant=montant_devise,
+            caisse_id=caisse_id,
         )
 
     integration_mode = await get_accounting_integration_mode(db, organisation_id)
@@ -579,6 +565,7 @@ async def record_encaissement_payment(
             devise=devise,
             canal=canal,  # type: ignore[arg-type]
             compte_bancaire_id=compte_bancaire_id,
+            caisse_id=caisse_id,
             budget_poste_id=budget_poste_id,
             libelle=encaissement.libelle,
             created_by=user_id,
@@ -611,6 +598,7 @@ async def record_encaissement_payment(
             devise=devise,
             canal=canal,  # type: ignore[arg-type]
             compte_bancaire_id=compte_bancaire_id,
+            caisse_id=caisse_id,
             budget_poste_id=None,
             libelle=encaissement.libelle,
             created_by=user_id,
@@ -643,6 +631,7 @@ async def record_encaissement_payment(
             "montant_note": str(montant),
             "devise": devise,
             "canal": canal,
+            "caisse_id": caisse_id,
             "compte_bancaire_id": compte_bancaire_id,
             "budget_poste_id": budget_poste_id,
             "statut_comptabilisation": payment.statut_comptabilisation,
@@ -698,6 +687,9 @@ async def cancel_encaissement_payment(
     compte_bancaire_id = payment.compte_bancaire_id
     if compte_bancaire_id is None and canal == canal_entete:
         compte_bancaire_id = encaissement.compte_bancaire_id
+    caisse_id = payment.caisse_id
+    if caisse_id is None and canal == "CAISSE" and canal == canal_entete:
+        caisse_id = encaissement.caisse_id
     # Le poste figé sur le paiement fait foi : c'est lui, et lui seul, qui dit ce
     # que CE paiement a imputé.
     budget_poste_id = payment.budget_poste_id
@@ -782,6 +774,7 @@ async def cancel_encaissement_payment(
             devise=devise,
             compte_bancaire_id=compte_bancaire_id,
             montant=montant,
+            caisse_id=caisse_id,
         )
 
     await annuler_ecriture_operation(
@@ -824,6 +817,7 @@ async def cancel_encaissement_payment(
             "montant": str(montant),
             "devise": devise,
             "canal": canal,
+            "caisse_id": caisse_id,
             "motif_annulation": motif_annulation,
         },
         ip_address=ip_address,

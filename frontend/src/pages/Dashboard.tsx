@@ -675,6 +675,7 @@ export default function Dashboard() {
   const showTreasuryOverview = (hasEncaissements || hasSorties) && dashboardCanal === 'ALL'
   const treasuryFallback: TreasuryOverviewData = {
     caisse: { solde_usd: 0, solde_cdf: 0 },
+    caisses: [],
     comptes: [],
   }
   const treasuryView = treasuryData ?? treasuryFallback

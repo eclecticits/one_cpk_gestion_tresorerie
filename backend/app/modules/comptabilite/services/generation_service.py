@@ -32,6 +32,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.caisse_centrale import CaisseCentrale
 from app.modules.comptabilite.models import (
     RUBRIQUE_PAIE_CHARGES_PERSONNEL,
     RUBRIQUE_PAIE_ETAT_IPR,
@@ -177,6 +178,7 @@ async def resolve_compte_rubrique(
 async def resolve_compte_tresorerie(
     db: AsyncSession, organisation_id: int, societe: ComptaSociete, canal: Literal["CAISSE", "BANQUE"],
     compte_bancaire_id: int | None,
+    caisse_id: int | None = None,
 ) -> ComptaCompte:
     """Résout le compte comptable de trésorerie (512x/571). Échec bloquant si non mappé.
 
@@ -187,6 +189,9 @@ async def resolve_compte_tresorerie(
     - `compte_bancaire_id` absent en canal CAISSE : la caisse unique de
       l'organisation (`CaisseCentrale`) est utilisée ; résolue via
       `societe.compte_caisse_defaut_id`.
+
+    Plusieurs caisses : `caisse_id` désigne la caisse ; son
+    `compte_comptable_id` fait foi, le compte caisse de la société à défaut.
     """
     if compte_bancaire_id is not None:
         res = await db.execute(
@@ -213,6 +218,12 @@ async def resolve_compte_tresorerie(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Compte de trésorerie requis pour une opération en canal BANQUE.",
         )
+    if caisse_id is not None:
+        caisse = await db.get(CaisseCentrale, caisse_id)
+        if caisse is not None and caisse.organisation_id == organisation_id and caisse.compte_comptable_id:
+            compte_caisse = await db.get(ComptaCompte, caisse.compte_comptable_id)
+            if compte_caisse is not None:
+                return compte_caisse
     if societe.compte_caisse_defaut_id is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -331,6 +342,7 @@ async def generer_ecriture_encaissement(
     rubrique_contrepartie: str | None = None,
     compte_credit_id: int | None = None,
     reference_piece: str | None = None,
+    caisse_id: int | None = None,
 ) -> ComptaEcriture:
     """Débit Trésorerie / Crédit Produit — cf. catalogue §4.5 du dossier d'architecture.
 
@@ -395,7 +407,7 @@ async def generer_ecriture_encaissement(
     compte_tresorerie = (
         await resolve_compte_rubrique(db, organisation_id, rubrique_contrepartie)
         if rubrique_contrepartie is not None
-        else await resolve_compte_tresorerie(db, organisation_id, societe, canal, compte_bancaire_id)
+        else await resolve_compte_tresorerie(db, organisation_id, societe, canal, compte_bancaire_id, caisse_id)
     )
     lignes_produit: list[tuple[int, Decimal]] = []
     if compte_credit_id is not None:
@@ -523,6 +535,7 @@ async def generer_ecriture_sortie_fonds(
     created_by=None,
     imputations: list[tuple[int, Decimal]] | None = None,
     rubrique_debit: str | None = None,
+    caisse_id: int | None = None,
 ) -> ComptaEcriture:
     """Débit Charge / Crédit Trésorerie — cf. catalogue §4.5 du dossier d'architecture.
 
@@ -560,7 +573,7 @@ async def generer_ecriture_sortie_fonds(
     journal_code = "BQ" if canal == "BANQUE" else "CA"
     journal = await _get_journal(db, organisation_id, societe.id, journal_code)
 
-    compte_tresorerie = await resolve_compte_tresorerie(db, organisation_id, societe, canal, compte_bancaire_id)
+    compte_tresorerie = await resolve_compte_tresorerie(db, organisation_id, societe, canal, compte_bancaire_id, caisse_id)
 
     taux = await _taux_vers_tenue(
         db, organisation_id=organisation_id, exercice=exercice, devise=devise,
@@ -622,6 +635,7 @@ async def generer_ecriture_retour_caisse(
     budget_poste_id: int | None,
     libelle: str,
     created_by=None,
+    caisse_id: int | None = None,
 ) -> ComptaEcriture:
     """Débit Trésorerie / Crédit Charge — retour en caisse après une sortie de
     fonds (reliquat d'avance, correction, trop-perçu).
@@ -653,7 +667,7 @@ async def generer_ecriture_retour_caisse(
     journal = await _get_journal(db, organisation_id, societe.id, journal_code)
 
     compte_tresorerie = await resolve_compte_tresorerie(
-        db, organisation_id, societe, canal, compte_bancaire_id
+        db, organisation_id, societe, canal, compte_bancaire_id, caisse_id
     )
     compte_charge = await resolve_compte_poste_budgetaire(db, organisation_id, budget_poste_id)
 
@@ -707,6 +721,8 @@ async def generer_ecriture_transfert_interne(
     libelle: str,
     created_by=None,
     module_origine: str = "sorties_fonds",
+    caisse_origine_id: int | None = None,
+    caisse_destination_id: int | None = None,
 ) -> ComptaEcriture:
     """Débit Compte destination / Crédit Compte origine — transfert interne de
     trésorerie (versement à la banque, approvisionnement de la caisse, ou
@@ -715,7 +731,10 @@ async def generer_ecriture_transfert_interne(
     poste budgétaire : ce n'est pas une dépense.
 
     `compte_origine_bancaire_id`/`compte_destination_bancaire_id` : `None`
-    désigne la caisse unique de l'organisation (cf. `resolve_compte_tresorerie`).
+    désigne une caisse, précisée par `caisse_origine_id`/`caisse_destination_id`
+    (la caisse par défaut à défaut, cf. `resolve_compte_tresorerie`). Un
+    transfert caisse → caisse débite et crédite ainsi deux comptes distincts
+    dès que chaque caisse a le sien.
 
     `module_origine` : `sorties_fonds` (versement/approvisionnement enregistré
     comme une sortie) ou `transferts` (virement autonome). Deux modules
@@ -737,11 +756,13 @@ async def generer_ecriture_transfert_interne(
         db, organisation_id, societe,
         "CAISSE" if compte_origine_bancaire_id is None else "BANQUE",
         compte_origine_bancaire_id,
+        caisse_origine_id,
     )
     compte_destination = await resolve_compte_tresorerie(
         db, organisation_id, societe,
         "CAISSE" if compte_destination_bancaire_id is None else "BANQUE",
         compte_destination_bancaire_id,
+        caisse_destination_id,
     )
 
     taux = await _taux_vers_tenue(

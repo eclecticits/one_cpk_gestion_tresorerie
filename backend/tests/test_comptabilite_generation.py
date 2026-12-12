@@ -652,3 +652,64 @@ async def test_generer_ecriture_transfert_interne_est_idempotent(db_session):
     assert e1.id == e2.id
 
     set_current_tenant_id(None)
+
+
+async def test_transferts_caisse_banque_passent_par_le_compte_de_la_caisse_designee(db_session):
+    """Deux caisses, chacune son compte : l'approvisionnement débite le compte
+    de la caisse qui reçoit, le versement crédite celui de la caisse qui verse.
+    Le compte de la caisse par défaut n'est pas touché."""
+    from app.models.caisse_centrale import CaisseCentrale
+
+    set_current_tenant_id(None)
+    org = _org(f"gen-transfert-deux-caisses-{_suffix()}")
+    db_session.add(org)
+    await db_session.flush()
+    set_current_tenant_id(org.id)
+    ctx = await _setup(db_session, org.id)
+    await _map(db_session, org.id, ctx)
+    ctx["societe"].compte_caisse_defaut_id = ctx["compte_caisse"].id
+    compte_guichet = ComptaCompte(
+        organisation_id=org.id, referentiel_id=ctx["compte_caisse"].referentiel_id,
+        numero="5712", libelle="Caisse guichet", nature="ACTIF", sens_normal="DEBIT",
+    )
+    db_session.add(compte_guichet)
+    await db_session.flush()
+    guichet = CaisseCentrale(
+        organisation_id=org.id, nom="Guichet", is_default=False, compte_comptable_id=compte_guichet.id,
+    )
+    db_session.add(guichet)
+    await db_session.flush()
+
+    async def lignes(ecriture):
+        res = await db_session.execute(
+            select(ComptaEcriture).options(selectinload(ComptaEcriture.lignes)).where(ComptaEcriture.id == ecriture.id)
+        )
+        return {l.compte_id: l for l in res.scalar_one().lignes}
+
+    appro = await generer_ecriture_transfert_interne(
+        db_session,
+        organisation_id=org.id, sortie_fonds_id=str(uuid.uuid4()),
+        date_operation=date(2026, 6, 4), montant=Decimal("300.00"), devise="USD",
+        compte_origine_bancaire_id=ctx["compte_bancaire"].id, compte_destination_bancaire_id=None,
+        caisse_destination_id=guichet.id, libelle="Approvisionnement du guichet",
+    )
+    versement = await generer_ecriture_transfert_interne(
+        db_session,
+        organisation_id=org.id, sortie_fonds_id=str(uuid.uuid4()),
+        date_operation=date(2026, 6, 5), montant=Decimal("120.00"), devise="USD",
+        compte_origine_bancaire_id=None, compte_destination_bancaire_id=ctx["compte_bancaire"].id,
+        caisse_origine_id=guichet.id, libelle="Dépôt des recettes du guichet",
+    )
+    await db_session.commit()
+
+    l_appro = await lignes(appro)
+    assert set(l_appro) == {compte_guichet.id, ctx["compte_banque"].id}
+    assert l_appro[compte_guichet.id].debit == Decimal("300.00")
+    assert l_appro[ctx["compte_banque"].id].credit == Decimal("300.00")
+
+    l_versement = await lignes(versement)
+    assert set(l_versement) == {compte_guichet.id, ctx["compte_banque"].id}
+    assert l_versement[ctx["compte_banque"].id].debit == Decimal("120.00")
+    assert l_versement[compte_guichet.id].credit == Decimal("120.00")
+
+    set_current_tenant_id(None)

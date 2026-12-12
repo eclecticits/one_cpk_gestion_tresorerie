@@ -47,6 +47,8 @@ class ClotureBalanceResponse(DecimalBaseModel):
 
 
 class ClotureCreateRequest(BaseModel):
+    #: Caisse clôturée ; vide = la caisse par défaut.
+    caisse_id: int | None = None
     solde_physique_usd: Decimal
     solde_physique_cdf: Decimal
     billetage_usd: dict[str, int] | None = None
@@ -72,6 +74,8 @@ class EcartRegularisationRequest(BaseModel):
 
 
 class OuvertureCreateRequest(BaseModel):
+    #: Caisse ouverte ; vide = la caisse par défaut.
+    caisse_id: int | None = None
     solde_ouverture_usd: Decimal = Decimal("0")
     solde_ouverture_cdf: Decimal = Decimal("0")
     billetage_usd: dict[str, int] | None = None
@@ -83,6 +87,7 @@ class OuvertureCreateRequest(BaseModel):
 
 class OuvertureOut(DecimalBaseModel):
     id: int
+    caisse_id: int | None = None
     reference_numero: str
     date_ouverture: datetime
     caissier_id: UUID | None = None
@@ -104,6 +109,7 @@ class OuvertureOut(DecimalBaseModel):
 
 class ClotureOut(DecimalBaseModel):
     id: int
+    caisse_id: int | None = None
     reference_numero: str
     date_cloture: datetime
     date_debut: datetime | None = None

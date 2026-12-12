@@ -28,9 +28,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.budget import BudgetPoste
-from app.models.caisse_centrale import CaisseCentrale
 from app.models.encaissement import Encaissement
 from app.models.regularisation_caisse import RegularisationCaisse
+from app.services.caisses import charger_caisse, mouvementer
 from app.models.sortie_fonds import SortieFonds
 from app.models.system_settings import SystemSettings
 from app.services.document_sequences import generate_document_number
@@ -124,6 +124,7 @@ async def regulariser_ecart(
     source_type: str,
     source_id: int,
     source_reference: str | None = None,
+    caisse_id: int | None = None,
 ) -> RegularisationCaisse:
     """Crée l'opération qui résorbe `ecart` et met le solde de caisse à jour.
 
@@ -146,15 +147,9 @@ async def regulariser_ecart(
     montant = ecart.montant
     now = datetime.now(timezone.utc)
 
-    caisse_res = await db.execute(
-        select(CaisseCentrale)
-        .where(CaisseCentrale.organisation_id == tenant_id)
-        .with_for_update()
-        .limit(1)
-    )
-    caisse = caisse_res.scalar_one_or_none()
-    if caisse is None:
-        raise RegularisationImpossible("Caisse centrale introuvable pour cette organisation.")
+    # La caisse comptée : celle de l'ouverture ou de la clôture qui a constaté
+    # l'écart (la caisse par défaut pour un appel sans caisse désignée).
+    caisse = await charger_caisse(db, tenant_id, caisse_id, for_update=True, active=False)
 
     encaissement_id: uuid.UUID | None = None
     sortie_id: uuid.UUID | None = None
@@ -176,6 +171,7 @@ async def regulariser_ecart(
             devise_perception=ecart.devise,
             taux_change_applique=Decimal("1"),
             canal="CAISSE",
+            caisse_id=caisse.id,
             mode_paiement="cash",
             statut_paiement="complet",
             est_proforma=False,
@@ -189,10 +185,7 @@ async def regulariser_ecart(
         db.add(encaissement)
         await db.flush()
         encaissement_id = encaissement.id
-        if ecart.devise == "USD":
-            caisse.solde_usd = (caisse.solde_usd or Decimal("0")) + montant
-        else:
-            caisse.solde_cdf = (caisse.solde_cdf or Decimal("0")) + montant
+        mouvementer(caisse, ecart.devise, montant)
     else:
         # Déficit : de l'argent manquant -> sortie.
         numero = await generate_document_number(db, "SOR", tenant_id)
@@ -205,6 +198,7 @@ async def regulariser_ecart(
             montant_paye=montant,
             devise=ecart.devise,
             canal="CAISSE",
+            caisse_id=caisse.id,
             mode_paiement="cash",
             statut="VALIDE",
             date_paiement=now,
@@ -216,12 +210,9 @@ async def regulariser_ecart(
         db.add(sortie)
         await db.flush()
         sortie_id = sortie.id
-        if ecart.devise == "USD":
-            caisse.solde_usd = (caisse.solde_usd or Decimal("0")) - montant
-        else:
-            caisse.solde_cdf = (caisse.solde_cdf or Decimal("0")) - montant
-
-    caisse.derniere_maj = now
+        # Le comptage fait foi : le solde théorique peut être inférieur au
+        # manque constaté (cf. contrainte de la base, qui reste le garde-fou).
+        mouvementer(caisse, ecart.devise, -montant, controler_solde=False)
 
     # Imputation budgétaire : l'écart de caisse est un produit ou une charge.
     poste.montant_paye = (poste.montant_paye or Decimal("0")) + montant

@@ -14,6 +14,8 @@ SourceDestType = Literal["CAISSE", "BANQUE"]
 
 class TransfertInterneBase(DecimalBaseModel):
     source_type: SourceDestType
+    #: Compte bancaire (BANQUE) ou caisse (CAISSE, `caisse_centrale.id`). Une
+    #: caisse sans id désigne la caisse par défaut.
     source_id: int | None = None
     destination_type: SourceDestType
     destination_id: int | None = None
@@ -28,8 +30,6 @@ class TransfertInterneBase(DecimalBaseModel):
         source_type = info.data.get("source_type")
         if source_type == "BANQUE" and value is None:
             raise ValueError("source_id requis pour une source BANQUE")
-        if source_type == "CAISSE" and value is not None:
-            raise ValueError("source_id interdit pour une source CAISSE")
         return value
 
     @field_validator("destination_id")
@@ -38,8 +38,6 @@ class TransfertInterneBase(DecimalBaseModel):
         destination_type = info.data.get("destination_type")
         if destination_type == "BANQUE" and value is None:
             raise ValueError("destination_id requis pour une destination BANQUE")
-        if destination_type == "CAISSE" and value is not None:
-            raise ValueError("destination_id interdit pour une destination CAISSE")
         return value
 
 

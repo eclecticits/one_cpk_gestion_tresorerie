@@ -49,6 +49,9 @@ class OrdreDecaissementCreate(DecimalBaseModel):
     # mode, jamais reçu du client.
     mode_paiement: str | None = None
     compte_bancaire_id: int | None = None
+    #: Caisse qui paiera un volet en espèces. Absente : la caisse choisie au
+    #: guichet (la caisse par défaut d'abord). Ignorée pour un volet bancaire.
+    caisse_id: int | None = None
     #: Avance « à valoir » (sorties directes seulement) : dépense faite pour
     #: une autre instance, qui la rembourse.
     a_valoir: bool = False
@@ -113,6 +116,7 @@ class OrdreDecaissementOut(DecimalBaseModel):
     mode_paiement: str | None = None
     canal: str | None = None
     compte_bancaire_id: int | None = None
+    caisse_id: int | None = None
     statut: str
     autorise_par: UUID | None = None
     autorise_le: datetime | None = None

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -54,7 +55,7 @@ import ClotureFields, {
 import CaisseSessionBanner from '../components/CaisseSessionBanner'
 import EcartsCaisseEnAttente from '../components/Treasury/EcartsCaisseEnAttente'
 import PageHeader from '../components/PageHeader'
-import { listOuvertures, getCaisseStatus, type Ouverture } from '../api/caisse'
+import { listOuvertures, getCaisseStatus, type CaisseStatusItem, type Ouverture } from '../api/caisse'
 
 const formatMoney = (value: number) =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD' }).format(value)
@@ -82,6 +83,13 @@ const formatBilletageResume = (
 
 export default function ClotureCaisse() {
   const { notifyError, notifySuccess } = useToast()
+  // Chaque caisse se compte et se clôture à part. Sans `caisse_id` : la caisse
+  // par défaut, comme avant les caisses multiples.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const caisseParam = Number(searchParams.get('caisse_id')) || null
+  const [caisses, setCaisses] = useState<CaisseStatusItem[]>([])
+  const caisseId = caisseParam ?? caisses.find((c) => c.is_default)?.id ?? null
+  const caisseCourante = caisses.find((c) => c.id === caisseId)
   const [balance, setBalance] = useState<ClotureBalance | null>(null)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -111,7 +119,7 @@ export default function ClotureCaisse() {
     const loadBalance = async () => {
       setLoading(true)
       try {
-        const data = await getClotureBalance()
+        const data = await getClotureBalance(caisseParam)
         setBalance(data)
         // Un nouveau comptage repart de zéro. Préremplir le physique avec le
         // théorique permettrait de clôturer sans avoir ouvert le tiroir.
@@ -129,19 +137,19 @@ export default function ClotureCaisse() {
       }
     }
     loadBalance()
-  }, [notifyError])
+  }, [notifyError, caisseParam])
 
   useEffect(() => {
     const loadHistory = async () => {
       try {
-        const items = await listClotures(20, 0)
+        const items = await listClotures(20, 0, caisseParam)
         setHistory(items || [])
       } catch (error) {
         console.error('Erreur chargement clôtures:', error)
       }
     }
     loadHistory()
-  }, [])
+  }, [caisseParam])
 
   useEffect(() => {
     const loadCaissiers = async () => {
@@ -259,6 +267,7 @@ export default function ClotureCaisse() {
     setSaving(true)
     try {
       const payload = {
+        caisse_id: caisseParam,
         solde_physique_usd: physiqueUsd,
         solde_physique_cdf: physiqueCdf,
         billetage_usd: denominationsUsd.length > 0
@@ -368,6 +377,7 @@ export default function ClotureCaisse() {
         date_debut: historyFilters.date_debut || undefined,
         date_fin: historyFilters.date_fin || undefined,
         caissier_id: historyFilters.caissier_id || undefined,
+        caisse_id: caisseParam ?? undefined,
         limit: 50,
         offset: 0,
       })
@@ -403,13 +413,18 @@ export default function ClotureCaisse() {
   const [ouvertures, setOuvertures] = useState<Ouverture[]>([])
   const [caisseOuverte, setCaisseOuverte] = useState<boolean | null>(null)
   const refreshCaisse = () => {
-    listOuvertures(20).then(setOuvertures).catch(() => {})
-    getCaisseStatus().then((s) => setCaisseOuverte(s.est_ouverte)).catch(() => {})
+    listOuvertures(20, caisseParam).then(setOuvertures).catch(() => {})
+    getCaisseStatus(caisseParam)
+      .then((s) => {
+        setCaisseOuverte(s.est_ouverte)
+        setCaisses(s.caisses || [])
+      })
+      .catch(() => {})
   }
   useEffect(() => {
     refreshCaisse()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [caisseParam])
 
   return (
     <div className={styles.container}>
@@ -418,6 +433,16 @@ export default function ClotureCaisse() {
         subtitle="Comptez les espèces, rapprochez-les du solde théorique et archivez le procès-verbal de la journée."
         actions={
           <div className={styles.headerMeta}>
+            {caisses.length > 1 && (
+              <select
+                className={styles.caisseSelect}
+                aria-label="Caisse"
+                value={caisseId ?? ''}
+                onChange={(event) => setSearchParams({ caisse_id: event.target.value })}
+              >
+                {caisses.map((c) => <option key={c.id} value={c.id}>{c.nom}</option>)}
+              </select>
+            )}
             {balance && (
               <span className={styles.periodBadge}>
                 <CalendarDays size={15} aria-hidden="true" />
@@ -436,13 +461,17 @@ export default function ClotureCaisse() {
               }`}
             >
               <span className={styles.statusDot} aria-hidden="true" />
-              {caisseOuverte === true ? 'Caisse ouverte' : caisseOuverte === false ? 'Caisse fermée' : 'Statut en cours…'}
+              {caisseOuverte === true
+                ? (caisses.length > 1 ? `${caisseCourante?.nom ?? 'Caisse'} ouverte` : 'Caisse ouverte')
+                : caisseOuverte === false
+                  ? (caisses.length > 1 ? `${caisseCourante?.nom ?? 'Caisse'} fermée` : 'Caisse fermée')
+                  : 'Statut en cours…'}
             </span>
           </div>
         }
       />
 
-      <CaisseSessionBanner onChanged={refreshCaisse} />
+      <CaisseSessionBanner onChanged={refreshCaisse} caisseId={caisseParam} />
       <EcartsCaisseEnAttente onChanged={refreshCaisse} />
 
       {ouvertures.length > 0 && (

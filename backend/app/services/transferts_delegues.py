@@ -41,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models.banque import Banque
+from app.models.caisse_centrale import CaisseCentrale
 from app.models.compte_bancaire import CompteBancaire
 from app.models.transfert_interne import (
     STATUT_CONTREPASSE,
@@ -50,6 +51,7 @@ from app.models.transfert_interne import (
 from app.models.user import User
 from app.schemas.sortie_fonds import SortieFondsOut
 from app.services import recherche_numero
+from app.services.caisses import filtre_caisse
 
 TYPE_VERSEMENT_BANQUE = "versement_banque"
 TYPE_APPROVISIONNEMENT_CAISSE = "approvisionnement_caisse"
@@ -104,6 +106,8 @@ class FiltresSorties:
     mode_paiement: str | None = None
     canal: str | None = None
     compte_bancaire_id: int | None = None
+    #: Caisse précise : la jambe caisse du transfert doit la désigner.
+    caisse: CaisseCentrale | None = None
     statut: str | None = None
     reference: str | None = None
     #: Numéro cherché (sortie, retour ou référence) : un transfert ne porte que
@@ -143,7 +147,10 @@ def _jambe_bancaire():
     caisse n'a pas de compte, son identifiant est NULL. C'est le compte que le
     chemin historique stocke dans `compte_bancaire_id`, dans les deux sens.
     """
-    return func.coalesce(TransfertInterne.destination_id, TransfertInterne.source_id)
+    return case(
+        (TransfertInterne.destination_type == "BANQUE", TransfertInterne.destination_id),
+        else_=TransfertInterne.source_id,
+    )
 
 
 def _conditions(tenant_id: int, filtres: FiltresSorties) -> list:
@@ -187,6 +194,12 @@ def _conditions(tenant_id: int, filtres: FiltresSorties) -> list:
         conditions.append(TransfertInterne.date_transfert <= filtres.date_fin)
     if filtres.compte_bancaire_id:
         conditions.append(_jambe_bancaire() == filtres.compte_bancaire_id)
+    if filtres.caisse is not None:
+        jambe_caisse = case(
+            (TransfertInterne.source_type == "CAISSE", TransfertInterne.source_id),
+            else_=TransfertInterne.destination_id,
+        )
+        conditions.append(filtre_caisse(jambe_caisse, filtres.caisse))
     if filtres.reference:
         conditions.append(TransfertInterne.reference.ilike(f"%{filtres.reference}%"))
     motif_numero = recherche_numero.motif(filtres.numero)
@@ -213,9 +226,17 @@ def _requete_jointe():
             BanqueDestination,
             Executant,
         )
-        .outerjoin(CompteSource, TransfertInterne.source_id == CompteSource.id)
+        # Une jambe CAISSE porte l'id d'une caisse, pas d'un compte : ne la
+        # joindre aux comptes bancaires que si elle est BANQUE.
+        .outerjoin(
+            CompteSource,
+            and_(TransfertInterne.source_type == "BANQUE", TransfertInterne.source_id == CompteSource.id),
+        )
         .outerjoin(BanqueSource, CompteSource.banque_id == BanqueSource.id)
-        .outerjoin(CompteDestination, TransfertInterne.destination_id == CompteDestination.id)
+        .outerjoin(
+            CompteDestination,
+            and_(TransfertInterne.destination_type == "BANQUE", TransfertInterne.destination_id == CompteDestination.id),
+        )
         .outerjoin(BanqueDestination, CompteDestination.banque_id == BanqueDestination.id)
         .outerjoin(Executant, TransfertInterne.execute_par == Executant.id)
     )

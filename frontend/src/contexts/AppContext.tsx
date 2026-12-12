@@ -90,6 +90,7 @@ const COMPTA_PERMISSIONS = ['compta.lecture', 'compta.saisie', 'compta.validatio
 const PAGES_ENTREE: Record<AppId, { path: string; permissions: string[] }[]> = {
   TREASURY: [
     { path: '/dashboard', permissions: ['dashboard'] },
+    { path: '/tresorerie/caisse', permissions: ['encaissements', 'sorties_fonds'] },
     { path: '/encaissements', permissions: ['encaissements'] },
     { path: '/requisitions', permissions: ['requisitions'] },
     { path: '/validation', permissions: ['validation'] },
@@ -119,7 +120,7 @@ export function detectAppFromPath(pathname: string): AppId | null {
   for (const { prefix, app } of ROUTE_TO_APP) {
     if (pathname.startsWith(prefix)) return app
   }
-  const treasuryPaths = ['/', '/encaissements', '/requisitions', '/validation', '/sorties-fonds', '/budget', '/rapports', '/cloture-caisse', '/remboursement-transport', '/services', '/experts-comptables', '/settings', '/organisation-settings', '/denominations', '/audit-logs', '/historique-imports', '/requisitions-ocr', '/super-admin', '/global-monitoring']
+  const treasuryPaths = ['/', '/encaissements', '/requisitions', '/validation', '/sorties-fonds', '/tresorerie', '/budget', '/rapports', '/cloture-caisse', '/remboursement-transport', '/services', '/experts-comptables', '/settings', '/organisation-settings', '/denominations', '/audit-logs', '/historique-imports', '/requisitions-ocr', '/super-admin', '/global-monitoring']
   if (treasuryPaths.some(p => pathname === p || pathname.startsWith(p + '/'))) {
     return 'TREASURY'
   }

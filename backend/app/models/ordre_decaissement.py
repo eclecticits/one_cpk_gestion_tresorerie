@@ -166,6 +166,14 @@ class OrdreDecaissement(BeneficiaireIdentifieMixin, Base):
         nullable=False,
         index=True,
     )
+    # Caisse touchée par l'opération (cf. `app.services.caisses`). Vide pour une
+    # opération purement bancaire.
+    caisse_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("caisse_centrale.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     # NULL = ordre de sortie directe (sans réquisition), programmé par un
     # utilisateur disposant de can_direct_disbursement et payé par la caisse.
     requisition_id: Mapped[uuid.UUID | None] = mapped_column(

@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Landmark, Save, X } from 'lucide-react'
+import { Landmark, Save, Wallet, X } from 'lucide-react'
 import { createCompteBancaire, updateCompteBancaire } from '../../api/banques'
 import type { CompteBancaire } from '../../types/banque'
 import { useNotification } from '../../contexts/NotificationContext'
 import styles from './AddBankAccountModal.module.css'
 
 interface Props {
-  banqueId: number
+  banqueId: number | null
   banqueNom: string
   onClose: () => void
   onSuccess: () => void
   account?: CompteBancaire | null
+  accountType?: 'BANK' | 'CASH'
 }
 
 type FormState = {
@@ -36,7 +37,7 @@ type FieldErrors = Partial<Record<keyof FormState | 'banque', string>>
 const cleanText = (value: string) => value.trim().replace(/\s+/g, ' ')
 const optionalText = (value: string) => cleanText(value) || null
 
-export default function AddBankAccountModal({ banqueId, banqueNom, onClose, onSuccess, account }: Props) {
+export default function AddBankAccountModal({ banqueId, banqueNom, onClose, onSuccess, account, accountType = 'BANK' }: Props) {
   const { showError } = useNotification()
   const [loading, setLoading] = useState(false)
   const [errors, setErrors] = useState<FieldErrors>({})
@@ -86,7 +87,7 @@ export default function AddBankAccountModal({ banqueId, banqueNom, onClose, onSu
     const nextErrors: FieldErrors = {}
     const soldeInitial = Number(formData.solde_initial)
 
-    if (!banqueId) nextErrors.banque = 'Banque obligatoire.'
+    if (accountType === 'BANK' && !banqueId) nextErrors.banque = 'Banque obligatoire.'
     if (!cleanText(formData.intitule)) nextErrors.intitule = 'Intitulé obligatoire.'
     if (!cleanText(formData.numero_compte)) nextErrors.numero_compte = 'Numéro de compte obligatoire.'
     if (!formData.devise) nextErrors.devise = 'Devise obligatoire.'
@@ -106,7 +107,7 @@ export default function AddBankAccountModal({ banqueId, banqueNom, onClose, onSu
     try {
       const swiftBic = optionalText(formData.code_swift_bic)
       const payload = {
-        banque_id: banqueId,
+        banque_id: accountType === 'BANK' ? banqueId : null,
         intitule: cleanText(formData.intitule),
         numero_compte: cleanText(formData.numero_compte),
         rib: optionalText(formData.rib),
@@ -121,6 +122,7 @@ export default function AddBankAccountModal({ banqueId, banqueNom, onClose, onSu
         is_active: formData.is_active,
         is_principal: formData.is_principal,
         observations: optionalText(formData.observations),
+        account_type: accountType,
       }
       if (account?.id) {
         await updateCompteBancaire(account.id, payload)
@@ -148,10 +150,10 @@ export default function AddBankAccountModal({ banqueId, banqueNom, onClose, onSu
       <div className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="bank-account-modal-title">
         <div className={styles.header}>
           <div className={styles.title}>
-            <Landmark size={20} />
+            {accountType === 'CASH' ? <Wallet size={20} /> : <Landmark size={20} />}
             <div className={styles.titleText}>
               <span id="bank-account-modal-title">
-                {account ? 'Modifier le compte bancaire' : 'Nouveau compte bancaire'}
+                {account ? (accountType === 'CASH' ? 'Modifier la caisse' : 'Modifier le compte bancaire') : (accountType === 'CASH' ? 'Nouvelle caisse' : 'Nouveau compte bancaire')}
               </span>
               <small>{banqueNom}</small>
             </div>
@@ -164,10 +166,10 @@ export default function AddBankAccountModal({ banqueId, banqueNom, onClose, onSu
         <form onSubmit={handleSubmit} className={styles.form}>
           <div className={styles.body}>
             <section className={styles.section}>
-              <h3>Identification bancaire</h3>
+              <h3>{accountType === 'CASH' ? 'Identification de la caisse' : 'Identification bancaire'}</h3>
               <div className={styles.formGrid}>
                 <div className={styles.field}>
-                  <label>Banque <span>*</span></label>
+                  <label>{accountType === 'CASH' ? 'Espace' : 'Banque'} {accountType === 'BANK' && <span>*</span>}</label>
                   <input type="text" value={banqueNom} disabled />
                   {errors.banque && <p className={styles.error}>{errors.banque}</p>}
                 </div>

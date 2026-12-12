@@ -7,6 +7,7 @@ import type { CompteBancaire } from '../types/banque'
 import { toNumber } from '../utils/amount'
 import { useToast } from '../hooks/useToast'
 import ChangementCanalPaiement from './ChangementCanalPaiement'
+import CaisseSelect from './tresorerie/CaisseSelect'
 import BeneficiaireIdentification, { BENEFICIAIRE_VIDE, payloadBeneficiaire, type BeneficiaireSaisie } from './BeneficiaireIdentification'
 
 interface PlanDecaissementProps {
@@ -175,6 +176,7 @@ export default function PlanDecaissement({ requisition, currentUserId, canAuthor
   const [montantsPoste, setMontantsPoste] = useState<Record<number, string>>({})
   const [modeTranche, setModeTranche] = useState('')
   const [compteTranche, setCompteTranche] = useState('')
+  const [caisseTranche, setCaisseTranche] = useState('')
   const [comptes, setComptes] = useState<CompteBancaire[]>([])
 
   // Volets de règlement de la réquisition. Le détail serveur les fournit ; quand
@@ -489,6 +491,7 @@ export default function PlanDecaissement({ requisition, currentUserId, canAuthor
         lignes,
         mode_paiement: modeTranche,
         compte_bancaire_id: canalTranche === 'BANQUE' && compteTranche ? Number(compteTranche) : null,
+        caisse_id: canalTranche === 'CAISSE' && caisseTranche ? Number(caisseTranche) : null,
       })
       notifySuccess('Ordre autorisé', `${fmtUsd(montantNum)} pour ${beneficiaire.trim()} — la caisse peut payer.`)
       setBeneficiaire('')
@@ -803,6 +806,16 @@ export default function PlanDecaissement({ requisition, currentUserId, canAuthor
                 ))}
               </select>
             </div>
+            {canalTranche === 'CAISSE' && (
+              <CaisseSelect
+                value={caisseTranche}
+                onChange={setCaisseTranche}
+                id="caisse-tranche"
+                style={{ flex: '2 1 220px' }}
+                labelStyle={{ fontSize: '12px', fontWeight: 600, color: '#374151', display: 'block', marginBottom: '4px' }}
+                selectStyle={{ width: '100%', padding: '8px', border: '1px solid #d1d5db', borderRadius: '6px' }}
+              />
+            )}
             {canalTranche === 'BANQUE' && (
               <div style={{ flex: '2 1 260px' }}>
                 <label style={{ fontSize: '12px', fontWeight: 600, color: '#374151', display: 'block', marginBottom: '4px' }}>

@@ -50,14 +50,16 @@ class TransfertInterne(Base):
             "devise IN ('USD','CDF')",
             name="ck_transferts_internes_devise",
         ),
+        # La caisse est désignée par son id (`caisse_centrale.id`), un compte
+        # bancaire aussi (`comptes_bancaires.id`) : caisse → caisse possible.
+        # Une caisse sans id est la caisse par défaut (lignes anciennes).
         CheckConstraint(
-            "(source_type = 'CAISSE' AND source_id IS NULL) OR "
-            "(source_type = 'BANQUE' AND source_id IS NOT NULL)",
-            name="ck_transferts_internes_source_ref",
+            "source_type = 'CAISSE' OR source_id IS NOT NULL", name="ck_transferts_internes_source_ref"
         ),
+        # La caisse est désignée par son id (`caisse_centrale.id`), un compte
+        # bancaire aussi (`comptes_bancaires.id`) : caisse → caisse possible.
         CheckConstraint(
-            "(destination_type = 'CAISSE' AND destination_id IS NULL) OR "
-            "(destination_type = 'BANQUE' AND destination_id IS NOT NULL)",
+            "destination_type = 'CAISSE' OR destination_id IS NOT NULL",
             name="ck_transferts_internes_destination_ref",
         ),
         # Une contre-passation est un montant positif source/destination

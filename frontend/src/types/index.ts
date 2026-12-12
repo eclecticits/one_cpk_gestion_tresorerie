@@ -296,6 +296,7 @@ export interface OrdreDecaissement {
   mode_paiement?: ModePaiement | string | null
   canal?: 'CAISSE' | 'BANQUE' | string | null
   compte_bancaire_id?: number | null
+  caisse_id?: number | null
   statut: 'AUTORISE' | 'PAYE' | 'ANNULE' | string
   autorise_par?: string | null
   autorise_le?: string | null

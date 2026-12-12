@@ -20,8 +20,10 @@ from decimal import Decimal
 from sqlalchemy import and_, case, func, null, or_, select, union_all
 from sqlalchemy.dialects.postgresql import UUID
 
+from app.models.caisse_centrale import CaisseCentrale
 from app.models.encaissement import Encaissement
 from app.models.payment_history import PaymentHistory
+from app.services.caisses import filtre_caisse
 
 
 PAYMENT_STATUS_ACTIVE = "ACTIF"
@@ -62,7 +64,7 @@ def flux_encaissements(organisation_id: int):
     """Sous-requête des entrées d'argent, une ligne par versement encaissé.
 
     Colonnes : `encaissement_id`, `versement_id` (nul pour un repli d'en-tête),
-    `canal`, `compte_bancaire_id`, `devise`, `mode_paiement`, `reference`,
+    `canal`, `compte_bancaire_id`, `caisse_id`, `devise`, `mode_paiement`, `reference`,
     `montant` (dans la devise de perception), `date_flux` (la date à laquelle
     l'argent est entré, pas celle de la note) et `facteur` (cf.
     `facteur_devise_sql` : `montant / facteur` est le montant dans l'unité de
@@ -74,6 +76,7 @@ def flux_encaissements(organisation_id: int):
             PaymentHistory.id.label("versement_id"),
             PaymentHistory.canal.label("canal"),
             PaymentHistory.compte_bancaire_id.label("compte_bancaire_id"),
+            PaymentHistory.caisse_id.label("caisse_id"),
             PaymentHistory.devise.label("devise"),
             PaymentHistory.mode_paiement.label("mode_paiement"),
             PaymentHistory.reference.label("reference"),
@@ -105,6 +108,7 @@ def flux_encaissements(organisation_id: int):
         null().cast(UUID(as_uuid=True)).label("versement_id"),
         func.coalesce(Encaissement.canal, "CAISSE").label("canal"),
         Encaissement.compte_bancaire_id.label("compte_bancaire_id"),
+        Encaissement.caisse_id.label("caisse_id"),
         func.coalesce(Encaissement.devise_perception, "USD").label("devise"),
         Encaissement.mode_paiement.label("mode_paiement"),
         Encaissement.reference.label("reference"),
@@ -198,6 +202,71 @@ def condition_canal_note(canal: str):
     return or_(
         versement_sur_canal,
         and_(sans_versement, func.upper(func.coalesce(Encaissement.canal, "CAISSE")) == canal),
+    )
+
+
+def condition_compte_note(compte_bancaire_id: int):
+    """Même règle que le filtre de canal, mais pour une caisse/banque précise.
+
+    Une note peut être mixte : les versements actifs font alors foi. Une note
+    ancienne sans historique de versements reprend son compte d'en-tête.
+    """
+    versement_sur_compte = (
+        select(PaymentHistory.id)
+        .where(
+            PaymentHistory.encaissement_id == Encaissement.id,
+            PaymentHistory.statut == PAYMENT_STATUS_ACTIVE,
+            PaymentHistory.compte_bancaire_id == compte_bancaire_id,
+        )
+        .exists()
+    )
+    sans_versement = ~(
+        select(PaymentHistory.id)
+        .where(
+            PaymentHistory.encaissement_id == Encaissement.id,
+            PaymentHistory.statut == PAYMENT_STATUS_ACTIVE,
+        )
+        .exists()
+    )
+    return or_(
+        versement_sur_compte,
+        and_(sans_versement, Encaissement.compte_bancaire_id == compte_bancaire_id),
+    )
+
+
+def condition_caisse_note(caisse: CaisseCentrale):
+    """Même règle que le filtre de compte, pour une caisse précise.
+
+    Un versement sans `caisse_id` versé en caisse appartient à la caisse par
+    défaut (cf. `caisses.filtre_caisse`) : le canal est donc vérifié aussi,
+    sans quoi les versements bancaires, eux aussi sans caisse, y entreraient.
+    """
+    canal_caisse_ph = func.upper(func.coalesce(PaymentHistory.canal, "CAISSE")) == "CAISSE"
+    versement_en_caisse = (
+        select(PaymentHistory.id)
+        .where(
+            PaymentHistory.encaissement_id == Encaissement.id,
+            PaymentHistory.statut == PAYMENT_STATUS_ACTIVE,
+            canal_caisse_ph,
+            filtre_caisse(PaymentHistory.caisse_id, caisse),
+        )
+        .exists()
+    )
+    sans_versement = ~(
+        select(PaymentHistory.id)
+        .where(
+            PaymentHistory.encaissement_id == Encaissement.id,
+            PaymentHistory.statut == PAYMENT_STATUS_ACTIVE,
+        )
+        .exists()
+    )
+    return or_(
+        versement_en_caisse,
+        and_(
+            sans_versement,
+            func.upper(func.coalesce(Encaissement.canal, "CAISSE")) == "CAISSE",
+            filtre_caisse(Encaissement.caisse_id, caisse),
+        ),
     )
 
 

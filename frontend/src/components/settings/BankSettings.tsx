@@ -10,6 +10,7 @@ import {
 import type { Banque, CompteBancaire } from '../../types/banque'
 import { useNotification } from '../../contexts/NotificationContext'
 import AddBankAccountModal from '../modals/AddBankAccountModal'
+import CaissesSettings from './CaissesSettings'
 import styles from './BankSettings.module.css'
 
 type BankFormState = {
@@ -218,6 +219,8 @@ export default function BankSettings() {
           </form>
         </div>
       )}
+
+      <CaissesSettings />
 
       {loading ? (
         <div className={styles.loading}>Chargement...</div>

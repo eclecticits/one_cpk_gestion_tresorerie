@@ -29,6 +29,8 @@ class SortieFondsCreate(DecimalBaseModel):
     devise: Literal["USD", "CDF"] = "USD"
     canal: Literal["CAISSE", "BANQUE"] = "CAISSE"
     compte_bancaire_id: int | None = None
+    #: Caisse débitée (canal CAISSE) ou approvisionnée ; vide = caisse par défaut.
+    caisse_id: int | None = None
     statut: str | None = None
     motif: str | None = None
     beneficiaire: str | None = None
@@ -63,6 +65,8 @@ class SortieFondsDraftCreate(DecimalBaseModel):
     devise: Literal["USD", "CDF"] = "USD"
     canal: Literal["CAISSE", "BANQUE"] = "CAISSE"
     compte_bancaire_id: int | None = None
+    #: Caisse débitée (canal CAISSE) ou approvisionnée ; vide = caisse par défaut.
+    caisse_id: int | None = None
     motif: str | None = None
     beneficiaire: str | None = None
     piece_justificative: str | None = None
@@ -98,6 +102,8 @@ class SortieFondsOut(DecimalBaseModel):
     devise: Literal["USD", "CDF"] = "USD"
     canal: Literal["CAISSE", "BANQUE"] = "CAISSE"
     compte_bancaire_id: int | None = None
+    #: Caisse débitée (canal CAISSE) ou approvisionnée ; vide = caisse par défaut.
+    caisse_id: int | None = None
     reference_numero: str | None = None
     idempotency_key: str | None = None
     nature_mouvement: Literal["BUDGETAIRE", "HORS_BUDGET_A_REGULARISER", "FONDS_DE_TIERS", "TRANSFERT_INTERNE", "A_IDENTIFIER"] = "BUDGETAIRE"

@@ -17,12 +17,14 @@ from app.models.transfert_interne import TransfertInterne
 from app.models.user import User
 from app.schemas.banque import CompteBancaireOut
 from app.schemas.treasury import (
+    TreasuryCaisseItemOut,
     TreasuryCaisseOut,
     TreasuryConfirmClassificationRequest,
     TreasuryConfirmClassificationResponse,
     TreasuryOverviewOut,
 )
 from app.services.ai_batch_service import AIBatchProcessor
+from app.services.caisses import filtre_caisse, lister_caisses, soldes_agreges
 from app.services.encaissement_flux import flux_encaissements
 from app.services.ai_memory_service import AIMemoryService
 from app.services.report_cache import invalidate_report_summary_cache
@@ -33,25 +35,10 @@ from app.services.report_cache import invalidate_report_summary_cache
 router = APIRouter()
 
 
-@router.get("/soldes", response_model=TreasuryOverviewOut)
-async def get_treasury_balances(
-    tenant_id: int = Depends(get_current_tenant_id),
-    user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-) -> TreasuryOverviewOut:
-    caisse_res = await db.execute(
-        select(CaisseCentrale).where(CaisseCentrale.organisation_id == tenant_id).limit(1)
-    )
-    caisse = caisse_res.scalar_one_or_none()
-    if caisse is None:
-        caisse_out = TreasuryCaisseOut(solde_usd=Decimal("0"), solde_cdf=Decimal("0"), derniere_maj=None)
-    else:
-        caisse_out = TreasuryCaisseOut(
-            solde_usd=caisse.solde_usd,
-            solde_cdf=caisse.solde_cdf,
-            derniere_maj=caisse.derniere_maj,
-        )
-
+async def _vue_tresorerie(db: AsyncSession, tenant_id: int) -> TreasuryOverviewOut:
+    """Soldes de trésorerie : somme des caisses, chaque caisse, chaque compte."""
+    caisses = await lister_caisses(db, tenant_id)
+    solde_usd, solde_cdf, derniere_maj = await soldes_agreges(db, tenant_id)
     comptes_res = await db.execute(
         select(CompteBancaire)
         .options(selectinload(CompteBancaire.banque))
@@ -59,148 +46,105 @@ async def get_treasury_balances(
         .where(CompteBancaire.account_type == "BANK")
         .order_by(CompteBancaire.id.asc())
     )
-    comptes = [CompteBancaireOut.model_validate(c) for c in comptes_res.scalars().all()]
-    return TreasuryOverviewOut(caisse=caisse_out, comptes=comptes)
-
-
-async def _recalculate_treasury_balances(
-    tenant_id: int,
-    db: AsyncSession,
-) -> CaisseCentrale:
-    caisse_res = await db.execute(
-        select(CaisseCentrale).where(CaisseCentrale.organisation_id == tenant_id).limit(1)
+    return TreasuryOverviewOut(
+        # `caisse` reste l'agrégat lu par le tableau de bord : toutes les caisses.
+        caisse=TreasuryCaisseOut(solde_usd=solde_usd, solde_cdf=solde_cdf, derniere_maj=derniere_maj),
+        caisses=[TreasuryCaisseItemOut.model_validate(c) for c in caisses],
+        comptes=[CompteBancaireOut.model_validate(c) for c in comptes_res.scalars().all()],
     )
-    caisse = caisse_res.scalar_one_or_none()
-    if caisse is None:
-        caisse = CaisseCentrale(organisation_id=tenant_id, solde_usd=0, solde_cdf=0)
-        db.add(caisse)
-        await db.flush()
 
-    cash_init_usd_res = await db.execute(
-        select(func.coalesce(func.sum(CompteBancaire.solde_initial), 0)).where(
-            CompteBancaire.organisation_id == tenant_id,
-            CompteBancaire.account_type == "CASH",
-            CompteBancaire.devise == "USD",
-            CompteBancaire.is_active.is_(True),
+
+@router.get("/soldes", response_model=TreasuryOverviewOut)
+async def get_treasury_balances(
+    tenant_id: int = Depends(get_current_tenant_id),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> TreasuryOverviewOut:
+    return await _vue_tresorerie(db, tenant_id)
+
+
+async def _solde_recalcule(db: AsyncSession, tenant_id: int, caisse: CaisseCentrale, devise: str) -> Decimal:
+    """Solde de `caisse` dans `devise`, refait depuis ses seuls mouvements."""
+
+    async def _somme(query) -> Decimal:
+        return Decimal((await db.execute(query)).scalar_one() or 0)
+
+    sortie_valide = (SortieFonds.statut.is_(None)) | (SortieFonds.statut == "VALIDE")
+    solde = Decimal("0")
+    if caisse.is_default:
+        # Les soldes initiaux des anciens comptes CASH (« Caisse USD », « Caisse
+        # CDF ») datent de la caisse unique : ils reviennent à la caisse par défaut.
+        solde += await _somme(
+            select(func.coalesce(func.sum(CompteBancaire.solde_initial), 0)).where(
+                CompteBancaire.organisation_id == tenant_id,
+                CompteBancaire.account_type == "CASH",
+                CompteBancaire.devise == devise,
+                CompteBancaire.is_active.is_(True),
+            )
         )
-    )
-    cash_init_cdf_res = await db.execute(
-        select(func.coalesce(func.sum(CompteBancaire.solde_initial), 0)).where(
-            CompteBancaire.organisation_id == tenant_id,
-            CompteBancaire.account_type == "CASH",
-            CompteBancaire.devise == "CDF",
-            CompteBancaire.is_active.is_(True),
-        )
-    )
-
     # Entrées de caisse : comptées versement par versement, car une note peut
-    # être encaissée en deux fois vers deux destinations différentes. La lire sur
-    # l'en-tête mettrait le versement bancaire dans le tiroir.
+    # être encaissée en deux fois vers deux destinations différentes.
     flux = flux_encaissements(tenant_id)
-    enc_usd_res = await db.execute(
+    solde += await _somme(
         select(func.coalesce(func.sum(flux.c.montant), 0)).where(
-            flux.c.canal == "CAISSE",
-            flux.c.devise == "USD",
+            flux.c.canal == "CAISSE", flux.c.devise == devise, filtre_caisse(flux.c.caisse_id, caisse)
         )
     )
-    enc_cdf_res = await db.execute(
-        select(func.coalesce(func.sum(flux.c.montant), 0)).where(
-            flux.c.canal == "CAISSE",
-            flux.c.devise == "CDF",
-        )
-    )
-
-    sorties_usd_res = await db.execute(
+    solde -= await _somme(
         select(func.coalesce(func.sum(SortieFonds.montant_paye), 0)).where(
             SortieFonds.organisation_id == tenant_id,
-            (SortieFonds.statut.is_(None)) | (SortieFonds.statut == "VALIDE"),
+            sortie_valide,
             SortieFonds.canal == "CAISSE",
-            SortieFonds.devise == "USD",
+            SortieFonds.devise == devise,
+            filtre_caisse(SortieFonds.caisse_id, caisse),
         )
     )
-    sorties_cdf_res = await db.execute(
+    # Approvisionnements (banque -> caisse) : canal BANQUE, mais ils CRÉDITENT
+    # la caisse désignée.
+    solde += await _somme(
         select(func.coalesce(func.sum(SortieFonds.montant_paye), 0)).where(
             SortieFonds.organisation_id == tenant_id,
-            (SortieFonds.statut.is_(None)) | (SortieFonds.statut == "VALIDE"),
-            SortieFonds.canal == "CAISSE",
-            SortieFonds.devise == "CDF",
-        )
-    )
-
-    # Approvisionnements caisse (banque -> caisse) : canal BANQUE, donc absents
-    # du total des sorties caisse ci-dessus. Ils CRÉDITENT la caisse et doivent
-    # être ajoutés explicitement, sinon l'argent retiré de la banque n'apparaît
-    # jamais en caisse (rupture d'équilibre).
-    appro_usd_res = await db.execute(
-        select(func.coalesce(func.sum(SortieFonds.montant_paye), 0)).where(
-            SortieFonds.organisation_id == tenant_id,
-            (SortieFonds.statut.is_(None)) | (SortieFonds.statut == "VALIDE"),
+            sortie_valide,
             SortieFonds.type_sortie == "approvisionnement_caisse",
-            SortieFonds.devise == "USD",
+            SortieFonds.devise == devise,
+            filtre_caisse(SortieFonds.caisse_id, caisse),
         )
     )
-    appro_cdf_res = await db.execute(
-        select(func.coalesce(func.sum(SortieFonds.montant_paye), 0)).where(
-            SortieFonds.organisation_id == tenant_id,
-            (SortieFonds.statut.is_(None)) | (SortieFonds.statut == "VALIDE"),
-            SortieFonds.type_sortie == "approvisionnement_caisse",
-            SortieFonds.devise == "CDF",
-        )
-    )
-
-    # Transferts internes (module dédié) : caisse créditée si destination = CAISSE,
-    # débitée si source = CAISSE. Ignorés par l'ancien calcul (autre source de
-    # « fonds qui disparaissent »).
-    async def _transfert_sum(devise: str, *, as_destination: bool) -> Decimal:
-        col = TransfertInterne.destination_type if as_destination else TransfertInterne.source_type
-        res_t = await db.execute(
+    # Transferts internes, caisse → caisse compris : chaque jambe compte pour
+    # la caisse qu'elle désigne.
+    for type_col, id_col, signe in (
+        (TransfertInterne.destination_type, TransfertInterne.destination_id, 1),
+        (TransfertInterne.source_type, TransfertInterne.source_id, -1),
+    ):
+        solde += signe * await _somme(
             select(func.coalesce(func.sum(TransfertInterne.montant), 0)).where(
                 TransfertInterne.organisation_id == tenant_id,
-                col == "CAISSE",
+                type_col == "CAISSE",
+                filtre_caisse(id_col, caisse),
                 TransfertInterne.devise == devise,
             )
         )
-        return Decimal(res_t.scalar_one() or 0)
-
     # Retours en caisse (reliquats d'avances rendus) : `create_retour_caisse`
-    # CRÉDITE la caisse au fil de l'eau. Sans ce terme, le recalcul repartirait
-    # d'une formule qui les ignore et EFFACERAIT ces crédits — le solde chuterait
-    # du total des retours à chaque appel de /tresorerie/soldes/recalculate.
-    async def _retour_sum(devise: str) -> Decimal:
-        res_r = await db.execute(
-            select(func.coalesce(func.sum(RetourCaisse.montant), 0)).where(
-                RetourCaisse.organisation_id == tenant_id,
-                RetourCaisse.statut == "VALIDE",
-                RetourCaisse.canal == "CAISSE",
-                RetourCaisse.devise == devise,
-            )
+    # CRÉDITE la caisse au fil de l'eau ; sans ce terme le recalcul les effacerait.
+    solde += await _somme(
+        select(func.coalesce(func.sum(RetourCaisse.montant), 0)).where(
+            RetourCaisse.organisation_id == tenant_id,
+            RetourCaisse.statut == "VALIDE",
+            RetourCaisse.canal == "CAISSE",
+            RetourCaisse.devise == devise,
+            filtre_caisse(RetourCaisse.caisse_id, caisse),
         )
-        return Decimal(res_r.scalar_one() or 0)
-
-    cash_init_usd = Decimal(cash_init_usd_res.scalar_one() or 0)
-    cash_init_cdf = Decimal(cash_init_cdf_res.scalar_one() or 0)
-    enc_usd = Decimal(enc_usd_res.scalar_one() or 0)
-    enc_cdf = Decimal(enc_cdf_res.scalar_one() or 0)
-    sorties_usd = Decimal(sorties_usd_res.scalar_one() or 0)
-    sorties_cdf = Decimal(sorties_cdf_res.scalar_one() or 0)
-    appro_usd = Decimal(appro_usd_res.scalar_one() or 0)
-    appro_cdf = Decimal(appro_cdf_res.scalar_one() or 0)
-    transf_in_usd = await _transfert_sum("USD", as_destination=True)
-    transf_in_cdf = await _transfert_sum("CDF", as_destination=True)
-    transf_out_usd = await _transfert_sum("USD", as_destination=False)
-    transf_out_cdf = await _transfert_sum("CDF", as_destination=False)
-    retours_usd = await _retour_sum("USD")
-    retours_cdf = await _retour_sum("CDF")
-
-    caisse.solde_usd = (
-        cash_init_usd + enc_usd + appro_usd + transf_in_usd + retours_usd
-        - sorties_usd - transf_out_usd
     )
-    caisse.solde_cdf = (
-        cash_init_cdf + enc_cdf + appro_cdf + transf_in_cdf + retours_cdf
-        - sorties_cdf - transf_out_cdf
-    )
-    return caisse
+    return solde
+
+
+async def _recalculate_treasury_balances(tenant_id: int, db: AsyncSession) -> list[CaisseCentrale]:
+    """Refait le solde de chaque caisse depuis ses mouvements. Rend les caisses."""
+    caisses = await lister_caisses(db, tenant_id, actives_seulement=False)
+    for caisse in caisses:
+        caisse.solde_usd = await _solde_recalcule(db, tenant_id, caisse, "USD")
+        caisse.solde_cdf = await _solde_recalcule(db, tenant_id, caisse, "CDF")
+    return caisses
 
 
 @router.post(
@@ -213,24 +157,10 @@ async def recalculate_treasury_balances(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> TreasuryOverviewOut:
-    caisse = await _recalculate_treasury_balances(tenant_id, db)
+    await _recalculate_treasury_balances(tenant_id, db)
     await db.commit()
     await invalidate_report_summary_cache(tenant_id)
-    caisse_out = TreasuryCaisseOut(
-        solde_usd=caisse.solde_usd,
-        solde_cdf=caisse.solde_cdf,
-        derniere_maj=caisse.derniere_maj,
-    )
-
-    comptes_res = await db.execute(
-        select(CompteBancaire)
-        .options(selectinload(CompteBancaire.banque))
-        .where(CompteBancaire.organisation_id == tenant_id)
-        .where(CompteBancaire.account_type == "BANK")
-        .order_by(CompteBancaire.id.asc())
-    )
-    comptes = [CompteBancaireOut.model_validate(c) for c in comptes_res.scalars().all()]
-    return TreasuryOverviewOut(caisse=caisse_out, comptes=comptes)
+    return await _vue_tresorerie(db, tenant_id)
 
 
 @router.post(

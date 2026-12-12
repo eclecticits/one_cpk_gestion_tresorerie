@@ -79,6 +79,14 @@ class RetourCaisse(Base):
         nullable=False,
         index=True,
     )
+    # Caisse touchée par l'opération (cf. `app.services.caisses`). Vide pour une
+    # opération purement bancaire.
+    caisse_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("caisse_centrale.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     # Sortie de fonds d'origine : lien obligatoire (RESTRICT — un retour ne doit
     # jamais devenir orphelin, la traçabilité du reliquat en dépend).
     sortie_fonds_id: Mapped[uuid.UUID] = mapped_column(

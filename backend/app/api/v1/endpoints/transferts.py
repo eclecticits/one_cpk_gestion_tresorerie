@@ -13,6 +13,7 @@ from app.schemas.transfert import (
     TransfertInterneCreate,
     TransfertInterneOut,
 )
+from app.api.v1.endpoints.sorties_fonds import _refuser_banque, _voit_la_banque
 from app.services.audit_service import get_request_ip
 from app.services.transferts_internes_service import contrepasser_transfer, create_transfer
 
@@ -69,6 +70,11 @@ async def create_transfert(
     # Les appels HTTP reçoivent une chaîne ou None ; les tests directs peuvent
     # transmettre l'objet par défaut de FastAPI avant résolution des dépendances.
     header_key = idempotency_key if isinstance(idempotency_key, str) else None
+    # Sortir de l'argent d'une banque reste l'affaire de qui voit la banque :
+    # le caissier transfère de caisse à caisse, ou verse à la banque, jamais
+    # l'inverse (même règle que les sorties, cf. PERMISSION_SORTIES_BANQUE).
+    if payload.source_type == "BANQUE" and not await _voit_la_banque(db, user):
+        _refuser_banque()
     transfer = await create_transfer(
         db, payload=payload, tenant_id=tenant_id, user=user,
         idempotency_key=header_key, ip_address=get_request_ip(request),
@@ -95,6 +101,15 @@ async def contrepasser_transfert(
     Renvoie **201 avec la ligne inverse** : la correction est une opération
     financière à part entière, pas la mise à jour de l'original.
     """
+    # La contre-passation sort l'argent de l'ancienne destination : une banque
+    # ne se débite pas sans la permission banque.
+    origine = await db.scalar(
+        select(TransfertInterne).where(
+            TransfertInterne.id == transfer_id, TransfertInterne.organisation_id == tenant_id
+        )
+    )
+    if origine is not None and origine.destination_type == "BANQUE" and not await _voit_la_banque(db, user):
+        _refuser_banque()
     inverse = await contrepasser_transfer(
         db, transfer_id=transfer_id, tenant_id=tenant_id, user=user,
         motif=payload.motif, ip_address=get_request_ip(request),

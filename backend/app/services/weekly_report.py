@@ -92,9 +92,17 @@ def _period(kind: ReportKind, now: datetime) -> tuple[datetime, datetime]:
 
 
 async def _fetch_weekly_stats(db: AsyncSession, start: datetime, end: datetime) -> dict:
-    caisse_row = (await db.execute(select(CaisseCentrale).limit(1))).scalar_one_or_none()
-    caisse_usd = _to_float(getattr(caisse_row, "solde_usd", 0))
-    caisse_cdf = _to_float(getattr(caisse_row, "solde_cdf", 0))
+    # Toutes les caisses de l'organisation (le contexte tenant filtre la requête).
+    caisse_row = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(CaisseCentrale.solde_usd), 0),
+                func.coalesce(func.sum(CaisseCentrale.solde_cdf), 0),
+            )
+        )
+    ).one()
+    caisse_usd = _to_float(caisse_row[0])
+    caisse_cdf = _to_float(caisse_row[1])
 
     banque_rows = await db.execute(
         select(CompteBancaire.devise, func.coalesce(func.sum(CompteBancaire.solde_actuel), 0))

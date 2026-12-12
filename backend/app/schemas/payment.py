@@ -39,6 +39,8 @@ class PaymentHistoryCreate(PaymentHistoryBase):
     #: destination de la note, comme avant le règlement mixte.
     canal: CanalPaiement | None = None
     compte_bancaire_id: int | None = None
+    #: Caisse visée en canal CAISSE ; vide = la caisse par défaut.
+    caisse_id: int | None = None
     #: L'argent reçu, dans la devise de la note (des francs pour une note en
     #: francs). Donné, il fait foi et `montant` en est déduit au taux de la note.
     montant_devise: Decimal | None = Field(default=None, gt=0)
@@ -53,6 +55,8 @@ class PaymentHistoryResponse(PaymentHistoryBase):
     devise: Literal["USD", "CDF"] = "USD"
     canal: CanalPaiement = "CAISSE"
     compte_bancaire_id: int | None = None
+    #: Caisse visée en canal CAISSE ; vide = la caisse par défaut.
+    caisse_id: int | None = None
     budget_poste_id: int | None = None
     taux_change_applique: Decimal = Decimal("1")
     date_paiement: datetime
@@ -140,6 +144,8 @@ class EncaissementBase(DecimalBaseModel):
     reference: str | None = None
     canal: CanalPaiement = "CAISSE"
     compte_bancaire_id: int | None = None
+    #: Caisse visée en canal CAISSE ; vide = la caisse par défaut.
+    caisse_id: int | None = None
     piece_jointe: str | None = None
     montant_paye: Decimal = Field(ge=0, default=0)
     montant_percu: Decimal = Field(ge=0, default=0)
@@ -260,6 +266,8 @@ class ProformaConversion(DecimalBaseModel):
     notes_paiement: str | None = None
     canal: CanalPaiement | None = None
     compte_bancaire_id: int | None = None
+    #: Caisse visée en canal CAISSE ; vide = la caisse par défaut.
+    caisse_id: int | None = None
     date_paiement: datetime | None = None
 
 

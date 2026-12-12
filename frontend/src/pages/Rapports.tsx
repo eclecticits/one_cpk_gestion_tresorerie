@@ -2,9 +2,10 @@ import { Suspense, useEffect, useMemo, useState } from 'react'
 import { lazyWithRetry } from '../utils/lazyWithRetry'
 import { CheckCircle2, Circle, FileSpreadsheet, FileText, List, Send } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Navigate, NavLink, useParams } from 'react-router-dom'
+import { Navigate, NavLink, useParams, useSearchParams } from 'react-router-dom'
 import { format } from 'date-fns'
 import { apiRequest } from '../lib/apiClient'
+import { listCaisses, type Caisse } from '../api/caisses'
 import { useAuth } from '../contexts/AuthContext'
 import { useOrganisationSettings } from '../contexts/OrganisationSettingsContext'
 import { usePermissions } from '../hooks/usePermissions'
@@ -120,6 +121,10 @@ const SECTIONS_DETAIL: SectionKey[] = ['encaissements', 'sorties', 'requisitions
 
 export default function Rapports() {
   const { section: sectionParam } = useParams<{ section: string }>()
+  const [searchParams] = useSearchParams()
+  const contextCanal = (searchParams.get('canal') || '').toUpperCase() as '' | 'CAISSE' | 'BANQUE'
+  const contextCompteId = searchParams.get('compte_bancaire_id') || ''
+  const contextCaisseId = searchParams.get('caisse_id') || ''
   const sectionCourante = SECTIONS.find((s) => s.key === sectionParam)
   const section: SectionKey = sectionCourante?.key ?? 'synthese'
   const estSectionRapport = section !== 'journal' && section !== 'annuel' && section !== 'projets'
@@ -150,9 +155,27 @@ export default function Rapports() {
   const [detailsError, setDetailsError] = useState<string | null>(null)
   const [hasReportingAccess, setHasReportingAccess] = useState(false)
   const [checkingAccess, setCheckingAccess] = useState(true)
-  const [journalCanal, setJournalCanal] = useState<'CAISSE' | 'BANQUE'>('CAISSE')
+  const [journalCanal, setJournalCanal] = useState<'CAISSE' | 'BANQUE'>(contextCanal || 'CAISSE')
   const [journalDevise, setJournalDevise] = useState<'USD' | 'CDF'>('USD')
-  const [journalCompteId, setJournalCompteId] = useState<number | ''>('')
+  const [journalCompteId, setJournalCompteId] = useState<number | ''>(contextCompteId ? Number(contextCompteId) : '')
+  // Canal caisse : le journal d'une caisse précise (elle tient USD et CDF).
+  const [journalCaisseId, setJournalCaisseId] = useState<number | ''>(contextCaisseId ? Number(contextCaisseId) : '')
+  const [journalCaisses, setJournalCaisses] = useState<Caisse[]>([])
+  useEffect(() => {
+    if (section !== 'journal') return
+    let actif = true
+    listCaisses()
+      .then((items) => {
+        if (!actif) return
+        setJournalCaisses(items)
+        setJournalCaisseId((prev) => prev || (items.find((c) => c.is_default)?.id ?? items[0]?.id ?? ''))
+      })
+      .catch(() => {})
+    return () => {
+      actif = false
+    }
+  }, [section])
+  const journalCaisse = journalCaisses.find((c) => c.id === journalCaisseId) || null
   const [journalLoading, setJournalLoading] = useState(false)
   const [journalTableLoading, setJournalTableLoading] = useState(false)
   const [journalData, setJournalData] = useState<ReportJournalResponse | null>(null)
@@ -181,16 +204,14 @@ export default function Rapports() {
     () => comptesBancaires.filter((c) => String(c.account_type || 'BANK').toUpperCase() === 'BANK'),
     [comptesBancaires]
   )
-  const cashAccounts = useMemo(
-    () => comptesBancaires.filter((c) => String(c.account_type || 'BANK').toUpperCase() === 'CASH'),
-    [comptesBancaires]
-  )
   const selectedCompte = useMemo(() => {
     if (!journalCompteId) return null
     return comptesBancaires.find((c) => Number(c.id) === Number(journalCompteId)) || null
   }, [journalCompteId, comptesBancaires])
 
-  const journalDeviseEffective = ((selectedCompte?.devise || journalDevise || 'USD') as 'USD' | 'CDF')
+  const journalDeviseEffective = (
+    (journalCanal === 'BANQUE' ? selectedCompte?.devise || journalDevise : journalDevise) || 'USD'
+  ) as 'USD' | 'CDF'
 
   // Recherche sur ce que le comptable connaît d'une opération : le nom de celui
   // qui a payé ou reçu, le libellé, la référence ou le numéro de note.
@@ -294,13 +315,16 @@ export default function Rapports() {
       date_debut: dateDebut,
       date_fin: dateFin,
     }
-    if (journalCompteId) {
+    if (journalCanal === 'BANQUE' && journalCompteId) {
       params.compte_bancaire_id = journalCompteId
+    }
+    if (journalCanal === 'CAISSE' && journalCaisseId) {
+      params.caisse_id = journalCaisseId
     }
     const data = await apiRequest<ReportJournalResponse>('GET', '/reports/journal-tresorerie', { params })
     const nomCompte =
-      journalCanal === 'CAISSE' && selectedCompte
-        ? `${selectedCompte.intitule || 'Caisse'} (${journalDeviseEffective})`
+      journalCanal === 'CAISSE' && journalCaisse
+        ? `${journalCaisse.nom} (${journalDeviseEffective})`
         : journalCanal === 'CAISSE'
           ? `Caisse ${journalDeviseEffective}`
         : selectedCompte
@@ -388,8 +412,11 @@ export default function Rapports() {
         date_debut: dateDebut,
         date_fin: dateFin,
       }
-      if (journalCompteId) {
+      if (journalCanal === 'BANQUE' && journalCompteId) {
         params.compte_bancaire_id = journalCompteId
+      }
+      if (journalCanal === 'CAISSE' && journalCaisseId) {
+        params.caisse_id = journalCaisseId
       }
       const data = await apiRequest<ReportJournalResponse>('GET', '/reports/journal-tresorerie', { params })
       setJournalData(data)
@@ -622,23 +649,17 @@ export default function Rapports() {
     setJournalData(null)
     setShowUnreconciledOnly(false)
     setReconcileDraft({})
-  }, [journalCanal, journalDevise, journalCompteId, dateDebut, dateFin])
+  }, [journalCanal, journalDevise, journalCompteId, journalCaisseId, dateDebut, dateFin])
 
   useEffect(() => {
     setReconcileDraft({})
   }, [journalData?.compte_bancaire_id, journalData?.period?.start, journalData?.period?.end])
 
+  // Canal caisse : la caisse se choisit à part (`journalCaisseId`), aucun
+  // compte n'est envoyé — les anciens comptes CASH ne tiennent pas l'argent.
   useEffect(() => {
-    if (journalCanal !== 'CAISSE') return
-    const matchingCash = cashAccounts.filter((c) => String(c.devise) === journalDevise)
-    if (!matchingCash.length) {
-      setJournalCompteId('')
-      return
-    }
-    if (!journalCompteId || !matchingCash.find((c) => Number(c.id) === Number(journalCompteId))) {
-      setJournalCompteId(Number(matchingCash[0].id))
-    }
-  }, [journalCanal, journalDevise, cashAccounts, journalCompteId])
+    if (journalCanal === 'CAISSE' && journalCompteId) setJournalCompteId('')
+  }, [journalCanal, journalCompteId])
 
   useEffect(() => {
     if (journalCanal !== 'BANQUE') return
@@ -2114,12 +2135,7 @@ export default function Rapports() {
               onChange={(e) => {
                 const next = e.target.value as 'CAISSE' | 'BANQUE'
                 setJournalCanal(next)
-                if (next === 'CAISSE') {
-                  const matchingCash = cashAccounts.filter((c) => String(c.devise) === journalDevise)
-                  setJournalCompteId(matchingCash.length ? Number(matchingCash[0].id) : '')
-                } else {
-                  setJournalCompteId('')
-                }
+                setJournalCompteId('')
               }}
             >
               <option value="CAISSE">Caisse</option>
@@ -2129,24 +2145,28 @@ export default function Rapports() {
 
           <div className={styles.field}>
             <label>{journalCanal === 'BANQUE' ? 'Compte bancaire' : 'Compte caisse'}</label>
-            <select
-              value={journalCompteId}
-              onChange={(e) => setJournalCompteId(e.target.value ? Number(e.target.value) : '')}
-            >
-              <option value="">Sélectionner...</option>
-              {(journalCanal === 'BANQUE' ? bankAccounts : cashAccounts.filter((c) => String(c.devise) === journalDevise)).map(
-                (compte) => (
+            {journalCanal === 'BANQUE' ? (
+              <select
+                value={journalCompteId}
+                onChange={(e) => setJournalCompteId(e.target.value ? Number(e.target.value) : '')}
+              >
+                <option value="">Sélectionner...</option>
+                {bankAccounts.map((compte) => (
                   <option key={compte.id} value={compte.id}>
-                    {journalCanal === 'BANQUE'
-                      ? `${compte.banque?.nom || 'Banque'} - ${compte.intitule} (${compte.devise})`
-                      : `${compte.intitule || 'Caisse'} (${compte.devise})`}
+                    {`${compte.banque?.nom || 'Banque'} - ${compte.intitule} (${compte.devise})`}
                   </option>
-                )
-              )}
-              {journalCanal === 'CAISSE' && cashAccounts.filter((c) => String(c.devise) === journalDevise).length === 0 && (
-                <option disabled>Aucun compte caisse en {journalDevise}</option>
-              )}
-            </select>
+                ))}
+              </select>
+            ) : (
+              <select
+                value={journalCaisseId}
+                onChange={(e) => setJournalCaisseId(e.target.value ? Number(e.target.value) : '')}
+              >
+                {journalCaisses.map((caisse) => (
+                  <option key={caisse.id} value={caisse.id}>{caisse.nom}</option>
+                ))}
+              </select>
+            )}
           </div>
 
           <div className={styles.field}>

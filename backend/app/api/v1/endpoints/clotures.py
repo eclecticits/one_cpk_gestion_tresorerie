@@ -10,7 +10,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, File, Upl
 from fastapi.responses import FileResponse
 from fastapi.responses import StreamingResponse
 from sqlalchemy import case, func, select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from openpyxl import Workbook
 from openpyxl.styles import Font as XlFont
@@ -20,6 +19,7 @@ from app.db.session import get_db
 from app.utils.excel_io import save_workbook
 from app.models.cloture_caisse import ClotureCaisse
 from app.models.caisse_centrale import CaisseCentrale
+from app.services.caisses import charger_caisse, filtre_caisse, lister_caisses
 from app.models.denomination import Denomination
 from app.models.encaissement import Encaissement
 from app.models.expert_comptable import ExpertComptable
@@ -197,6 +197,7 @@ async def _appliquer_regularisations(
     source_id: int,
     source_reference: str | None,
     ecarts: list[EcartCaisse],
+    caisse_id: int | None = None,
 ) -> tuple[list[dict], list[str]]:
     """Régularise les écarts non nuls, sans jamais bloquer la caisse.
 
@@ -222,6 +223,7 @@ async def _appliquer_regularisations(
                 source_type=source_type,
                 source_id=source_id,
                 source_reference=source_reference,
+                caisse_id=caisse_id,
             )
         except RegularisationImpossible as exc:
             erreurs.append(f"{ecart.devise} : {exc.message}")
@@ -242,8 +244,13 @@ async def _appliquer_regularisations(
     return creees, erreurs
 
 
-async def _compute_balance(db: AsyncSession, tenant_id: int) -> ClotureBalanceResponse:
-    """Balance de caisse de l'organisation `tenant_id`.
+async def _compute_balance(
+    db: AsyncSession, tenant_id: int, caisse: CaisseCentrale | None = None
+) -> ClotureBalanceResponse:
+    """Balance de `caisse`, une caisse de l'organisation `tenant_id`.
+
+    Chaque caisse se clôture seule : sa période part de SA dernière clôture et
+    ne compte que les mouvements qui l'ont touchée (cf. `filtre_caisse`).
 
     Le filtrage sur `organisation_id` est explicite ici, et non délégué au hook
     ORM de `app/db/session.py` : ce hook est inerte quand le contexte tenant vaut
@@ -252,9 +259,11 @@ async def _compute_balance(db: AsyncSession, tenant_id: int) -> ClotureBalanceRe
     alors les mouvements de TOUS les tenants — et ces montants sont persistés en
     base par `create_cloture`.
     """
+    if caisse is None:
+        caisse = await charger_caisse(db, tenant_id, None)
     last_res = await db.execute(
         select(ClotureCaisse)
-        .where(ClotureCaisse.organisation_id == tenant_id)
+        .where(ClotureCaisse.organisation_id == tenant_id, filtre_caisse(ClotureCaisse.caisse_id, caisse))
         .order_by(ClotureCaisse.date_cloture.desc())
         .limit(1)
     )
@@ -321,6 +330,7 @@ async def _compute_balance(db: AsyncSession, tenant_id: int) -> ClotureBalanceRe
         query = select(func.coalesce(func.sum(flux.c.montant), 0)).where(
             flux.c.canal == "CAISSE",
             flux.c.devise == devise,
+            filtre_caisse(flux.c.caisse_id, caisse),
         )
         if date_debut:
             query = query.where(flux.c.date_flux > date_debut)
@@ -336,6 +346,7 @@ async def _compute_balance(db: AsyncSession, tenant_id: int) -> ClotureBalanceRe
         (SortieFonds.statut.is_(None)) | (SortieFonds.statut == "VALIDE"),
         SortieFonds.canal == "CAISSE",
         SortieFonds.devise == "USD",
+        filtre_caisse(SortieFonds.caisse_id, caisse),
     )
     if date_debut:
         sort_query = sort_query.where(paiement_ts > date_debut)
@@ -347,6 +358,7 @@ async def _compute_balance(db: AsyncSession, tenant_id: int) -> ClotureBalanceRe
         (SortieFonds.statut.is_(None)) | (SortieFonds.statut == "VALIDE"),
         SortieFonds.canal == "CAISSE",
         SortieFonds.devise == "CDF",
+        filtre_caisse(SortieFonds.caisse_id, caisse),
     )
     if date_debut:
         sort_cdf_query = sort_cdf_query.where(paiement_ts > date_debut)
@@ -363,6 +375,7 @@ async def _compute_balance(db: AsyncSession, tenant_id: int) -> ClotureBalanceRe
             (SortieFonds.statut.is_(None)) | (SortieFonds.statut == "VALIDE"),
             SortieFonds.type_sortie == "approvisionnement_caisse",
             SortieFonds.devise == devise,
+            filtre_caisse(SortieFonds.caisse_id, caisse),
         )
         if date_debut:
             q = q.where(paiement_ts > date_debut)
@@ -377,9 +390,11 @@ async def _compute_balance(db: AsyncSession, tenant_id: int) -> ClotureBalanceRe
         # coexistent et s'annulent arithmétiquement. Exclure l'original en gardant
         # l'inverse produirait un net inversé, c'est-à-dire de l'argent créé de rien.
         col = TransfertInterne.destination_type if as_destination else TransfertInterne.source_type
+        col_id = TransfertInterne.destination_id if as_destination else TransfertInterne.source_id
         q = select(func.coalesce(func.sum(TransfertInterne.montant), 0)).where(
             TransfertInterne.organisation_id == tenant_id,
             col == "CAISSE",
+            filtre_caisse(col_id, caisse),
             TransfertInterne.devise == devise,
         )
         if date_debut:
@@ -397,6 +412,7 @@ async def _compute_balance(db: AsyncSession, tenant_id: int) -> ClotureBalanceRe
             RetourCaisse.statut == "VALIDE",
             RetourCaisse.canal == "CAISSE",
             RetourCaisse.devise == devise,
+            filtre_caisse(RetourCaisse.caisse_id, caisse),
         )
         if date_debut:
             q = q.where(RetourCaisse.date_retour > date_debut)
@@ -434,6 +450,7 @@ async def _compute_balance(db: AsyncSession, tenant_id: int) -> ClotureBalanceRe
         date_debut=date_debut,
         date_fin=date_fin,
         strict_debut=True,
+        caisse=caisse,
     )
     denominations_res = await db.execute(
         select(Denomination)
@@ -487,6 +504,7 @@ async def _compute_balance(db: AsyncSession, tenant_id: int) -> ClotureBalanceRe
 def _cloture_out(c: ClotureCaisse) -> ClotureOut:
     return ClotureOut(
         id=c.id,
+        caisse_id=c.caisse_id,
         reference_numero=c.reference_numero,
         date_cloture=c.date_cloture,
         date_debut=c.date_debut,
@@ -521,6 +539,7 @@ async def construire_pv_cloture(db: AsyncSession, cloture: ClotureCaisse) -> Clo
     """
     tenant_id = cloture.organisation_id
     debut, fin = cloture.date_debut, cloture.date_cloture
+    caisse = await charger_caisse(db, tenant_id, cloture.caisse_id, active=False)
 
     def _bornes(colonne) -> list:
         conditions = [colonne <= fin]
@@ -540,7 +559,11 @@ async def construire_pv_cloture(db: AsyncSession, cloture: ClotureCaisse) -> Clo
         )
         .join(Encaissement, Encaissement.id == flux.c.encaissement_id)
         .outerjoin(ExpertComptable, ExpertComptable.id == Encaissement.expert_comptable_id)
-        .where(flux.c.canal == "CAISSE", *_bornes(flux.c.date_flux))
+        .where(
+            flux.c.canal == "CAISSE",
+            filtre_caisse(flux.c.caisse_id, caisse),
+            *_bornes(flux.c.date_flux),
+        )
     )
     entrees = [
         CloturePdfEntree(
@@ -556,7 +579,7 @@ async def construire_pv_cloture(db: AsyncSession, cloture: ClotureCaisse) -> Clo
     ]
 
     internes = await list_entrees_internes_caisse(
-        db, tenant_id=tenant_id, date_debut=debut, date_fin=fin, strict_debut=True
+        db, tenant_id=tenant_id, date_debut=debut, date_fin=fin, strict_debut=True, caisse=caisse
     )
     entrees.extend(
         CloturePdfEntree(
@@ -576,6 +599,7 @@ async def construire_pv_cloture(db: AsyncSession, cloture: ClotureCaisse) -> Clo
             RetourCaisse.organisation_id == tenant_id,
             RetourCaisse.statut == "VALIDE",
             RetourCaisse.canal == "CAISSE",
+            filtre_caisse(RetourCaisse.caisse_id, caisse),
             *_bornes(RetourCaisse.date_retour),
         )
     )
@@ -597,6 +621,7 @@ async def construire_pv_cloture(db: AsyncSession, cloture: ClotureCaisse) -> Clo
             SortieFonds.organisation_id == tenant_id,
             (SortieFonds.statut.is_(None)) | (SortieFonds.statut == "VALIDE"),
             SortieFonds.canal == "CAISSE",
+            filtre_caisse(SortieFonds.caisse_id, caisse),
             *_bornes(paiement_ts),
         )
     )
@@ -617,6 +642,7 @@ async def construire_pv_cloture(db: AsyncSession, cloture: ClotureCaisse) -> Clo
         select(TransfertInterne).where(
             TransfertInterne.organisation_id == tenant_id,
             TransfertInterne.source_type == "CAISSE",
+            filtre_caisse(TransfertInterne.source_id, caisse),
             *_bornes(TransfertInterne.date_transfert),
         )
     )
@@ -624,7 +650,7 @@ async def construire_pv_cloture(db: AsyncSession, cloture: ClotureCaisse) -> Clo
         CloturePdfDetail(
             date=transfert.date_transfert,
             reference_numero=transfert.reference,
-            beneficiaire="Banque",
+            beneficiaire="Banque" if transfert.destination_type == "BANQUE" else "Autre caisse",
             motif=_libelle_transfert(transfert),
             montant_paye=transfert.montant,
             devise=(transfert.devise or "USD").upper(),
@@ -716,20 +742,24 @@ def _resolve_cloture_file(stored_path: str) -> str | None:
 
 @router.get("/balance-check", response_model=ClotureBalanceResponse, dependencies=[Depends(has_permission("cloture_caisse"))])
 async def get_balance_check(
+    caisse_id: int | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     tenant_id: int = Depends(get_current_tenant_id),
 ) -> ClotureBalanceResponse:
-    return await _compute_balance(db, tenant_id)
+    caisse = await charger_caisse(db, tenant_id, caisse_id if isinstance(caisse_id, int) else None)
+    return await _compute_balance(db, tenant_id, caisse)
 
 
 @router.get("/status-today")
 async def get_cloture_status_today(
+    caisse_id: int | None = Query(default=None),
     tenant_id: int = Depends(get_public_tenant_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    caisse = await charger_caisse(db, tenant_id, caisse_id if isinstance(caisse_id, int) else None, active=False)
     res = await db.execute(
         select(ClotureCaisse)
-        .where(ClotureCaisse.organisation_id == tenant_id)
+        .where(ClotureCaisse.organisation_id == tenant_id, filtre_caisse(ClotureCaisse.caisse_id, caisse))
         .order_by(ClotureCaisse.date_cloture.desc())
         .limit(1)
     )
@@ -750,9 +780,12 @@ async def list_clotures(
     date_debut: str | None = Query(default=None),
     date_fin: str | None = Query(default=None),
     caissier_id: str | None = Query(default=None),
+    caisse_id: int | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> list[ClotureOut]:
     stmt = select(ClotureCaisse)
+    if isinstance(caisse_id, int):
+        stmt = stmt.where(ClotureCaisse.caisse_id == caisse_id)
     if date_debut:
         try:
             start_dt = datetime.fromisoformat(date_debut)
@@ -894,8 +927,8 @@ async def export_clotures_xlsx(
     )
 
 
-async def _lock_caisse(db: AsyncSession, tenant_id: int) -> CaisseCentrale:
-    """La ligne de caisse, verrouillée jusqu'au commit.
+async def _lock_caisse(db: AsyncSession, tenant_id: int, caisse_id: int | None = None) -> CaisseCentrale:
+    """La ligne de la caisse visée, verrouillée jusqu'au commit.
 
     Ouvrir et clôturer se décident sur `est_ouverte`, et clôturer fige en plus un
     solde théorique. Sans verrou, deux caissiers qui cliquent ensemble ouvrent —
@@ -904,19 +937,7 @@ async def _lock_caisse(db: AsyncSession, tenant_id: int) -> CaisseCentrale:
     rien ne l'explique. Le verrou fait attendre les encaissements concurrents, qui
     passent par cette même ligne, le temps de la séance.
     """
-    await db.execute(
-        pg_insert(CaisseCentrale)
-        .values(organisation_id=tenant_id, solde_usd=0, solde_cdf=0)
-        .on_conflict_do_nothing(index_elements=["organisation_id"])
-    )
-    res = await db.execute(
-        select(CaisseCentrale)
-        .where(CaisseCentrale.organisation_id == tenant_id)
-        .limit(1)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    return res.scalar_one()
+    return await charger_caisse(db, tenant_id, caisse_id, for_update=True)
 
 
 @router.post("", response_model=ClotureOut, dependencies=[Depends(has_permission("can_execute_payment"))])
@@ -929,14 +950,14 @@ async def create_cloture(
 ) -> ClotureOut:
     # Le verrou se prend avant le calcul : ce qui entre en caisse pendant la
     # séance doit attendre, sinon il tombe hors du solde qu'on vient de figer.
-    caisse = await _lock_caisse(db, tenant_id)
+    caisse = await _lock_caisse(db, tenant_id, payload.caisse_id)
     if not caisse.est_ouverte:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La caisse est déjà fermée : ouvrez-la avant de la clôturer.",
+            detail=f"La caisse « {caisse.nom} » est déjà fermée : ouvrez-la avant de la clôturer.",
         )
 
-    balance = await _compute_balance(db, tenant_id)
+    balance = await _compute_balance(db, tenant_id, caisse)
 
     # Le billetage est obligatoire dès que des coupures sont configurées. Un
     # dictionnaire vide reste valide et signifie que la caisse a été comptée
@@ -1001,6 +1022,7 @@ async def create_cloture(
     reference_numero = await generate_document_number(db, "CLO", tenant_id)
     cloture = ClotureCaisse(
         organisation_id=user.organisation_id,
+        caisse_id=caisse.id,
         reference_numero=reference_numero,
         date_cloture=balance.date_fin,
         date_debut=balance.date_debut,
@@ -1041,6 +1063,7 @@ async def create_cloture(
         source_type=SOURCE_CLOTURE,
         source_id=cloture.id,
         source_reference=reference_numero,
+        caisse_id=caisse.id,
         ecarts=[
             EcartCaisse("USD", balance.solde_theorique_usd, solde_physique_usd),
             EcartCaisse("CDF", balance.solde_theorique_cdf, solde_physique_cdf),
@@ -1084,6 +1107,7 @@ async def create_cloture(
 def _ouverture_out(o: OuvertureCaisse) -> OuvertureOut:
     return OuvertureOut(
         id=o.id,
+        caisse_id=o.caisse_id,
         reference_numero=o.reference_numero,
         date_ouverture=o.date_ouverture,
         caissier_id=o.caissier_id,
@@ -1135,6 +1159,7 @@ async def list_ecarts_caisse(
                 {
                     "source_type": source_type,
                     "source_id": row.id,
+                    "caisse_id": row.caisse_id,
                     "reference_numero": row.reference_numero,
                     "date": date_value.isoformat() if date_value else None,
                     "devise": devise,
@@ -1256,6 +1281,7 @@ async def regulariser_ecart_a_posteriori(
                 source_type=source,
                 source_id=source_id,
                 source_reference=row.reference_numero,
+                caisse_id=row.caisse_id,
             )
         except RegularisationImpossible as exc:
             erreurs.append(f"{ecart.devise} : {exc.message}")
@@ -1275,12 +1301,16 @@ async def regulariser_ecart_a_posteriori(
 @router.get("/ouvertures", response_model=list[OuvertureOut], dependencies=[Depends(has_permission("cloture_caisse"))])
 async def list_ouvertures(
     limit: int = Query(default=50, le=200),
+    caisse_id: int | None = Query(default=None),
     tenant_id: int = Depends(get_current_tenant_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[OuvertureOut]:
+    conditions = [OuvertureCaisse.organisation_id == tenant_id]
+    if isinstance(caisse_id, int):
+        conditions.append(OuvertureCaisse.caisse_id == caisse_id)
     res = await db.execute(
         select(OuvertureCaisse)
-        .where(OuvertureCaisse.organisation_id == tenant_id)
+        .where(*conditions)
         .order_by(OuvertureCaisse.date_ouverture.desc())
         .limit(limit)
     )
@@ -1289,18 +1319,36 @@ async def list_ouvertures(
 
 @router.get("/caisse-status")
 async def get_caisse_status(
+    caisse_id: int | None = Query(default=None),
     tenant_id: int = Depends(get_current_tenant_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    res = await db.execute(
-        select(CaisseCentrale).where(CaisseCentrale.organisation_id == tenant_id).limit(1)
-    )
-    caisse = res.scalar_one_or_none()
+    """État d'une caisse (la caisse par défaut sans `caisse_id`), et de toutes.
+
+    Les champs de premier niveau restent ceux d'avant les caisses multiples :
+    les écrans qui ne connaissent qu'une caisse continuent de les lire.
+    """
+    caisse = await charger_caisse(db, tenant_id, caisse_id if isinstance(caisse_id, int) else None, active=False)
+    caisses = await lister_caisses(db, tenant_id)
     return {
-        "est_ouverte": bool(caisse.est_ouverte) if caisse is not None else False,
-        "ouverte_le": caisse.ouverte_le if caisse is not None else None,
-        "solde_usd": str(caisse.solde_usd) if caisse is not None else "0",
-        "solde_cdf": str(caisse.solde_cdf) if caisse is not None else "0",
+        "caisse_id": caisse.id,
+        "nom": caisse.nom,
+        "est_ouverte": bool(caisse.est_ouverte),
+        "ouverte_le": caisse.ouverte_le,
+        "solde_usd": str(caisse.solde_usd),
+        "solde_cdf": str(caisse.solde_cdf),
+        "caisses": [
+            {
+                "id": c.id,
+                "nom": c.nom,
+                "is_default": c.is_default,
+                "est_ouverte": bool(c.est_ouverte),
+                "ouverte_le": c.ouverte_le,
+                "solde_usd": str(c.solde_usd),
+                "solde_cdf": str(c.solde_cdf),
+            }
+            for c in caisses
+        ],
     }
 
 
@@ -1312,9 +1360,12 @@ async def open_caisse(
     db: AsyncSession = Depends(get_db),
     tenant_id: int = Depends(get_current_tenant_id),
 ) -> OuvertureOut:
-    caisse = await _lock_caisse(db, tenant_id)
+    caisse = await _lock_caisse(db, tenant_id, payload.caisse_id)
     if caisse.est_ouverte:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La caisse est déjà ouverte.")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"La caisse « {caisse.nom} » est déjà ouverte.",
+        )
 
     now = datetime.now(timezone.utc)
     solde_usd = _decimal(payload.solde_ouverture_usd)
@@ -1327,6 +1378,7 @@ async def open_caisse(
     reference_numero = await generate_document_number(db, "OUV", tenant_id)
     ouverture = OuvertureCaisse(
         organisation_id=tenant_id,
+        caisse_id=caisse.id,
         reference_numero=reference_numero,
         date_ouverture=now,
         caissier_id=user.id,
@@ -1359,6 +1411,7 @@ async def open_caisse(
         source_type=SOURCE_OUVERTURE,
         source_id=ouverture.id,
         source_reference=reference_numero,
+        caisse_id=caisse.id,
         ecarts=[
             EcartCaisse("USD", attendu_usd, solde_usd),
             EcartCaisse("CDF", attendu_cdf, solde_cdf),
@@ -1377,6 +1430,7 @@ async def open_caisse(
         target_table="ouvertures_caisse",
         target_id=reference_numero,
         new_value={
+            "caisse_id": caisse.id,
             "solde_ouverture_usd": str(solde_usd),
             "solde_ouverture_cdf": str(solde_cdf),
             "regularisations": regularisations,

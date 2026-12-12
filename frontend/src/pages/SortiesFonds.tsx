@@ -64,6 +64,7 @@ import { useTreasuryLock } from '../hooks/useTreasuryLock'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import PageHeader from '../components/PageHeader'
 import CaisseSessionBanner from '../components/CaisseSessionBanner'
+import { listCaisses, type Caisse } from '../api/caisses'
 import RetourCaisseModal, { RetourSortieSource } from '../components/RetourCaisseModal'
 import BeneficiaireIdentification, { BENEFICIAIRE_VIDE, payloadBeneficiaire, saisieDepuis, type BeneficiaireSaisie } from '../components/BeneficiaireIdentification'
 import JustificatifModal, { JustificatifBadge, justificatifAttendu, justificatifConsultable } from '../components/JustificatifModal'
@@ -77,7 +78,12 @@ import {
   SortieSummaryPanel,
 } from '../components/sorties/SortieFondsUi'
 
-export default function SortiesFonds() {
+interface SortiesFondsProps {
+  /** Intégrée à l'espace Trésorerie : ni en-tête ni bandeau de session, que l'espace porte. */
+  embedded?: boolean
+}
+
+export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {}) {
   const { user } = useAuth()
   // Antidater une opération de caisse revient à en réécrire la chronologie :
   // réservé au super administrateur, le serveur applique la même règle.
@@ -94,9 +100,34 @@ export default function SortiesFonds() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const isCreatePage = location.pathname.endsWith('/nouvelle')
+  // Dans l'espace Trésorerie (/tresorerie/caisse ou /banque), la liste est
+  // l'espace lui-même et la création s'ouvre sous lui : on y revient ensuite.
+  const dansEspace = location.pathname.startsWith('/tresorerie/')
+  const listPath = dansEspace
+    ? location.pathname.replace(/\/sorties\/nouvelle$/, '')
+    : '/sorties-fonds'
+  const createPath = dansEspace ? `${listPath}/sorties/nouvelle` : '/sorties-fonds/nouvelle'
+  // Raccourci vers une sortie d'un type donné, dans le contexte courant.
+  const lienNouvelleSortie = (type: string) => {
+    const params = new URLSearchParams(location.search)
+    params.set('type_sortie', type)
+    return `${createPath}?${params.toString()}`
+  }
   // Posé par le tableau de bord (« À régulariser ») : un encours n'a pas de
   // période, la liste l'affiche donc sans borne de dates tant qu'il est actif.
   const natureParam = (searchParams.get('nature_mouvement') || '').toUpperCase()
+  const workspaceCanal = (searchParams.get('canal') || '').toUpperCase() as '' | 'CAISSE' | 'BANQUE'
+  const workspaceCompteId = searchParams.get('compte_bancaire_id') || ''
+  // Espace Caisse : une caisse précise, désignée par son id.
+  const workspaceCaisseId = searchParams.get('caisse_id') || ''
+  // Les types de sortie se lisent depuis la poche d'où sort l'argent : un
+  // versement à la banque sort de la caisse, un approvisionnement de la caisse
+  // sort de la banque. Dans un espace, on ne propose que ce qui en sort.
+  const typeOffert = (type: { value: string }) => {
+    if (type.value === 'approvisionnement_caisse') return voitLaBanque && workspaceCanal !== 'CAISSE'
+    if (type.value === 'versement_banque') return workspaceCanal !== 'BANQUE'
+    return true
+  }
   const serviceParam = searchParams.get('service_id')
   const typeSortieParam = searchParams.get('type_sortie')
   const fondsTiersOperationParam = searchParams.get('fonds_tiers_operation_id')
@@ -169,7 +200,24 @@ export default function SortiesFonds() {
   const [requisitionPostesCount, setRequisitionPostesCount] = useState(0)
   const [serviceLocked, setServiceLocked] = useState(false)
   const [serviceLockMessage, setServiceLockMessage] = useState('')
-  const { isCaisseClosed: isCashClosed } = useTreasuryLock()
+  // La caisse d'où sort l'argent (ou qui reçoit l'approvisionnement) : imposée
+  // par l'espace Caisse, sinon choisie, la caisse par défaut d'abord.
+  const [caisses, setCaisses] = useState<Caisse[]>([])
+  const [caisseChoisie, setCaisseChoisie] = useState<string>(workspaceCaisseId)
+  useEffect(() => {
+    let actif = true
+    listCaisses()
+      .then((items) => {
+        if (!actif) return
+        setCaisses(items)
+        setCaisseChoisie((prev) => prev || String(items.find((c) => c.is_default)?.id ?? items[0]?.id ?? ''))
+      })
+      .catch(() => {})
+    return () => {
+      actif = false
+    }
+  }, [])
+  const { isCaisseClosed: isCashClosed } = useTreasuryLock(caisseChoisie ? Number(caisseChoisie) : null)
   const [comptesBancaires, setComptesBancaires] = useState<any[]>([])
   const [filteredComptes, setFilteredComptes] = useState<any[]>([])
   const [annexesModal, setAnnexesModal] = useState<
@@ -203,6 +251,18 @@ export default function SortiesFonds() {
     piece_justificative: '',
     fonds_tiers_operation_id: '',
   })
+
+  // Le contexte de l'espace Trésorerie fixe la source de la nouvelle sortie.
+  // Les anciennes URL sans contexte gardent le parcours historique.
+  useEffect(() => {
+    if (!workspaceCanal) return
+    setFormData((prev) => ({
+      ...prev,
+      canal: workspaceCanal,
+      compte_bancaire_id: workspaceCompteId,
+      mode_paiement: workspaceCanal === 'BANQUE' && prev.mode_paiement === 'cash' ? 'virement' : workspaceCanal === 'CAISSE' ? 'cash' : prev.mode_paiement,
+    }))
+  }, [workspaceCanal, workspaceCompteId])
   const [justificatifFiles, setJustificatifFiles] = useState<File[]>([])
   // Qui reçoit l'argent et comment le joindre : il est prévenu de la remise.
   const [beneficiaireSaisie, setBeneficiaireSaisie] = useState<BeneficiaireSaisie>(BENEFICIAIRE_VIDE)
@@ -329,6 +389,9 @@ export default function SortiesFonds() {
     natureParam,
     pageSize,
     page,
+    workspaceCanal,
+    workspaceCompteId,
+    workspaceCaisseId,
   ] as const
 
   const sortiesQuery = useQuery({
@@ -342,6 +405,9 @@ export default function SortiesFonds() {
             date_fin: natureParam ? undefined : periodeFin || undefined,
             type_sortie: filterType,
             mode_paiement: filterModePaiement,
+            canal: workspaceCanal || undefined,
+            compte_bancaire_id: workspaceCompteId || undefined,
+            caisse_id: workspaceCaisseId || undefined,
             statut: filterStatut,
             requisition_numero: filterNumeroRequisition,
             numero: numeroRecherche || undefined,
@@ -533,6 +599,14 @@ export default function SortiesFonds() {
   }, [formData.ordre_decaissement_id, ordresDirects, ordresAutorises])
   const compteImposeParOrdre =
     selectedOrdre?.compte_bancaire_id != null ? String(selectedOrdre.compte_bancaire_id) : ''
+  // La caisse désignée par l'ordre s'impose, comme son compte bancaire.
+  const caisseImposeeParOrdre =
+    selectedOrdre?.caisse_id != null && String(selectedOrdre.canal || 'CAISSE').toUpperCase() === 'CAISSE'
+      ? String(selectedOrdre.caisse_id)
+      : ''
+  useEffect(() => {
+    if (caisseImposeeParOrdre) setCaisseChoisie(caisseImposeeParOrdre)
+  }, [caisseImposeeParOrdre])
   // Sortie directe programmée : le projet choisi à la programmation est
   // proposé, la caisse peut encore le changer. Ne se rejoue qu'au changement
   // d'ordre, pour ne pas écraser un choix fait ensuite.
@@ -584,14 +658,14 @@ export default function SortiesFonds() {
     // il est subi. Le recalcul automatique n'a donc pas à y toucher.
     if (compteImposeParOrdre) return
     const canalForPick = formData.type_sortie === 'versement_banque' ? 'BANQUE' : formData.canal
-    const nextCompteId = resolveSelectableCompteId(next, canalForPick, formData.compte_bancaire_id)
+    const nextCompteId = workspaceCompteId || resolveSelectableCompteId(next, canalForPick, formData.compte_bancaire_id)
     if (String(nextCompteId) !== String(formData.compte_bancaire_id || '')) {
       setFormData((prev) => ({
         ...prev,
         compte_bancaire_id: nextCompteId,
       }))
     }
-  }, [formData.devise, formData.canal, formData.type_sortie, formData.compte_bancaire_id, comptesBancaires, resolveSelectableCompteId, compteImposeParOrdre])
+  }, [formData.devise, formData.canal, formData.type_sortie, formData.compte_bancaire_id, comptesBancaires, resolveSelectableCompteId, compteImposeParOrdre, workspaceCompteId])
 
   // Approvisionnement caisse : la devise de la sortie suit celle du compte
   // bancaire source retenu (retrait d'espèces sur ce compte précis).
@@ -765,9 +839,9 @@ export default function SortiesFonds() {
     setBrouillonEnEdition(null)
     setJustificatifFiles([])
     if (isCreatePage) {
-      navigate('/sorties-fonds')
+      navigate(`${listPath}${location.search}`)
     }
-  }, [isCreatePage, navigate])
+  }, [isCreatePage, location.search, navigate])
 
   /**
    * Rouvre un bon encore en brouillon.
@@ -967,6 +1041,51 @@ export default function SortiesFonds() {
       rubrique_code: '',
     }))
   }, [isCreatePage, typeSortieParam])
+
+  // Depuis la fenêtre « Transfert » de Trésorerie : caisse → banque est un
+  // versement, banque → caisse un approvisionnement. Ils gardent ce formulaire
+  // (bordereau, bon PDF, rapports, clôture) ; la fenêtre l'ouvre rempli. Pour
+  // un versement, la banque de destination arrive par `compte_destination_id`
+  // (`compte_bancaire_id` désignerait l'espace Banque, qui verrouille le compte).
+  const compteDestinationParam = searchParams.get('compte_destination_id') || ''
+  const montantParam = searchParams.get('montant') || ''
+  const deviseParam = (searchParams.get('devise') || '').toUpperCase()
+  const referenceParam = searchParams.get('reference') || ''
+  useEffect(() => {
+    if (!isCreatePage) return
+    const versement = typeSortieParam === 'versement_banque'
+    const appro = typeSortieParam === 'approvisionnement_caisse' && voitLaBanque
+    if (!versement && !appro) return
+    setShowForm(true)
+    setFormData((prev) => ({
+      ...prev,
+      type_sortie: versement ? 'versement_banque' : 'approvisionnement_caisse',
+      requisition_id: '',
+      ordre_decaissement_id: '',
+      budget_poste_id: '',
+      rubrique_code: '',
+      beneficiaire: '',
+      motif: versement
+        ? 'Dépôt des recettes journalières à la banque'
+        : 'Approvisionnement de la caisse depuis la banque',
+      canal: versement ? 'CAISSE' : 'BANQUE',
+      mode_paiement: 'cash',
+      montant_paye: montantParam || prev.montant_paye,
+      devise: deviseParam === 'USD' || deviseParam === 'CDF' ? deviseParam : prev.devise,
+      reference: referenceParam || prev.reference,
+    }))
+  }, [deviseParam, isCreatePage, montantParam, referenceParam, typeSortieParam, voitLaBanque])
+
+  // La banque de destination ne se pose qu'une fois la liste des comptes
+  // chargée : avant, le choix automatique du compte la viderait.
+  const compteDestinationApplique = useRef(false)
+  useEffect(() => {
+    if (!isCreatePage || typeSortieParam !== 'versement_banque' || !compteDestinationParam) return
+    if (compteDestinationApplique.current) return
+    if (!comptesBancaires.some((c) => String(c.id) === compteDestinationParam)) return
+    compteDestinationApplique.current = true
+    setFormData((prev) => ({ ...prev, compte_bancaire_id: compteDestinationParam }))
+  }, [comptesBancaires, compteDestinationParam, isCreatePage, typeSortieParam])
 
   const fondsTiersSelectionne = useMemo(
     () => fondsTiersOuverts.find((op) => String(op.id) === String(formData.fonds_tiers_operation_id)) || null,
@@ -1827,10 +1946,12 @@ export default function SortiesFonds() {
       const deviseFinale = (
         compteSourceAppro?.devise || formData.devise || 'USD'
       ).toUpperCase()
+      // Plusieurs caisses : l'approvisionnement nomme celle qui reçoit.
+      const caisseAppro = caisses.length > 1 ? caisses.find((c) => String(c.id) === String(caisseChoisie)) : undefined
       const beneficiaireFinal = isVersementBanque
         ? `${compteDestination?.banque?.nom || 'Banque'} - ${compteDestination?.intitule || ''}`.trim()
         : isApproCaisse
-          ? 'Caisse centrale'
+          ? caisseAppro?.nom || 'Caisse centrale'
           : formData.beneficiaire
 
       const sortieInsert: any = {
@@ -1843,6 +1964,7 @@ export default function SortiesFonds() {
         devise: deviseFinale,
         canal: formData.canal,
         compte_bancaire_id: formData.compte_bancaire_id ? Number(formData.compte_bancaire_id) : null,
+        caisse_id: (formData.canal === 'CAISSE' || isApproCaisse) && caisseChoisie ? Number(caisseChoisie) : null,
         motif: motifEffectif,
         beneficiaire: beneficiaireFinal,
         ...(isTransfertInterne || !beneficiaireCaisseDefinit ? {} : payloadBeneficiaire(beneficiaireSaisie)),
@@ -2015,7 +2137,7 @@ export default function SortiesFonds() {
 
       setShowForm(false)
       if (isCreatePage && !showsSuccessPanel) {
-        navigate('/sorties-fonds')
+        navigate(`${listPath}${location.search}`)
       }
       setOrdresAutorises([])
       setFormData({
@@ -2024,11 +2146,11 @@ export default function SortiesFonds() {
         ordre_decaissement_id: '',
         montant_paye: '',
         date_paiement: format(new Date(), 'yyyy-MM-dd'),
-        mode_paiement: 'cash',
+        mode_paiement: workspaceCanal === 'BANQUE' ? 'virement' : 'cash',
         reference: '',
         devise: 'USD',
-        canal: 'CAISSE',
-        compte_bancaire_id: '',
+        canal: workspaceCanal || 'CAISSE',
+        compte_bancaire_id: workspaceCompteId,
         commentaire: '',
         motif: '',
         rubrique_code: '',
@@ -2077,6 +2199,10 @@ export default function SortiesFonds() {
         devise: formData.devise || 'USD',
         canal: formData.canal || 'CAISSE',
         compte_bancaire_id: formData.compte_bancaire_id ? Number(formData.compte_bancaire_id) : null,
+        caisse_id:
+          ((formData.canal || 'CAISSE') === 'CAISSE' || formData.type_sortie === 'approvisionnement_caisse') && caisseChoisie
+            ? Number(caisseChoisie)
+            : null,
         motif: formData.motif || null,
         beneficiaire: formData.beneficiaire || null,
         piece_justificative: formData.piece_justificative || null,
@@ -2093,7 +2219,7 @@ export default function SortiesFonds() {
       setFilterStatut('BROUILLON')
       setPage(1)
       if (isCreatePage) {
-        navigate('/sorties-fonds')
+        navigate(`${listPath}${location.search}`)
       } else {
         setShowForm(false)
       }
@@ -2329,6 +2455,9 @@ export default function SortiesFonds() {
       await downloadExcel('/exports/sorties-fonds', {
         date_debut: periodeDebut,
         date_fin: periodeFin,
+        canal: workspaceCanal || undefined,
+        compte_bancaire_id: workspaceCompteId || undefined,
+        caisse_id: workspaceCaisseId || undefined,
         type_sortie: filterType,
         mode_paiement: filterModePaiement,
         statut: filterStatut,
@@ -2359,6 +2488,9 @@ export default function SortiesFonds() {
           include: 'requisition',
           date_debut: periodeDebut,
           date_fin: periodeFin,
+          canal: workspaceCanal || undefined,
+          compte_bancaire_id: workspaceCompteId || undefined,
+          caisse_id: workspaceCaisseId || undefined,
           type_sortie: filterType,
           mode_paiement: filterModePaiement,
           statut: filterStatut,
@@ -2381,6 +2513,9 @@ export default function SortiesFonds() {
             params: {
               date_debut: periodeDebut,
               date_fin: periodeFin,
+              canal: workspaceCanal || undefined,
+              compte_bancaire_id: workspaceCompteId || undefined,
+              caisse_id: workspaceCaisseId || undefined,
               numero: numeroRecherche || undefined,
               statut: 'VALIDE',
               limit: 5000,
@@ -2463,50 +2598,81 @@ export default function SortiesFonds() {
 
   return (
     <div className={styles.container}>
-      <PageHeader
-        title={isCreatePage ? 'Nouvelle sortie de fonds' : 'Sorties de fonds'}
-        subtitle={isCreatePage ? "Enregistrez le paiement d'une réquisition approuvée" : 'Enregistrement des paiements effectués'}
-        actions={
-          isCreatePage ? (
-            <div className={styles.headerActions}>
-              <Link to="/" className={styles.breadcrumbLink}>Accueil</Link>
-              <span className={styles.breadcrumbSeparator}>›</span>
-              <Link to="/sorties-fonds" className={styles.breadcrumbLink}>Sorties de fonds</Link>
-              <span className={styles.breadcrumbSeparator}>›</span>
-              <span className={styles.breadcrumbCurrent}>Nouvelle sortie</span>
-              <Link to="/sorties-fonds" className={styles.secondaryBtn}>
-                Retour à la liste
-              </Link>
-              <button
-                type="submit"
-                form="sortie-fonds-form"
-                className={styles.primaryBtn}
-                disabled={submitting || noApprovedRequisitionAvailable || amountExceedsRemaining || (isCashClosed && formData.mode_paiement === 'cash')}
-              >
-                {submitting ? 'Enregistrement...' : 'Enregistrer la sortie'}
-              </button>
-            </div>
-          ) : canCreate && (
+      {!embedded && (
+        <PageHeader
+          title={isCreatePage ? 'Nouvelle sortie de fonds' : 'Sorties de fonds'}
+          subtitle={isCreatePage ? "Enregistrez le paiement d'une réquisition approuvée" : 'Enregistrement des paiements effectués'}
+          actions={
+            isCreatePage ? (
+              <div className={styles.headerActions}>
+                <Link to="/" className={styles.breadcrumbLink}>Accueil</Link>
+                <span className={styles.breadcrumbSeparator}>›</span>
+                <Link to={`${listPath}${location.search}`} className={styles.breadcrumbLink}>{dansEspace ? 'Trésorerie' : 'Sorties de fonds'}</Link>
+                <span className={styles.breadcrumbSeparator}>›</span>
+                <span className={styles.breadcrumbCurrent}>Nouvelle sortie</span>
+                <Link to={`${listPath}${location.search}`} className={styles.secondaryBtn}>
+                  Retour à la liste
+                </Link>
+                <button
+                  type="submit"
+                  form="sortie-fonds-form"
+                  className={styles.primaryBtn}
+                  disabled={submitting || noApprovedRequisitionAvailable || amountExceedsRemaining || (isCashClosed && formData.mode_paiement === 'cash')}
+                >
+                  {submitting ? 'Enregistrement...' : 'Enregistrer la sortie'}
+                </button>
+              </div>
+            ) : canCreate && (
+              <div className={styles.headerActions}>
+                <Link to="/clients" className={styles.secondaryBtn}>
+                  Gérer les clients
+                </Link>
+                <Link to="/cloture-caisse" className={styles.secondaryBtn}>
+                  {isCashClosed ? 'Ouvrir la caisse' : 'Clôture de la journée'}
+                </Link>
+                <button type="button" className={styles.secondaryBtn} onClick={() => setAttenteOuverte(true)}>
+                  Justificatifs en attente ({justificatifsEnAttente.length}
+                  {justificatifsEnRetard > 0 ? `, dont ${justificatifsEnRetard} en retard` : ''})
+                </button>
+                <Link to={`${createPath}${location.search}`} className={styles.primaryBtn}>
+                  + Nouvelle sortie
+                </Link>
+              </div>
+            )
+          }
+        />
+      )}
+      {embedded && !isCreatePage && (
+        <div className={styles.embeddedToolbar}>
+          {canCreate && (
             <div className={styles.headerActions}>
               <Link to="/clients" className={styles.secondaryBtn}>
                 Gérer les clients
               </Link>
-              <Link to="/cloture-caisse" className={styles.secondaryBtn}>
-                {isCashClosed ? 'Ouvrir la caisse' : 'Clôture de la journée'}
-              </Link>
+              {/* La clôture se fait depuis le bandeau de l'espace, pour la caisse choisie. */}
               <button type="button" className={styles.secondaryBtn} onClick={() => setAttenteOuverte(true)}>
                 Justificatifs en attente ({justificatifsEnAttente.length}
                 {justificatifsEnRetard > 0 ? `, dont ${justificatifsEnRetard} en retard` : ''})
               </button>
-              <Link to="/sorties-fonds/nouvelle" className={styles.primaryBtn}>
+              {workspaceCanal === 'CAISSE' && (
+                <Link to={lienNouvelleSortie('versement_banque')} className={styles.secondaryBtn}>
+                  Verser à la banque
+                </Link>
+              )}
+              {workspaceCanal === 'BANQUE' && voitLaBanque && (
+                <Link to={lienNouvelleSortie('approvisionnement_caisse')} className={styles.secondaryBtn}>
+                  Approvisionner une caisse
+                </Link>
+              )}
+              <Link to={`${createPath}${location.search}`} className={styles.primaryBtn}>
                 + Nouvelle sortie
               </Link>
             </div>
-          )
-        }
-      />
+          )}
+        </div>
+      )}
 
-      <CaisseSessionBanner />
+      {!embedded && <CaisseSessionBanner caisseId={caisseChoisie ? Number(caisseChoisie) : null} />}
 
       {!isCreatePage && canCreate && requisitionsApprouveesList.length > 0 && (
         <div className={styles.infoBox}>
@@ -2864,7 +3030,7 @@ export default function SortiesFonds() {
                 >
                   {CATEGORIES_SORTIE.map((categorie) => (
                     <optgroup key={categorie.label} label={categorie.label}>
-                      {categorie.types.filter((type) => voitLaBanque || type.value !== 'approvisionnement_caisse').map((type) => (
+                      {categorie.types.filter(typeOffert).map((type) => (
                         <option key={type.value} value={type.value}>
                           {type.label}
                         </option>
@@ -3646,12 +3812,39 @@ export default function SortiesFonds() {
                     )}
                   </div>
                 )}
-                {showCaisseDebitInfo && (
+                {showCaisseDebitInfo && caisses.length <= 1 && (
                   <div className={styles.field}>
                     <label>Caisse à débiter</label>
                     <div className={styles.readOnlySourceBox}>
                       La sortie sera exécutée sur la caisse active. Aucun compte bancaire source n'est requis.
                     </div>
+                  </div>
+                )}
+                {/* Plusieurs caisses : on dit laquelle paie (ou, pour un
+                    approvisionnement, laquelle reçoit). Une seule : rien à choisir. */}
+                {caisses.length > 1 && (formData.canal === 'CAISSE' || isApproCaisse) && (
+                  <div className={styles.field}>
+                    <label htmlFor="sortie-caisse">{isApproCaisse ? 'Caisse à approvisionner *' : 'Caisse à débiter *'}</label>
+                    <select
+                      id="sortie-caisse"
+                      value={caisseChoisie}
+                      onChange={(e) => setCaisseChoisie(e.target.value)}
+                      disabled={Boolean(workspaceCaisseId) || caisseImposeeParOrdre !== ''}
+                      className={workspaceCaisseId || caisseImposeeParOrdre ? styles.lockedSelect : undefined}
+                      required
+                    >
+                      {caisses.map((caisse) => (
+                        <option key={caisse.id} value={String(caisse.id)}>
+                          {caisse.nom}{caisse.est_ouverte ? '' : ' (fermée)'}
+                        </option>
+                      ))}
+                    </select>
+                    {caisseImposeeParOrdre && (
+                      <div className={styles.lockedHint}>
+                        <Lock size={13} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
+                        Caisse verrouillée par l'ordre de décaissement autorisé.
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -4446,7 +4639,7 @@ export default function SortiesFonds() {
             setShowSuccessNotification(false)
             // Retour à la liste seulement maintenant : cf. showsSuccessPanel dans
             // handleSubmit (naviguer plus tôt détruisait ce panneau).
-            if (isCreatePage) navigate('/sorties-fonds')
+            if (isCreatePage) navigate(`${listPath}${location.search}`)
           }}
           onPrintReceipt={
             lastCreatedSortie.pdfSortie

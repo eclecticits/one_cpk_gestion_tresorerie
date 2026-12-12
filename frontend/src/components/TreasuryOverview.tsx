@@ -47,6 +47,7 @@ export default function TreasuryOverview({
   }, 0)
   const totalCaissePivot = convertToPivot(toNumber(data.caisse.solde_usd), toNumber(data.caisse.solde_cdf))
   const totalAvailableInPivotCurrency = convertToPivot(bankBalanceUsd, bankBalanceCdf)
+  const caisses = data.caisses || []
 
   return (
     <div className={styles.wrapper}>
@@ -80,6 +81,29 @@ export default function TreasuryOverview({
             </div>
           </div>
         </div>
+
+        {/* Une seule caisse : la carte « Caisse » ci-dessus dit tout, comme avant. */}
+        {caisses.length > 1 && (
+          <div className={styles.card}>
+            <div className={styles.cardHeader}>
+              <div className={styles.cardTitle}>
+                <span className={styles.iconWrap}><Wallet size={18} /></span>
+                <span>Caisses</span>
+              </div>
+              <span className={styles.liveBadge}>{caisses.length}</span>
+            </div>
+            <div className={styles.cardBody}>
+              {caisses.map((caisse) => (
+                <div className={styles.pillRow} key={caisse.id}>
+                  <span className={styles.pill}>{caisse.est_ouverte ? 'Ouverte' : 'Fermée'}</span>
+                  <span className={styles.pillValue}>
+                    {caisse.nom} · {formatCurrencyByCode(caisse.solde_usd, 'USD')} · {formatCurrencyByCode(caisse.solde_cdf, 'CDF')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className={styles.card}>
           <div className={styles.cardHeader}>
