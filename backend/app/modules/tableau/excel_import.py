@@ -51,6 +51,11 @@ def _match_field(norm_header: str) -> str | None:
         return "date_naissance"
     if "ordre" in nh:
         return "numero_ordre"
+    # Feuille des stagiaires : avant « cabinet » et les dates.
+    if "maitre" in nh and "stage" in nh:
+        return "maitre_stage"
+    if "debut" in nh and "stage" in nh:
+        return "debut_stage"
     if "post" in nh and "nom" in nh:
         return "nom"
     if nh in ("nom", "noms") or nh.startswith("nom "):
@@ -344,6 +349,8 @@ def parse_excel_bytes(content: bytes, exercice: str) -> tuple[list[dict], list[s
                 "raison_sociale": _text(get("raison_sociale")),
                 "gerant": _text(get("gerant")),
                 "conclusion_source": _text(get("conclusion_src")),
+                "maitre_stage": _text(get("maitre_stage")),
+                "debut_stage": (lambda d: d.isoformat() if d else None)(_parse_date(get("debut_stage"))),
             }
 
             record: dict[str, Any] = {

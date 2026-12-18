@@ -27,6 +27,7 @@ import LoadingScreen from '../components/LoadingScreen'
 import DeactivateExpertModal from '../components/DeactivateExpertModal'
 import RegulariteExpert from '../components/RegulariteExpert'
 import { downloadExcel } from '../utils/download'
+import { anneeDeStage, formatDateCourte } from '../utils/stage'
 import styles from './ExpertsComptables.module.css'
 import { useToast } from '../hooks/useToast'
 
@@ -36,27 +37,6 @@ type ExpertCategoryFilter = '' | 'SEC' | 'En Cabinet' | 'Indépendant' | 'Salari
 type Registre = 'experts' | 'stagiaires'
 type AnneeStageFilter = '' | '1' | '2' | '3' | 'terme' | 'inconnue'
 
-// Même calcul que le serveur (_annee_stage_conditions) : années révolues
-// depuis le début du stage, au terme à partir de DUREE_STAGE_ANNEES.
-const DUREE_STAGE_ANNEES = 3
-
-const anneeDeStage = (debut?: string | null): { label: string; terme: boolean } | null => {
-  if (!debut) return null
-  const [annee, mois, jour] = debut.split('-').map(Number)
-  if (!annee || !mois || !jour) return null
-  const today = new Date()
-  let revolues = today.getFullYear() - annee
-  if (today.getMonth() + 1 < mois || (today.getMonth() + 1 === mois && today.getDate() < jour)) revolues -= 1
-  if (revolues < 0) return { label: 'À venir', terme: false }
-  if (revolues >= DUREE_STAGE_ANNEES) return { label: 'Au terme', terme: true }
-  return { label: revolues === 0 ? '1re année' : `${revolues + 1}e année`, terme: false }
-}
-
-const formatDateCourte = (iso?: string | null): string => {
-  if (!iso) return '-'
-  const [annee, mois, jour] = iso.split('-')
-  return annee && mois && jour ? `${jour}/${mois}/${annee}` : iso
-}
 type ActionMenuState = {
   expert: ExpertComptable
   anchorRect: DOMRect

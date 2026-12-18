@@ -43,7 +43,7 @@ class TableauImport(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "source_type IN ('personnes_physiques', 'personnes_morales', 'chiffres_affaires', 'assurances', 'bilan_forco', 'tableau')",
+            "source_type IN ('personnes_physiques', 'personnes_morales', 'chiffres_affaires', 'assurances', 'bilan_forco', 'stagiaires', 'tableau')",
             name="ck_tableau_import_source_type",
         ),
     )
@@ -209,6 +209,11 @@ class TableauPersonnePhysiqueSnapshot(Base):
     amlco: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     pourcentage_120_for: Mapped[float | None] = mapped_column(Numeric(8, 2), nullable=True)
     pourcentage_80_for: Mapped[float | None] = mapped_column(Numeric(8, 2), nullable=True)
+    # Stagiaire (statut normalisé « STAGIAIRE », fichier des stagiaires) : comme
+    # à la trésorerie, le stage se lit sur la fiche.
+    maitre_stage: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    cabinet_stage: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    date_debut_stage: Mapped[Date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     __table_args__ = (

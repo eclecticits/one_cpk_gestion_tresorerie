@@ -54,6 +54,7 @@ DETAILED_SOURCE_TYPES = {
     "personnes_morales",
     "chiffres_affaires",
     "assurances",
+    "stagiaires",
 }
 
 

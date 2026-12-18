@@ -151,6 +151,10 @@ def _date_situation_par_defaut(exercice: str) -> date:
 
 
 _ORDER_PATTERN = re.compile(r"^(EC|SEC)/\d{2}\.\d{5}$")
+# N° d'un stagiaire (ECS/24.99001) : il cède la place au N° EC à l'inscription.
+_ORDER_STAGIAIRE = re.compile(r"^ECS/\d{2}\.\d{4,5}$")
+#: Les fichiers dont chaque ligne est la fiche d'une personne physique.
+SOURCES_PERSONNES_PHYSIQUES = ("personnes_physiques", "stagiaires")
 
 
 def _classification_from_order(numero_ordre: str | None) -> tuple[str | None, str | None]:
@@ -169,9 +173,10 @@ def _normaliser_bool_source(value: Any) -> tuple[bool | None, bool]:
     # « N/A » est une réponse du portail (Assuré et AMLCO d'un salarié), pas une erreur.
     if token in {"n/a", "na"}:
         return None, False
-    if token in {"oui", "o", "yes", "y", "1", "true", "vrai", "x"}:
+    # « Actif » / « Inactif » : colonne Situation de la liste des stagiaires.
+    if token in {"oui", "o", "yes", "y", "1", "true", "vrai", "x", "actif", "active"}:
         return True, False
-    if token in {"non", "n", "no", "0", "false", "faux"}:
+    if token in {"non", "n", "no", "0", "false", "faux", "inactif", "inactive"}:
         return False, False
     return None, True
 
@@ -262,6 +267,7 @@ def _normaliser_statut(value: Any) -> str | None:
         "cabinet": "EN_CABINET",
         "independant": "INDEPENDANT",
         "salarie": "SALARIE",
+        "stagiaire": "STAGIAIRE",
     }.get(token)
 
 
@@ -997,7 +1003,7 @@ async def import_source_snapshot(
     parsed = parse_source_excel(content, source_type)
     official_rows = (
         await list_official_experts_read_only(db)
-        if source_type in {"personnes_physiques", "personnes_morales"}
+        if source_type in {*SOURCES_PERSONNES_PHYSIQUES, "personnes_morales"}
         else []
     )
     imp = TableauImport(
@@ -1039,7 +1045,7 @@ async def import_source_snapshot(
             source_row_objects.append((parsed_row, source_row))
         await db.flush()
 
-        if source_type in {"personnes_physiques", "personnes_morales", "chiffres_affaires", "assurances"}:
+        if source_type in {*SOURCES_PERSONNES_PHYSIQUES, "personnes_morales", "chiffres_affaires", "assurances"}:
             for parsed_row, source_row in source_row_objects:
                 if source_type == "chiffres_affaires":
                     await _materialize_ca_declaration(db, imp=imp, parsed_row=parsed_row, source_row=source_row)
@@ -1267,7 +1273,7 @@ async def build_preparatory_tableau_at_date(
             anomalies.append("AMBIGUOUS_SNAPSHOT_DATE")
         if snapshot is not None:
             status = snapshot.statut_normalise if isinstance(snapshot, TableauPersonnePhysiqueSnapshot) else None
-            category = "Société" if identity.member_kind == "SEC" else {"EN_CABINET": "EC Cabinet", "INDEPENDANT": "EC Indépendant", "SALARIE": "EC Salarié"}.get(status, "UNKNOWN")
+            category = "Société" if identity.member_kind == "SEC" else {"EN_CABINET": "EC Cabinet", "INDEPENDANT": "EC Indépendant", "SALARIE": "EC Salarié", "STAGIAIRE": "Stagiaire"}.get(status, "UNKNOWN")
             name = snapshot.nom if isinstance(snapshot, TableauPersonnePhysiqueSnapshot) else snapshot.societe
             actif = getattr(snapshot, "actif", None)
             cabinet = getattr(snapshot, "cabinet_attache", None)
@@ -1416,6 +1422,19 @@ async def ca_present_at_date(
     return any(row.ca_present for row in declarations)
 
 
+def _date_iso(value: Any) -> date | None:
+    """Une date rangée en texte ISO dans raw_data ; illisible ou absente : aucune."""
+    try:
+        return date.fromisoformat(str(value)[:10]) if value else None
+    except ValueError:
+        return None
+
+
+def _texte_source(value: Any, longueur: int) -> str | None:
+    texte = " ".join(str(value).split()) if value is not None else ""
+    return texte[:longueur] or None
+
+
 def _colonne_vide(data: dict[str, Any], champ: str) -> bool:
     """La colonne existe et la cellule est vide. L'absence de la colonne ne dit rien du membre."""
     return champ in data and (data[champ] is None or not str(data[champ]).strip())
@@ -1441,19 +1460,35 @@ async def _materialize_member_snapshot(
     raw_numero = data.get("numero_ordre")
     numero = _norm_numero_ordre(raw_numero)
     member_kind, _expected_person_kind = _classification_from_order(numero)
+    stagiaires = source_type == "stagiaires"
+    physique = source_type in SOURCES_PERSONNES_PHYSIQUES
+    # Un N° de stagiaire (ECS/…) est le format attendu de son fichier : une
+    # personne physique, sans format historique à signaler.
+    numero_stagiaire = bool(numero and _ORDER_STAGIAIRE.fullmatch(numero))
+    if numero_stagiaire:
+        member_kind = "EC"
 
     # Aucune information manquante n'écarte une ligne : elle est conservée, signalée
     # et, sans numéro exploitable, simplement non rattachée à un membre.
     if not numero:
         _ajouter_anomalie(errors, ligne=line, champ="numero_ordre", message="N° d'ordre absent ou invalide", severity="WARNING")
-    expected_kind = "EC" if source_type == "personnes_physiques" else "SEC"
-    expected_person = "PHYSIQUE" if source_type == "personnes_physiques" else "MORALE"
+    expected_kind = "EC" if physique else "SEC"
+    expected_person = "PHYSIQUE" if physique else "MORALE"
     if member_kind and member_kind != expected_kind:
         _ajouter_anomalie(
             errors,
             ligne=line,
             champ="numero_ordre",
             message=f"Préfixe {member_kind} incompatible avec la source {source_type}",
+            severity="WARNING",
+        )
+    if stagiaires and member_kind == "EC" and not numero_stagiaire:
+        # Signalé, jamais tranché : un expert inscrit n'a pas sa place dans ce fichier.
+        _ajouter_anomalie(
+            errors,
+            ligne=line,
+            champ="numero_ordre",
+            message="N° d'expert inscrit dans le fichier des stagiaires",
             severity="WARNING",
         )
     if verdict_engine.libelle_anciennete(numero, _exercice_annee(imp.exercice)) == verdict_engine.ANCIENNETE_A_VERIFIER:
@@ -1529,7 +1564,7 @@ async def _materialize_member_snapshot(
                 reference_status=reference_status,
                 reference_match_method=reference_match_method,
                 reference_match_metadata=match_metadata or None,
-                origin_type="PP" if source_type == "personnes_physiques" else "PM",
+                origin_type="PP" if physique else "PM",
                 first_seen_at=imp.created_at,
                 first_seen_import_id=imp.id,
                 last_seen_at=imp.created_at,
@@ -1584,7 +1619,7 @@ async def _materialize_member_snapshot(
     identity_id = identity.id if identity is not None else None
     nom_source = str(data.get("membre") or "").strip()
 
-    if source_type == "personnes_physiques":
+    if physique:
         actif, actif_bad = _normaliser_bool_source(data.get("actif"))
         assure, assure_bad = _normaliser_bool_source(data.get("assure"))
         amlco, amlco_bad = _normaliser_bool_source(data.get("amlco"))
@@ -1595,11 +1630,17 @@ async def _materialize_member_snapshot(
             if bad:
                 _ajouter_anomalie(errors, ligne=line, champ=champ, message="Valeur inconnue ou invalide", severity="WARNING")
         statut_source = str(data.get("statut")) if data.get("statut") is not None else None
-        statut_normalise = _normaliser_statut(data.get("statut"))
+        if stagiaires:
+            # Le fichier dit la catégorie : chacune de ses lignes est un stagiaire.
+            statut_source = statut_source or "Stagiaire"
+            statut_normalise = "STAGIAIRE"
+        else:
+            statut_normalise = _normaliser_statut(data.get("statut"))
         if statut_source and statut_normalise is None:
             _ajouter_anomalie(errors, ligne=line, champ="statut", message="Statut professionnel inconnu", severity="WARNING")
         numero_impot = str(data.get("numero_impot")).strip() if data.get("numero_impot") not in (None, "") else None
         cabinet_attache = nif = nom_employeur = None
+        maitre_stage = cabinet_stage = debut_stage = None
         if statut_normalise == "EN_CABINET":
             contextual_value = data.get("cabinet_attache")
             cabinet_attache = str(contextual_value).strip() if contextual_value not in (None, "") else None
@@ -1623,6 +1664,15 @@ async def _materialize_member_snapshot(
                 nom_employeur = str(contextual_value).strip() if contextual_value not in (None, "") else None
             if not nom_employeur and "nom_employeur" in data:
                 _ajouter_anomalie(errors, ligne=line, champ="nom_employeur", message="SALARIE sans employeur", severity="WARNING")
+        elif statut_normalise == "STAGIAIRE":
+            maitre_stage = _texte_source(data.get("maitre_stage"), 200)
+            cabinet_stage = _texte_source(data.get("cabinet_stage"), 200)
+            debut_stage, debut_bad = _normaliser_date_source(data.get("date_debut_stage"))
+            if debut_bad:
+                _ajouter_anomalie(
+                    errors, ligne=line, champ="date_debut_stage",
+                    message="Date de début du stage illisible (attendu JJ/MM/AAAA) : laissée vide", severity="WARNING",
+                )
         elif statut_source:
             _ajouter_anomalie(errors, ligne=line, champ="statut", message="Statut inconnu : valeur contextuelle non interprétée", severity="WARNING")
         snapshot = TableauPersonnePhysiqueSnapshot(
@@ -1651,6 +1701,9 @@ async def _materialize_member_snapshot(
             amlco=amlco,
             pourcentage_120_for=pct120,
             pourcentage_80_for=pct80,
+            maitre_stage=maitre_stage,
+            cabinet_stage=cabinet_stage,
+            date_debut_stage=debut_stage,
         )
     else:
         assure, assure_bad = _normaliser_bool_source(data.get("assure"))
@@ -2053,6 +2106,8 @@ async def get_base_tableau(
         brut = dossier.raw_data or {}
         dossier.raison_sociale = brut.get("raison_sociale") or None
         dossier.associe_gerant = brut.get("gerant") or None
+        dossier.maitre_stage = brut.get("maitre_stage") or None
+        dossier.date_debut_stage = _date_iso(brut.get("debut_stage"))
         dossier.cotisation_notes = await _situation_cotisation(dossier.organisation_id, dossier.numero_ordre, dossier.categorie)
         # Attribut d'affichage, jamais écrit : `assurance` reste ce que l'import disait.
         dossier.assurance_valide = await _assurance_base(dossier.organisation_id, dossier.numero_ordre, dossier.categorie, dossier.assurance)
@@ -2084,6 +2139,8 @@ async def get_base_tableau(
             "cabinet": ligne.cabinet,
             "raison_sociale": ligne.raison_sociale,
             "associe_gerant": ligne.gerant,
+            "maitre_stage": ligne.maitre_stage,
+            "date_debut_stage": ligne.debut_stage,
             "cotisation_notes": await _situation_cotisation(ligne.organisation_id, ligne.numero_ordre, ligne.categorie),
             "email": ligne.email,
             "telephone": ligne.telephone,

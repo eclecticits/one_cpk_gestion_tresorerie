@@ -11,7 +11,7 @@ interface ImportTableauDossiersProps {
   source?: SourceType
 }
 
-export type SourceType = 'tableau' | 'personnes_physiques' | 'personnes_morales' | 'chiffres_affaires' | 'assurances' | 'bilan_forco'
+export type SourceType = 'tableau' | 'personnes_physiques' | 'personnes_morales' | 'chiffres_affaires' | 'assurances' | 'bilan_forco' | 'stagiaires'
 
 // Contrat d'import — miroir des adaptateurs serveur (`source_adapters.py`).
 const SOURCES: Record<SourceType, {
@@ -82,7 +82,25 @@ const SOURCES: Record<SourceType, {
       'Σ', '%120H',
     ],
   },
+  stagiaires: {
+    shortTitle: 'Stagiaires',
+    title: 'Source détaillée — stagiaires',
+    description: 'Liste des stagiaires, au format de l’import de la trésorerie : chaque ligne est un stagiaire.',
+    accent: 'expertAccentStagiaire',
+    required: ["N° d'ordre", 'Noms'],
+    optional: [
+      'Sexe', "Province d'attache", 'Maître de stage', 'Cabinet de stage', 'Date de début du stage',
+      'N° de téléphone', 'E-mail', 'Situation',
+    ],
+  },
 }
+
+// Colonnes de la liste des stagiaires, celles du modèle de la trésorerie
+// (`ImportModules.tsx`) : un même fichier sert aux deux imports.
+const COLONNES_STAGIAIRES = [
+  "N° d'ordre", 'Noms', 'Sexe', "Province d'attache", 'Maître de stage', 'Cabinet de stage',
+  'Date de début du stage', 'N° de téléphone', 'E-mail', 'Situation',
+]
 
 // Colonnes du bilan Forco, telles que la synthèse les porte. Par
 // année : N = nombre de formations, Hd = heures déclarées, Hv = heures validées.
@@ -128,8 +146,8 @@ const FEUILLES_MODELE_TABLEAU: { nom: string; section: string; colonnes: string[
   {
     nom: 'STAGIAIRES',
     section: 'STAGIAIRES',
-    colonnes: ['N°', "N° d'ordre", 'Nom', 'Sexe', 'Téléphone', 'E-mail'],
-    exemple: [1, 'ECS/24.99001', 'EXEMPLE STAGIAIRE Anne', 'F', '(+243)810000000', 'stagiaire@exemple.cd'],
+    colonnes: ['N°', "N° d'ordre", 'Nom', 'Sexe', 'Téléphone', 'E-mail', 'Maître de stage', 'Cabinet de stage', 'Date de début du stage', 'Cotisation'],
+    exemple: [1, 'ECS/24.99001', 'EXEMPLE STAGIAIRE Anne', 'F', '(+243)810000000', 'stagiaire@exemple.cd', 'EXEMPLE Maître', 'EXEMPLE CABINET SARL', '02/09/2024', 'OUI'],
   },
 ]
 
@@ -273,6 +291,21 @@ export default function ImportTableauDossiers({ exercice, onExerciceChange, onIm
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, 'Sheet1')
       XLSX.writeFile(wb, 'Declarations_assurance_gestionnaire_CP.xlsx')
+      return
+    }
+
+    if (sourceType === 'stagiaires') {
+      const exemple = [
+        'ECS/24.99001', 'EXEMPLE STAGIAIRE Anne', 'F', 'KINSHASA', 'EXEMPLE Maître', 'EXEMPLE CABINET SARL',
+        '02/09/2024', '(+243)810000000', 'stagiaire@exemple.cd', 'Actif',
+      ]
+      const ws = XLSX.utils.aoa_to_sheet([COLONNES_STAGIAIRES, exemple])
+      ws['!cols'] = COLONNES_STAGIAIRES.map((colonne, index) => ({
+        wch: Math.max(colonne.length + 2, String(exemple[index] ?? '').length + 2, 12),
+      }))
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, 'Stagiaires')
+      XLSX.writeFile(wb, 'modele_stagiaires.xlsx')
       return
     }
 

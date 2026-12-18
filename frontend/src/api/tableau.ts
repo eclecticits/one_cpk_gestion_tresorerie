@@ -97,7 +97,7 @@ export interface TableauImport {
   id: number
   exercice: string
   date_situation: string
-  source_type: 'personnes_physiques' | 'personnes_morales' | 'chiffres_affaires' | 'assurances' | 'bilan_forco' | 'tableau'
+  source_type: 'personnes_physiques' | 'personnes_morales' | 'chiffres_affaires' | 'assurances' | 'bilan_forco' | 'stagiaires' | 'tableau'
   file_name: string
   file_sha256: string | null
   file_size: number | null
@@ -273,6 +273,9 @@ export interface TableauDossier {
   anciennete_libelle?: string | null
   raison_sociale?: string | null
   associe_gerant?: string | null
+  /** Stagiaires : le cabinet de stage est dans `cabinet`. */
+  maitre_stage?: string | null
+  date_debut_stage?: string | null
   cotisation_notes?: TableauCotisationNotes | null
   /** Assurance selon la période de validité définie pour la catégorie. */
   assurance_valide?: boolean | null
@@ -453,6 +456,9 @@ export interface TableauMembreACompleter {
   cabinet: string | null
   raison_sociale?: string | null
   associe_gerant?: string | null
+  /** Stagiaires : le cabinet de stage est dans `cabinet`. */
+  maitre_stage?: string | null
+  date_debut_stage?: string | null
   cotisation_notes?: TableauCotisationNotes | null
   assurance_valide?: boolean | null
   /** Conclusion des règles de délibération, calculée à la lecture. */

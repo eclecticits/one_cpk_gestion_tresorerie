@@ -138,7 +138,7 @@ def transfert_payload(transfert: TableauTransfert, organisation_id: int) -> dict
 
 CHAMPS_FICHE = ("categorie", "sexe", "email", "telephone", "province", "nif", "cabinet", "raison_sociale", "associe_gerant")
 
-_CATEGORIE_STATUT = {"EN_CABINET": "EC Cabinet", "INDEPENDANT": "EC Indépendant", "SALARIE": "EC Salarié"}
+_CATEGORIE_STATUT = {"EN_CABINET": "EC Cabinet", "INDEPENDANT": "EC Indépendant", "SALARIE": "EC Salarié", "STAGIAIRE": "Stagiaire"}
 
 
 def categorie_registre(type_ec: str | None, statut: str | None) -> str | None:
@@ -207,7 +207,7 @@ async def fiche_conseil(db: AsyncSession, organisation_id: int, cle: str) -> dic
             "telephone": ligne_pp.telephone,
             "province": ligne_pp.province_attache,
             "nif": ligne_pp.nif or ligne_pp.numero_impot,
-            "cabinet": ligne_pp.cabinet_attache or ligne_pp.nom_employeur,
+            "cabinet": ligne_pp.cabinet_attache or ligne_pp.nom_employeur or ligne_pp.cabinet_stage,
         }
     elif ligne_pm is not None:
         date_fichier = ligne_pm.date_situation

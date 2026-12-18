@@ -655,6 +655,8 @@ def _arrivees_par_transfert(organisation_ids: list[int], exercice: str):
             cast(literal(None), String).label("province"),
             t.date_effet.label("date_situation"),
             func.concat("Transfert depuis ", t.origine_libelle).label("source_file_name"),
+            cast(literal(None), String).label("maitre_stage"),
+            cast(literal(None), Date).label("debut_stage"),
             # Le dernier transfert validé vers ce conseil, s'il y en a eu plusieurs.
             func.row_number().over(
                 partition_by=(t.destination_id, t.numero_ordre),
@@ -689,7 +691,8 @@ def _membres_a_completer(
     n'a pas de clé qui la relie à un import suivant : seul le dernier fichier de sa
     source la fait donc foi, sinon chaque réimport la dupliquerait.
     """
-    def lignes(model, genre: str, nom, categorie_expr, nif, cabinet, sexe_expr, nhv, actif, gerant, raison_sociale, heures_bilan):
+    def lignes(model, genre: str, nom, categorie_expr, nif, cabinet, sexe_expr, nhv, actif, gerant, raison_sociale, heures_bilan,
+               maitre_stage, debut_stage):
         cle = case(
             (model.identity_id.is_(None), func.concat(genre, "#", cast(model.id, String))),
             else_=model.numero_ordre,
@@ -721,6 +724,8 @@ def _membres_a_completer(
                 func.upper(func.trim(model.province_attache)).label("province"),
                 model.date_situation.label("date_situation"),
                 TableauImport.file_name.label("source_file_name"),
+                maitre_stage.label("maitre_stage"),
+                debut_stage.label("debut_stage"),
                 func.row_number().over(partition_by=(model.organisation_id, cle), order_by=(*ordre, model.id.desc())).label("rang"),
                 func.dense_rank().over(partition_by=model.organisation_id, order_by=ordre).label("rang_import"),
             )
@@ -737,10 +742,11 @@ def _membres_a_completer(
                 (pp.statut_normalise == "EN_CABINET", "EC Cabinet"),
                 (pp.statut_normalise == "INDEPENDANT", "EC Indépendant"),
                 (pp.statut_normalise == "SALARIE", "EC Salarié"),
+                (pp.statut_normalise == "STAGIAIRE", "Stagiaire"),
                 else_="Inconnu",
             ),
             func.coalesce(pp.nif, pp.numero_impot),
-            func.coalesce(pp.cabinet_attache, pp.nom_employeur),
+            func.coalesce(pp.cabinet_attache, pp.nom_employeur, pp.cabinet_stage),
             pp.sexe,
             func.coalesce(
                 _nhv_bilan_forco(pp.organisation_id, pp.numero_ordre, exercice),
@@ -750,6 +756,8 @@ def _membres_a_completer(
             cast(literal(None), String),
             cast(literal(None), String),
             _ligne_bilan_forco(pp.organisation_id, pp.numero_ordre, exercice, lambda ligne: ligne.raw_data),
+            pp.maitre_stage,
+            pp.date_debut_stage,
         ),
         lignes(
             pm, "PM", pm.societe, literal("Société"), pm.numero_impot,
@@ -758,6 +766,8 @@ def _membres_a_completer(
             pm.associe_gerant,
             pm.raison_sociale,
             cast(literal(None), JSONB),
+            cast(literal(None), String),
+            cast(literal(None), Date),
         ),
         _arrivees_par_transfert(organisation_ids, exercice),
     ).subquery()

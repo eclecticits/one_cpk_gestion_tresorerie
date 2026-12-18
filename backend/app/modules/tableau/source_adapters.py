@@ -22,6 +22,7 @@ SOURCE_TYPES = {
     "chiffres_affaires",
     "assurances",
     "bilan_forco",
+    "stagiaires",
     "tableau",
 }
 
@@ -58,6 +59,14 @@ def _header_map(headers: list[str]) -> dict[str, str]:
         # d'ordre, sans élargir la détection à n'importe quelle référence.
         if "ordre" in normalized or normalized in {"n ordrre", "no ordrre", "numero ordrre"}:
             mapped[header] = "numero_ordre"
+        # Colonnes du stage (liste des stagiaires de la trésorerie), avant
+        # « cabinet » et « date » : « Cabinet de stage » n'est pas un cabinet d'attache.
+        elif "maitre" in normalized and "stage" in normalized:
+            mapped[header] = "maitre_stage"
+        elif "cabinet" in normalized and "stage" in normalized:
+            mapped[header] = "cabinet_stage"
+        elif "debut" in normalized and "stage" in normalized:
+            mapped[header] = "date_debut_stage"
         elif "cabinet" in normalized and "attach" in normalized:
             mapped[header] = "cabinet_attache"
         elif "nom employeur" in normalized or "employeur" in normalized:
@@ -93,6 +102,9 @@ def _header_map(headers: list[str]) -> dict[str, str]:
         elif normalized == "nif":
             mapped[header] = "nif"
         elif normalized == "actif" or normalized.startswith("actif "):
+            mapped[header] = "actif"
+        elif normalized == "situation":
+            # « Actif » / « Inactif » de la liste des stagiaires.
             mapped[header] = "actif"
         elif normalized == "assure" or normalized.startswith("assure "):
             mapped[header] = "assure"
@@ -208,6 +220,16 @@ class BilanForcoAdapter(SourceAdapter):
     required_any = ({"numero_ordre"}, {"membre"})
 
 
+class StagiairesAdapter(SourceAdapter):
+    """Liste des stagiaires, au format de l'import de la trésorerie.
+
+    Le numéro et le nom suffisent ; maître de stage, cabinet de stage et date
+    de début du stage sont repris s'ils sont là.
+    """
+
+    required_any = ({"numero_ordre"}, {"membre"})
+
+
 class TableauSourceAdapter(SourceAdapter):
     required_any = ({"numero_ordre", "membre"},)
 
@@ -218,6 +240,7 @@ ADAPTERS = {
     "chiffres_affaires": ChiffresAffairesAdapter("chiffres_affaires"),
     "assurances": AssurancesAdapter("assurances"),
     "bilan_forco": BilanForcoAdapter("bilan_forco"),
+    "stagiaires": StagiairesAdapter("stagiaires"),
     "tableau": TableauSourceAdapter("tableau"),
 }
 

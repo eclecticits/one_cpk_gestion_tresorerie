@@ -69,6 +69,7 @@ import {
 import styles from './TableauModulePage.module.css'
 import TableauSignatureSceau from '../components/tableau/TableauSignatureSceau'
 import TableauTransferts from '../components/tableau/TableauTransferts'
+import { anneeDeStage, DUREE_STAGE_ANNEES, formatDateCourte } from '../utils/stage'
 
 type TabKey = 'dashboard' | 'base' | 'import' | 'analyse' | 'anomalies' | 'comparaison' | 'rapports' | 'reglages' | 'signature' | 'transferts' | 'journal'
 
@@ -221,6 +222,7 @@ type ColonneBase =
   | 'telephone' | 'email' | 'cabinet' | 'nif' | 'chiffre_affaires'
   | 'raison_sociale' | 'associe_gerant' | 'anciennete' | 'nhv' | 'formation'
   | 'cotisation' | 'assurance' | 'conclusion' | 'situation' | 'action'
+  | 'maitre_stage' | 'debut_stage' | 'annee_stage'
 
 const LIBELLES_COLONNES_BASE: Record<ColonneBase, string> = {
   rang: 'N°',
@@ -246,6 +248,9 @@ const LIBELLES_COLONNES_BASE: Record<ColonneBase, string> = {
   conclusion: 'Conclusion',
   situation: 'Situation',
   action: 'Action',
+  maitre_stage: 'Maître de stage',
+  debut_stage: 'Début du stage',
+  annee_stage: 'Année de stage',
 }
 
 const COLONNES_BASE_DEFAUT: ColonneBase[] = [
@@ -301,7 +306,11 @@ const COLONNES_BASE_PAR_CATEGORIE: Partial<Record<string, ColonneBase[]>> = {
     'rang', 'numero_ordre', 'nom', 'conseil', 'raison_sociale', 'telephone', 'email', 'associe_gerant',
     'anciennete', 'cotisation', 'chiffre_affaires', 'assurance', 'conclusion', 'action',
   ],
-  Stagiaire: ['rang', 'numero_ordre', 'nom', 'conseil', 'sexe', 'actif', 'cotisation', 'conclusion', 'action'],
+  // Comme la liste des stagiaires de la trésorerie : le stage avant la situation.
+  Stagiaire: [
+    'rang', 'numero_ordre', 'nom', 'conseil', 'sexe', 'actif', 'telephone', 'email',
+    'maitre_stage', 'cabinet', 'debut_stage', 'annee_stage', 'cotisation', 'conclusion', 'action',
+  ],
 }
 
 /** Libellés propres à une vue de catégorie, repris du classeur. */
@@ -310,6 +319,7 @@ const LIBELLES_BASE_PAR_CATEGORIE: Partial<Record<string, Partial<Record<Colonne
   'EC Indépendant': { nom: 'Nom, post-noms et prénoms' },
   'EC Salarié': { nom: 'Nom, post-noms et prénoms' },
   'Société': { nom: 'Dénomination' },
+  Stagiaire: { cabinet: 'Cabinet de stage' },
 }
 
 /** « NOM, POST NOMS ET PRENOMS » : le prénom n'est ajouté que s'il n'y figure pas déjà. */
@@ -1667,6 +1677,8 @@ export default function TableauModulePage() {
     chiffre_affaires: React.ReactNode
     raison_sociale: string | null | undefined
     associe_gerant: string | null | undefined
+    maitre_stage?: string | null
+    date_debut_stage?: string | null
     anciennete: string | null | undefined
     annee_inscription: number | null
     nhv: number | null
@@ -1733,6 +1745,23 @@ export default function TableauModulePage() {
       chiffre_affaires: <td style={baseTdStyle}>{ligne.chiffre_affaires}</td>,
       raison_sociale: <td style={baseTdStyle}>{ligne.raison_sociale || '—'}{corrige('raison_sociale')}</td>,
       associe_gerant: <td style={baseTdStyle}>{ligne.associe_gerant || '—'}{corrige('associe_gerant')}</td>,
+      maitre_stage: <td style={baseTdStyle}>{ligne.maitre_stage || '—'}</td>,
+      debut_stage: (
+        <td style={{ ...baseTdStyle, whiteSpace: 'nowrap' }}>
+          {ligne.date_debut_stage ? formatDateCourte(ligne.date_debut_stage) : '—'}
+        </td>
+      ),
+      annee_stage: (() => {
+        const annee = anneeDeStage(ligne.date_debut_stage)
+        return (
+          <td
+            style={{ ...baseTdStyle, whiteSpace: 'nowrap', ...(annee?.terme ? { color: '#92400e', fontWeight: 600 } : {}) }}
+            title={annee?.terme ? `Stage de ${DUREE_STAGE_ANNEES} ans accompli : en attente d'inscription au Tableau` : undefined}
+          >
+            {annee?.label || '—'}
+          </td>
+        )
+      })(),
       anciennete: (
         <td style={baseTdStyle}>
           {ligne.anciennete || '—'}
@@ -2282,6 +2311,8 @@ export default function TableauModulePage() {
                           chiffre_affaires: booleanStatus(dossier.chiffre_affaires),
                           raison_sociale: dossier.raison_sociale,
                           associe_gerant: dossier.associe_gerant,
+                          maitre_stage: dossier.maitre_stage,
+                          date_debut_stage: dossier.date_debut_stage,
                           anciennete: dossier.anciennete_libelle,
                           annee_inscription: dossier.annee_inscription,
                           nhv: dossier.heures_forco,
@@ -2332,6 +2363,8 @@ export default function TableauModulePage() {
                           chiffre_affaires: booleanStatus(membre.chiffre_affaires ?? null),
                           raison_sociale: membre.raison_sociale,
                           associe_gerant: membre.associe_gerant,
+                          maitre_stage: membre.maitre_stage,
+                          date_debut_stage: membre.date_debut_stage,
                           anciennete: membre.anciennete_libelle,
                           annee_inscription: membre.annee_inscription,
                           nhv: membre.nhv,
