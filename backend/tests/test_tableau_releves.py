@@ -70,7 +70,7 @@ def test_ec_cabinet_non_en_regle_sans_assurance_ni_montant():
     assert r.corps.startswith("Cher Expert-Comptable,\nMonsieur MUKENDI Patrick – N° d'ordre : EC/18.00245\n")
     assert "arrêtée au 05/11/2026 :" in r.corps
     assert "- Cotisation (pénalités comprises) : non en ordre" in r.corps
-    assert "- Formation (NHV) : 80 h validées sur les 3 dernières années (minimum requis : 120 h)\n" in r.corps
+    assert "- Formation (NHV) : 80 h validées sur les 3 dernières années (minimum requis : 120 h, dont au moins 20 h chaque année)\n" in r.corps
     assert "Assurance" not in r.corps
     assert "USD" not in r.corps
     assert "Conclusion : NON EN RÈGLE" in r.corps
@@ -119,9 +119,9 @@ def test_societe_a_l_attention_de_l_associe_gerant():
     assert "- Chiffre d'affaires : non déclaré" in r.corps
     assert "- Assurance : non valide" in r.corps
     assert "Formation" not in r.corps
+    # Cotisation en ordre : pas de preuve de paiement à demander.
     assert r.consigne == (
-        "Si un paiement effectué à la banque n'a pas été pris en compte, merci de nous transmettre la preuve "
-        "de paiement (bordereau ou avis de virement). Si l'assurance ou le chiffre d'affaires de votre société "
+        "Si l'assurance ou le chiffre d'affaires de votre société "
         "n'apparaît pas ci-dessus, merci de le déclarer sur votre espace membre."
     )
 
@@ -149,7 +149,7 @@ def test_formation_suit_les_reglages_de_la_categorie():
         {"definitions_par_categorie": {"EC Cabinet": {"heures_formation_min": 60}}}
     )
     r = construire_releve(_membre(), exercice="2026", reglages=reglages, organisation="")
-    assert "80 h validées sur les 3 dernières années (minimum requis : 60 h)" in r.corps
+    assert "80 h validées sur les 3 dernières années (minimum requis : 60 h, dont au moins 20 h chaque année)" in r.corps
 
 
 def test_periode_de_formation_selon_l_anciennete():
@@ -166,7 +166,7 @@ def test_periode_de_formation_selon_l_anciennete():
         return dict(r.criteres)["Formation (NHV)"]
 
     assert formation("EC/25.00001") == "15 h validées sur la dernière année (minimum requis : 20 h)"
-    assert formation("EC/24.00001") == "15 h validées sur les 2 dernières années (minimum requis : 40 h)"
+    assert formation("EC/24.00001") == "15 h validées sur les 2 dernières années (minimum requis : 40 h, dont au moins 20 h chaque année)"
     assert formation("EC/16.00001") == "15 h validées sur les 3 dernières années (minimum requis : 120 h)"
 
 
@@ -406,7 +406,7 @@ def test_couleurs_de_l_email_selon_la_conclusion():
 
 def test_conformite_de_chaque_critere():
     r = _releve(_membre(cotisation_etat=None))
-    assert r.criteres == [("Cotisation (pénalités comprises)", "-"), ("Formation (NHV)", "80 h validées sur les 3 dernières années (minimum requis : 120 h)")]
+    assert r.criteres == [("Cotisation (pénalités comprises)", "-"), ("Formation (NHV)", "80 h validées sur les 3 dernières années (minimum requis : 120 h, dont au moins 20 h chaque année)")]
     assert r.conformites == [None, False]
     # Aucune donnée inconnue n'est signalée comme manquante : un tiret, partout.
     sans_nhv = _releve(_membre(cotisation_etat=None, nhv=None, formation_etat=None))
@@ -484,6 +484,24 @@ def test_consigne_type_selon_la_categorie():
     assert consigne("EC Salarié") == consigne("EC Cabinet")
 
 
+def test_la_consigne_accorde_le_pronom_avec_l_assurance():
+    societe = _membre(categorie="Société", numero_ordre="SEC/20.00031", raison_sociale="CABINET X SARL",
+                      cotisation_etat="payee", chiffre_affaires=True, assurance=False)
+    assert _releve(societe).consigne == (
+        "Si l'assurance de votre société n'apparaît pas ci-dessus, merci de la déclarer sur votre espace membre."
+    )
+
+
+def test_la_consigne_tait_les_criteres_en_ordre():
+    # Cotisation réglée, formation insuffisante : seule la formation est à déclarer.
+    r = _releve(_membre(cotisation_etat="payee"))
+    assert r.consigne == "Si une formation suivie n'apparaît pas ci-dessus, merci de la déclarer sur votre espace membre."
+    assert "preuve de paiement" not in r.corps
+    # Formation atteinte, cotisation due : seule la preuve de paiement.
+    r = _releve(_membre(nhv=130.0, formation_etat="atteint"))
+    assert "preuve de paiement" in r.consigne and "formation" not in r.consigne
+
+
 def test_ligne_cotisation_penalites_et_arrieres():
     from app.modules.tableau.releves import html_releve
 
@@ -498,7 +516,7 @@ def test_motifs_sous_la_conclusion_d_un_membre_non_en_regle():
     r = _releve(_membre())
     assert r.motifs == [
         "Cotisation partiellement réglée : le solde reste à régler.",
-        "Formation insuffisante : 80 h validées sur 120 h requises sur les 3 dernières années, soit 40 h à compléter.",
+        "Formation insuffisante : 80 h validées sur 120 h requises sur les 3 dernières années (dont au moins 20 h chaque année), soit 40 h à compléter.",
     ]
     assert (
         "Conclusion : NON EN RÈGLE\nMotifs :\n- Cotisation partiellement réglée" in r.corps
@@ -513,8 +531,9 @@ def test_motifs_sous_la_conclusion_d_un_membre_non_en_regle():
                               chiffre_affaires=False, assurance=None))
     assert societe.motifs == [
         "Cotisation : aucun paiement n'est enregistré à votre dossier.",
-        "Assurance : aucune attestation valide n'est enregistrée au dossier.",
-        "Chiffre d'affaires non déclaré : la déclaration de l'exercice est à faire.",
+        "Assurance : aucune attestation n'est enregistrée au dossier ; une attestation couvrant l'année 2027"
+        " est à déclarer sur votre espace membre.",
+        "Chiffre d'affaires non déclaré : il est à déclarer sur votre espace membre.",
     ]
 
 
@@ -605,7 +624,7 @@ def test_la_ligne_formation_detaille_chaque_annee_du_bilan_forco():
     r = _releve(_membre(nhv=100.0, heures_bilan=bilan))
     assert r.formation_detail["total"] == 100 and r.formation_detail["total_min"] == 120
     assert [a["annee"] for a in r.formation_detail["annees"]] == ["2024", "2025", "2026"]
-    assert "- Formation (NHV) : 100 h validées sur les 3 dernières années (minimum requis : 120 h)\n" \
+    assert "- Formation (NHV) : 100 h validées sur les 3 dernières années (minimum requis : 120 h, dont au moins 20 h chaque année)\n" \
         "  2024 : 30 h · 2025 : 20 h · 2026 : 50 h\n" in r.corps
     assert "20 h à compléter" in " ".join(r.motifs)
     assert r.avertissements == []
@@ -635,6 +654,23 @@ def _reglages_releve(**donnees):
     return verdict_engine.TableauReglages.from_dict(donnees)
 
 
+def test_l_annee_sous_le_minimum_annuel_est_signalee_dans_le_detail():
+    r = _releve(_membre(nhv=95.0, heures_bilan={"Hv1": 45, "Hv2": 0, "Hv3": 50}))
+    assert "  2024 : 45 h · 2025 : 0 h (moins de 20 h) · 2026 : 50 h\n" in r.corps
+    assert "dont au moins 20 h chaque année" in r.corps
+
+
+def test_un_membre_d_un_an_est_juge_sur_les_heures_de_son_annee_pas_sur_sigma():
+    # Inscrit en 2025 : seule 2026 compte. Σ (95 h) couvre trois années et ne la décrit pas.
+    membre = _membre(numero_ordre="EC/25.00604", nhv=95.0, formation_etat="insuffisant",
+                     heures_bilan={"Hv1": 60, "Hv2": 35, "Hv3": 0})
+    r = _releve(membre)
+    assert "- Formation (NHV) : 0 h validées sur la dernière année (minimum requis : 20 h)\n" in r.corps
+    assert "95 h" not in r.corps
+    assert r.formation_detail["total"] == 0 and r.avertissements == []
+    assert r.motifs[-1].startswith("Formation insuffisante en 2026 : 0 h validées")
+
+
 def test_le_motif_de_formation_nomme_l_annee_qui_peche():
     reglages = _reglages_releve(formation_paliers=[
         {"anciennete": 0, "colonnes": []},
@@ -642,17 +678,24 @@ def test_le_motif_de_formation_nomme_l_annee_qui_peche():
     ])
     membre = _membre(nhv=130.0, heures_bilan={"Hv1": 60, "Hv2": 10, "Hv3": 60})
     motifs = construire_releve(membre, exercice="2026", reglages=reglages, organisation="").motifs
-    assert motifs[-1] == "Formation insuffisante : en 2025 (10 h validées sur 20 h requises, soit 10 h à compléter)."
+    assert motifs[-1] == "Formation insuffisante : 130 h validées de 2024 à 2026, sur 120 h requises, mais en 2025 (10 h validées), le minimum de 20 h par an n'est pas atteint."
     # Le total sous le minimum : la période en années.
     membre = _membre(nhv=100.0, heures_bilan={"Hv1": 30, "Hv2": 20, "Hv3": 50})
     motifs = construire_releve(membre, exercice="2026", reglages=reglages, organisation="").motifs
-    assert motifs[-1] == "Formation insuffisante : 100 h validées de 2024 à 2026, sur 120 h requises, soit 20 h à compléter."
+    assert motifs[-1] == "Formation insuffisante : 100 h validées de 2024 à 2026, sur 120 h requises (dont au moins 20 h chaque année), soit 20 h à compléter."
+    # L'année faible et le total ensemble : le plancher annuel, puis ce qui reste à faire.
+    membre = _membre(nhv=95.0, heures_bilan={"Hv1": 45, "Hv2": 0, "Hv3": 50})
+    motifs = construire_releve(membre, exercice="2026", reglages=reglages, organisation="").motifs
+    assert motifs[-1] == (
+        "Formation insuffisante : 95 h validées de 2024 à 2026, sur 120 h requises, soit 25 h à compléter ; "
+        "en 2025 (0 h validées), le minimum de 20 h par an n'est pas atteint."
+    )
 
 
 def test_le_motif_d_une_seule_annee_et_de_la_tranche_suivent_les_reglages():
     un_an = _membre(numero_ordre="EC/25.00010", nhv=15.0, heures_bilan={"Hv3": 15})
     motifs = _releve(un_an).motifs
-    assert motifs[-1] == "Formation insuffisante en 2026 : 15 h validées sur 20 h requises, soit 5 h à compléter."
+    assert motifs[-1] == "Formation insuffisante en 2026 : 15 h validées, sous le minimum annuel de 20 h, soit 5 h à compléter."
     reglages = _reglages_releve(definitions_par_categorie={"EC Cabinet": {
         "formation_tranche_de": 40, "formation_tranche_a": 79, "formation_tranche_action": "non_inscrit"}})
     motifs = construire_releve(_membre(nhv=60.0), exercice="2026", reglages=reglages, organisation="").motifs
@@ -665,11 +708,26 @@ def test_les_motifs_d_assurance_et_de_chiffre_d_affaires_citent_les_dates_reglee
     membre = _membre(categorie="EC Indépendant", cotisation_etat="payee", formation_etat="atteint", nhv=130.0,
                      assurance=False, chiffre_affaires=False)
     motifs = construire_releve(membre, exercice="2026", reglages=reglages, organisation="").motifs
-    assert "couvrant au moins jusqu'au 31/12/2026" in motifs[0]
-    assert "à partir du 01/07/2026" in motifs[1]
-    # Sans date réglée, les phrases d'origine.
+    # L'assurance nomme l'année du Tableau en préparation, pas la date du réglage.
+    assert motifs[0] == (
+        "Assurance non valide : une attestation couvrant l'année 2027"
+        " est à déclarer sur votre espace membre."
+    )
+    assert "31/12/2026" not in motifs[0]
+    assert motifs[1] == (
+        "Chiffre d'affaires non déclaré : il est à déclarer sur votre espace membre, "
+        "par une déclaration faite à partir du 01/07/2026."
+    )
+    # Sans date réglée, même phrase : l'année vient de l'exercice.
     motifs = construire_releve(membre, exercice="2026", reglages=REGLAGES, organisation="").motifs
-    assert motifs[0].endswith("une attestation en cours de validité est à transmettre.")
+    assert "couvrant l'année 2027" in motifs[0]
+    assert motifs[1] == "Chiffre d'affaires non déclaré : il est à déclarer sur votre espace membre."
+    # Aucune attestation : on dit aussi laquelle transmettre.
+    motifs = construire_releve({**membre, "assurance": None}, exercice="2026", reglages=REGLAGES, organisation="").motifs
+    assert motifs[0] == (
+        "Assurance : aucune attestation n'est enregistrée au dossier ; une attestation couvrant "
+        "l'année 2027 est à déclarer sur votre espace membre."
+    )
 
 
 def test_un_membre_du_conseil_sans_fonction_est_nomme_comme_tel():

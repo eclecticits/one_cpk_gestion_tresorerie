@@ -271,7 +271,9 @@ def detail_formation(
         })
     somme = sum(verdict_engine._heures_colonne(bilan.get(colonne)) for colonne in colonnes)
     nhv = membre.get("nhv")
-    total = float(nhv) if nhv is not None else None
+    # Le total jugé, comme la règle : Σ dès que le palier juge plusieurs années ;
+    # une seule année, ses heures à elle, et non le Σ des trois.
+    total = verdict_engine._heures_formation({**membre, "heures_forco": nhv}, palier)
     total_min = reglages.total_palier(palier, membre.get("categorie"))
     return {
         "annees": annees,
@@ -279,13 +281,43 @@ def detail_formation(
         "total_min": total_min,
         "total_conforme": total >= total_min if total is not None and total_min is not None else None,
         "somme_colonnes": somme,
-        "ecart": total is not None and abs(total - somme) > 1e-6,
+        "ecart": len(palier["colonnes"]) > 1 and total is not None and abs(total - somme) > 1e-6,
     }
 
 
 def texte_detail_formation(detail: dict[str, Any]) -> str:
-    """« 2024 : 30 h · 2025 : 20 h · 2026 : 50 h » : le détail sur une ligne."""
-    return " · ".join(f"{a['annee']} : {_heures(a['heures'])} h" for a in detail["annees"])
+    """« 2024 : 30 h · 2025 : 10 h (moins de 20 h) · 2026 : 50 h » : le détail sur
+    une ligne, l'année sous le minimum annuel signalée comme telle."""
+    def annee(a: dict[str, Any]) -> str:
+        texte = f"{a['annee']} : {_heures(a['heures'])} h"
+        if a["conforme"] is False and a["minimum"] is not None:
+            texte += f" (moins de {_heures(a['minimum'])} h)"
+        return texte
+    return " · ".join(annee(a) for a in detail["annees"])
+
+
+def _plancher_annuel(
+    membre: dict[str, Any], reglages: verdict_engine.TableauReglages, exercice_annee: int | None,
+) -> str:
+    """« (dont au moins 20 h chaque année) » quand le palier juge plusieurs années
+    avec un minimum annuel ; sinon rien."""
+    palier = reglages.palier_formation(membre.get("numero_ordre"), exercice_annee)
+    par_an = palier.get("par_an_min") if palier else None
+    if par_an and len(palier["colonnes"]) > 1:
+        return f" (dont au moins {_heures(float(par_an))} h chaque année)"
+    return ""
+
+
+def _exigence_formation(
+    membre: dict[str, Any], reglages: verdict_engine.TableauReglages, exercice_annee: int | None, minimum: float,
+) -> str:
+    """« 120 h, dont au moins 20 h chaque année » : le total, et le plancher annuel
+    quand le palier juge plusieurs années. Une seule année : son minimum suffit."""
+    palier = reglages.palier_formation(membre.get("numero_ordre"), exercice_annee)
+    par_an = palier.get("par_an_min") if palier else None
+    if par_an and len(palier["colonnes"]) > 1:
+        return f"{_heures(minimum)} h, dont au moins {_heures(float(par_an))} h chaque année"
+    return f"{_heures(minimum)} h"
 
 
 def criteres_releve(
@@ -310,6 +342,11 @@ def criteres_releve(
         elif critere == "formation":
             etat = membre.get("formation_etat")
             nhv = membre.get("nhv")
+            # Les heures que juge le palier : une seule année jugée, ce sont les
+            # siennes ; le Σ des trois années ne la décrit pas.
+            detail = detail_formation(membre, reglages, exercice_annee)
+            if detail and detail["total"] is not None:
+                nhv = detail["total"]
             # Le minimum opposable au membre : celui du palier de son ancienneté.
             minimum = reglages.seuil_formation(membre, exercice_annee)
             periode = _periode_formation(membre, reglages, exercice_annee)
@@ -317,7 +354,8 @@ def criteres_releve(
             if etat == "non_requis":
                 texte = "non requise (nouveau membre)"
             elif nhv is not None:
-                texte = f"{_heures(float(nhv))} h validées{periode} (minimum requis : {_heures(minimum)} h)"
+                exigence = _exigence_formation(membre, reglages, exercice_annee, minimum)
+                texte = f"{_heures(float(nhv))} h validées{periode} (minimum requis : {exigence})"
                 if conforme is None:
                     conforme = float(nhv) >= minimum
             else:
@@ -361,6 +399,7 @@ def _motif_formation(
         return None
     nhv = membre.get("nhv")
     minimum = reglages.seuil_formation(membre, exercice_annee)
+    plancher = _plancher_annuel(membre, reglages, exercice_annee)
     detail = detail_formation(membre, reglages, exercice_annee)
     # La tranche « de … à … heures » qui le tient pour non en règle, s'il y tombe.
     tranche = ""
@@ -377,24 +416,41 @@ def _motif_formation(
             seule = annees[0]
             if seule["heures"] < minimum:
                 return (
-                    f"Formation insuffisante en {seule['annee']} : {_heures(seule['heures'])} h validées sur "
-                    f"{_heures(minimum)} h requises, soit {_heures(minimum - seule['heures'])} h à compléter.{tranche}"
+                    f"Formation insuffisante en {seule['annee']} : {_heures(seule['heures'])} h validées, "
+                    f"sous le minimum annuel de {_heures(minimum)} h, soit {_heures(minimum - seule['heures'])} h "
+                    f"à compléter.{tranche}"
                 )
         else:
-            morceaux = []
+            # Les deux règles sont toujours citées : d'abord le total sur la période
+            # (atteint ou non), puis l'année qui n'atteint pas le minimum annuel.
             faibles = [a for a in annees if a["conforme"] is False]
-            if faibles:
-                morceaux.append("en " + _liste_fr([
-                    f"{a['annee']} ({_heures(a['heures'])} h validées sur {_heures(a['minimum'])} h requises, "
-                    f"soit {_heures(a['minimum'] - a['heures'])} h à compléter)" for a in faibles
-                ]))
             total, total_min = detail["total"], detail["total_min"]
-            if total is not None and total_min is not None and total < total_min:
-                periode = f"{annees[0]['annee']} à {annees[-1]['annee']}"
-                morceaux.append(
-                    f"{_heures(total)} h validées de {periode}, sur {_heures(total_min)} h requises, "
-                    f"soit {_heures(total_min - total)} h à compléter"
+            periode = f"{annees[0]['annee']} à {annees[-1]['annee']}"
+            manque_total = total is not None and total_min is not None and total < total_min
+            annees_faibles = ""
+            if faibles:
+                annees_faibles = (
+                    _liste_fr([f"en {a['annee']} ({_heures(a['heures'])} h validées)" for a in faibles])
+                    + f", le minimum de {_heures(faibles[0]['minimum'])} h par an n'est pas atteint"
                 )
+            morceaux = []
+            if manque_total:
+                # Le plancher annuel est rappelé ici, sauf s'il est cité juste après pour une année faible.
+                morceaux.append(
+                    f"{_heures(total)} h validées de {periode}, sur {_heures(total_min)} h requises"
+                    f"{'' if faibles else plancher}, soit {_heures(total_min - total)} h à compléter"
+                )
+                if annees_faibles:
+                    morceaux.append(annees_faibles)
+            elif annees_faibles:
+                if total is not None and total_min is not None:
+                    # Total atteint : on le dit, pour que seul le minimum annuel reste en cause.
+                    morceaux.append(
+                        f"{_heures(total)} h validées de {periode}, sur {_heures(total_min)} h requises, "
+                        f"mais {annees_faibles}"
+                    )
+                else:
+                    morceaux.append(annees_faibles)
             if morceaux:
                 return "Formation insuffisante : " + " ; ".join(morceaux) + "." + tranche
             # Chaque année et Σ suffisent, la règle juge pourtant insuffisant (Σ ne vaut
@@ -404,12 +460,12 @@ def _motif_formation(
     periode = _periode_formation(membre, reglages, exercice_annee)
     if nhv is None:
         if etat == "insuffisant":
-            return f"Formation insuffisante : le minimum requis est de {_heures(minimum)} h{periode}.{tranche}"
+            return f"Formation insuffisante : le minimum requis est de {_heures(minimum)} h{periode}{plancher}.{tranche}"
         return "Formation : aucune heure validée n'est enregistrée à votre dossier."
     if float(nhv) < minimum:
         return (
             f"Formation insuffisante : {_heures(float(nhv))} h validées sur {_heures(minimum)} h requises"
-            f"{periode}, soit {_heures(minimum - float(nhv))} h à compléter.{tranche}"
+            f"{periode}{plancher}, soit {_heures(minimum - float(nhv))} h à compléter.{tranche}"
         )
     if etat == "insuffisant":
         palier = reglages.palier_formation(membre.get("numero_ordre"), exercice_annee)
@@ -426,7 +482,7 @@ def motifs_releve(
     """Pourquoi le membre n'est pas en règle, dans l'ordre des critères du relevé.
 
     Chaque motif dit ce qui manque, pas seulement ce qui ne va pas : le solde de
-    la cotisation, les heures à compléter, l'attestation à transmettre. Une
+    la cotisation, les heures à compléter, l'attestation à déclarer. Une
     donnée absente du dossier est un motif à part entière (la règle la tient
     pour non conforme), dit comme tel. Aucun montant n'est cité.
     """
@@ -463,35 +519,49 @@ def motifs_releve(
                 motifs.append(motif)
         elif critere == "assurance":
             valeur = membre.get("assurance")
-            fin_min = _date_reglage(reglages._definition(categorie, "assurance_fin_min"))
+            # Le membre doit être assuré pour l'année du Tableau en préparation
+            # (exercice X -> Tableau X+1) : c'est elle que l'on nomme, pas la date
+            # technique du réglage, qui ne sert qu'à juger.
+            if exercice_annee:
+                tableau = exercice_annee + 1
+                attestation = f"une attestation couvrant l'année {tableau}"
+            else:
+                attestation = "une attestation en cours de validité"
             if valeur is None:
-                motifs.append("Assurance : aucune attestation valide n'est enregistrée au dossier.")
-            elif not valeur:
                 motifs.append(
-                    f"Assurance non valide : une attestation couvrant au moins jusqu'au {fin_min} est à transmettre."
-                    if fin_min else "Assurance non valide : une attestation en cours de validité est à transmettre."
+                    f"Assurance : aucune attestation n'est enregistrée au dossier ; "
+                    f"{attestation} est à déclarer sur votre espace membre."
                 )
+            elif not valeur:
+                motifs.append(f"Assurance non valide : {attestation} est à déclarer sur votre espace membre.")
         elif critere == "chiffre_affaires":
             valeur = membre.get("chiffre_affaires")
             depuis = _date_reglage(reglages._definition(categorie, "ca_declaration_min"))
+            # Comme l'assurance : dire où déclarer. La date réglée reste citée, car
+            # une déclaration plus ancienne ne compte pas.
+            a_declarer = "il est à déclarer sur votre espace membre"
+            if depuis:
+                a_declarer += f", par une déclaration faite à partir du {depuis}"
             if valeur is None:
-                motifs.append("Chiffre d'affaires : aucune déclaration n'est enregistrée à votre dossier.")
+                motifs.append(f"Chiffre d'affaires : aucune déclaration n'est enregistrée au dossier ; {a_declarer}.")
             elif not valeur:
-                motifs.append(
-                    f"Chiffre d'affaires non déclaré : une déclaration faite à partir du {depuis} est attendue."
-                    if depuis else "Chiffre d'affaires non déclaré : la déclaration de l'exercice est à faire."
-                )
+                motifs.append(f"Chiffre d'affaires non déclaré : {a_declarer}.")
     return motifs or [MOTIF_DECISION]
 
 
-def consigne_declaration(categorie: str | None, reglages: verdict_engine.TableauReglages, societe: bool) -> str:
+def consigne_declaration(
+    categorie: str | None, reglages: verdict_engine.TableauReglages, societe: bool,
+    en_ordre: set[str] | frozenset[str] = frozenset(),
+) -> str:
     """La phrase type de la catégorie : ce qui peut ne pas apparaître, et quoi faire.
 
     * un paiement fait en banque non pris en compte : la preuve, à nous transmettre ;
     * une formation suivie, l'assurance, le chiffre d'affaires : à déclarer sur
       l'espace membre, seulement ceux que la catégorie exige.
+
+    Un critère déjà en ordre (`en_ordre`) n'appelle aucune démarche : il est tu.
     """
-    criteres = verdict_engine.criteres_requis(categorie, reglages) or []
+    criteres = [c for c in verdict_engine.criteres_requis(categorie, reglages) or [] if c not in en_ordre]
     phrases: list[str] = []
     if "cotisation" in criteres:
         preuve = "la preuve de paiement" if societe else "votre preuve de paiement"
@@ -509,7 +579,9 @@ def consigne_declaration(categorie: str | None, reglages: verdict_engine.Tableau
         liste = elements[0] if len(elements) == 1 else ", ".join(elements[:-1]) + " ou " + elements[-1]
         if societe:
             liste += " de votre société"
-        pronom = "la" if elements == ["une formation suivie"] else "le"
+        # Un seul objet : le pronom s'accorde (la formation, l'assurance) ; plusieurs : « le ».
+        feminins = {"une formation suivie", "l'assurance", "votre assurance"}
+        pronom = "la" if len(elements) == 1 and elements[0] in feminins else "le"
         phrases.append(f"Si {liste} n'apparaît pas ci-dessus, merci de {pronom} déclarer sur votre espace membre.")
     if not phrases:
         return "Pour toute mise à jour de votre dossier, merci de la déclarer sur votre espace membre."
@@ -642,7 +714,13 @@ def construire_releve(
         releve.motifs = [f"Décision de la Commission Tableau : {deliberation['motif'].rstrip('.')}."]
     else:
         releve.motifs = motifs_releve(membre, reglages, exercice_annee)
-    releve.consigne = "" if en_regle else consigne_declaration(categorie, reglages, societe)
+    # La consigne ne vise que ce qui n'est pas en ordre : à quoi bon demander la
+    # preuve d'un paiement quand la cotisation est réglée ?
+    en_ordre = {
+        critere for critere, (_, _, conforme) in zip(verdict_engine.criteres_requis(categorie, reglages) or [], evalues)
+        if conforme is True
+    }
+    releve.consigne = "" if en_regle else consigne_declaration(categorie, reglages, societe, en_ordre)
     releve.politesse = f"Veuillez agréer, {formule}, l'expression de {politesse}."
     organisation = libelle_organisation(organisation)
     releve.organisation = organisation
