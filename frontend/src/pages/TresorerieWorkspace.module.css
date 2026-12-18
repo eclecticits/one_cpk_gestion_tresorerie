@@ -268,3 +268,21 @@
     width: 100%;
   }
 }
+
+/* Sens des onglets : Encaissements en bleu, Sorties en rouge, ouverts ou non,
+   comme dans les Mouvements. L'onglet ouvert se souligne de sa couleur. */
+.tabEntree {
+  color: #1d4ed8;
+}
+
+.tabSortie {
+  color: #dc2626;
+}
+
+.tabEntree.tabActive {
+  border-bottom-color: #1d4ed8;
+}
+
+.tabSortie.tabActive {
+  border-bottom-color: #dc2626;
+}

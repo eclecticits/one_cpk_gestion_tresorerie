@@ -322,10 +322,12 @@ function AppRoutes() {
       <Route path="/" element={<PrivateRoute><Layout /></PrivateRoute>}>
         <Route index element={<Accueil />} />
         <Route path="dashboard" element={<ServiceAwareDashboard />} />
-        <Route path="tresorerie/:espace" element={<ProtectedRoute permission={['encaissements', 'sorties_fonds']}><Suspense fallback={<LoadingFallback />}><TresorerieWorkspace /></Suspense></ProtectedRoute>} />
+        {/* Espace Trésorerie : /tresorerie/caisse/1/encaissements, /tresorerie/banque/3/sorties.
+            Une adresse incomplète (/tresorerie/caisse) mène à la caisse par défaut et à son premier onglet. */}
+        <Route path="tresorerie/:espace/:contexteId?/:onglet?" element={<ProtectedRoute permission={['encaissements', 'sorties_fonds']}><Suspense fallback={<LoadingFallback />}><TresorerieWorkspace /></Suspense></ProtectedRoute>} />
         {/* Créations ouvertes depuis l'espace Trésorerie : on y revient après l'enregistrement. */}
-        <Route path="tresorerie/:espace/encaissements/nouveau" element={<ProtectedRoute permission="encaissements"><Suspense fallback={<LoadingFallback />}><Encaissements /></Suspense></ProtectedRoute>} />
-        <Route path="tresorerie/:espace/sorties/nouvelle" element={<ProtectedRoute permission="sorties_fonds"><Suspense fallback={<LoadingFallback />}><SortiesFonds /></Suspense></ProtectedRoute>} />
+        <Route path="tresorerie/:espace/:contexteId/encaissements/nouveau" element={<ProtectedRoute permission="encaissements"><Suspense fallback={<LoadingFallback />}><Encaissements /></Suspense></ProtectedRoute>} />
+        <Route path="tresorerie/:espace/:contexteId/sorties/nouvelle" element={<ProtectedRoute permission="sorties_fonds"><Suspense fallback={<LoadingFallback />}><SortiesFonds /></Suspense></ProtectedRoute>} />
         <Route path="services/mon-espace" element={<ProtectedRoute permission="services"><Suspense fallback={<LoadingFallback />}><ServicePortal /></Suspense></ProtectedRoute>} />
         <Route path="services/mon-espace/:serviceId" element={<ProtectedRoute permission="services"><Suspense fallback={<LoadingFallback />}><ServicePortal /></Suspense></ProtectedRoute>} />
         <Route path="encaissements" element={<ProtectedRoute permission="encaissements"><Suspense fallback={<LoadingFallback />}><Encaissements /></Suspense></ProtectedRoute>} />

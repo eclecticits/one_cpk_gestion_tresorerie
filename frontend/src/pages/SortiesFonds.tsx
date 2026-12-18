@@ -62,6 +62,7 @@ import { useToast } from '../hooks/useToast'
 import { useConfirm, useConfirmWithInput } from '../contexts/ConfirmContext'
 import { useTreasuryLock } from '../hooks/useTreasuryLock'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { useContexteTresorerie } from '../hooks/useContexteTresorerie'
 import PageHeader from '../components/PageHeader'
 import CaisseSessionBanner from '../components/CaisseSessionBanner'
 import { listCaisses, type Caisse } from '../api/caisses'
@@ -103,10 +104,11 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
   // Dans l'espace Trésorerie (/tresorerie/caisse ou /banque), la liste est
   // l'espace lui-même et la création s'ouvre sous lui : on y revient ensuite.
   const dansEspace = location.pathname.startsWith('/tresorerie/')
+  // Liste : /tresorerie/caisse/1/sorties ; création : la même suivie de /nouvelle.
   const listPath = dansEspace
-    ? location.pathname.replace(/\/sorties\/nouvelle$/, '')
+    ? location.pathname.replace(/\/nouvelle$/, '')
     : '/sorties-fonds'
-  const createPath = dansEspace ? `${listPath}/sorties/nouvelle` : '/sorties-fonds/nouvelle'
+  const createPath = `${listPath}/nouvelle`
   // Raccourci vers une sortie d'un type donné, dans le contexte courant.
   const lienNouvelleSortie = (type: string) => {
     const params = new URLSearchParams(location.search)
@@ -116,10 +118,12 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
   // Posé par le tableau de bord (« À régulariser ») : un encours n'a pas de
   // période, la liste l'affiche donc sans borne de dates tant qu'il est actif.
   const natureParam = (searchParams.get('nature_mouvement') || '').toUpperCase()
-  const workspaceCanal = (searchParams.get('canal') || '').toUpperCase() as '' | 'CAISSE' | 'BANQUE'
-  const workspaceCompteId = searchParams.get('compte_bancaire_id') || ''
-  // Espace Caisse : une caisse précise, désignée par son id.
-  const workspaceCaisseId = searchParams.get('caisse_id') || ''
+  // Espace Caisse : une caisse précise ; espace Banque : un compte précis.
+  const {
+    canal: workspaceCanal,
+    compteId: workspaceCompteId,
+    caisseId: workspaceCaisseId,
+  } = useContexteTresorerie()
   // Les types de sortie se lisent depuis la poche d'où sort l'argent : un
   // versement à la banque sort de la caisse, un approvisionnement de la caisse
   // sort de la banque. Dans un espace, on ne propose que ce qui en sort.

@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowDownLeft, ArrowRightLeft, ArrowUpRight, Landmark, Plus, Wallet } from 'lucide-react'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowDownLeft, ArrowRightLeft, ArrowUpRight, Landmark, ListOrdered, Plus, Wallet } from 'lucide-react'
 import { getTreasuryBalances } from '../api/treasury'
 import { toNumber } from '../utils/amount'
 import { lazyWithRetry } from '../utils/lazyWithRetry'
@@ -17,17 +17,22 @@ import styles from './TresorerieWorkspace.module.css'
 // elles-mêmes, en mode intégré : mêmes filtres, mêmes actions, rien à recopier.
 const Encaissements = lazyWithRetry(() => import('./Encaissements'))
 const SortiesFonds = lazyWithRetry(() => import('./SortiesFonds'))
+const MouvementsTresorerie = lazyWithRetry(() => import('../components/tresorerie/MouvementsTresorerie'))
 
 type WorkspaceKind = 'CAISSE' | 'BANQUE'
-type Onglet = 'encaissements' | 'sorties'
+// « Mouvements » est la page d'arrivée (entrées et sorties ensemble) ; on entre
+// dans les listes Encaissements ou Sorties en cliquant sur leur onglet.
+type Onglet = 'mouvements' | 'encaissements' | 'sorties'
 
 const money = (value: unknown, devise: string) =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: devise }).format(toNumber(value as any))
 
 export default function TresorerieWorkspace() {
-  const { espace } = useParams<{ espace: string }>()
+  const { espace, contexteId, onglet: ongletChemin } = useParams<{ espace: string; contexteId?: string; onglet?: string }>()
   const kind: WorkspaceKind = espace === 'banque' ? 'BANQUE' : 'CAISSE'
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [searchParams] = useSearchParams()
+  const navigate = useNavigate()
+  const location = useLocation()
   const { hasPermission } = usePermissions()
   const { showSuccess } = useNotification()
   const voitLaBanque = hasPermission('sorties_fonds_banque')
@@ -62,51 +67,66 @@ export default function TresorerieWorkspace() {
   // Onglets offerts : la caisse ne voit pas les sorties banque.
   const onglets = useMemo(() => {
     const liste: Onglet[] = []
+    // Les mouvements montrent les sorties : la banque seulement à qui voit ses sorties.
+    if (hasPermission('encaissements') && hasPermission('sorties_fonds') && (kind === 'CAISSE' || voitLaBanque)) {
+      liste.push('mouvements')
+    }
     if (hasPermission('encaissements')) liste.push('encaissements')
     if (hasPermission('sorties_fonds') && (kind === 'CAISSE' || voitLaBanque)) liste.push('sorties')
     return liste
   }, [hasPermission, kind, voitLaBanque])
 
-  // Le contexte vit dans l'adresse (canal, caisse ou compte, onglet) : les
-  // listes intégrées le lisent, et un lien ou un rechargement le retrouve.
-  const cleId = kind === 'CAISSE' ? 'caisse_id' : 'compte_bancaire_id'
-  const idDemande = searchParams.get(cleId) || ''
+  // Le contexte vit dans le chemin : /tresorerie/caisse/1/encaissements,
+  // /tresorerie/banque/3/sorties. Les listes intégrées le lisent
+  // (useContexteTresorerie), et un lien ou un rechargement le retrouve.
+  // Une adresse incomplète ou de l'ancienne forme (?canal=…&caisse_id=…&onglet=…)
+  // est réécrite vers celle-ci.
+  const espaceChemin = kind === 'CAISSE' ? 'caisse' : 'banque'
+  const cleAncienne = kind === 'CAISSE' ? 'caisse_id' : 'compte_bancaire_id'
+  // « /tresorerie/caisse/sorties » : l'onglet à la place de l'id.
+  const idEstOnglet = contexteId === 'mouvements' || contexteId === 'encaissements' || contexteId === 'sorties'
+  const idDemande = (idEstOnglet ? '' : contexteId) || searchParams.get(cleAncienne) || ''
   const ids = kind === 'CAISSE' ? caisses.map((c) => String(c.id)) : comptes.map((c) => String(c.id))
   const idParDefaut = kind === 'CAISSE'
     ? String(caisses.find((c) => c.is_default)?.id ?? caisses[0]?.id ?? '')
     : String(comptes[0]?.id ?? '')
   const idCourant = ids.includes(idDemande) ? idDemande : idParDefaut
-  const ongletDemande = searchParams.get('onglet') as Onglet | null
+  const ongletDemande = (idEstOnglet ? contexteId : ongletChemin || searchParams.get('onglet')) as Onglet | null
   const onglet: Onglet | undefined = ongletDemande && onglets.includes(ongletDemande) ? ongletDemande : onglets[0]
 
-  const contexte = useCallback((id: string, ong: Onglet | undefined) => {
-    const params = new URLSearchParams({ canal: kind })
-    if (id) params.set(cleId, id)
-    if (ong) params.set('onglet', ong)
-    return params
-  }, [cleId, kind])
+  const chemin = useCallback((id: string, ong: Onglet | undefined) => {
+    // Les mouvements sont la page de la caisse elle-même : /tresorerie/caisse/1.
+    return ['/tresorerie', espaceChemin, id, id && ong !== 'mouvements' ? ong : undefined].filter(Boolean).join('/')
+  }, [espaceChemin])
 
   useEffect(() => {
     if (!data) return
-    const attendu = contexte(idCourant, onglet)
-    const coherent =
-      (searchParams.get('canal') || '').toUpperCase() === kind &&
-      (searchParams.get(cleId) || '') === idCourant &&
-      (searchParams.get('onglet') || '') === (onglet || '') &&
-      !searchParams.has(kind === 'CAISSE' ? 'compte_bancaire_id' : 'caisse_id')
-    if (!coherent) setSearchParams(attendu, { replace: true })
-  }, [cleId, contexte, data, idCourant, kind, onglet, searchParams, setSearchParams])
+    const attendu = chemin(idCourant, onglet)
+    const restants = new URLSearchParams(searchParams)
+    let ancienneForme = false
+    for (const cle of ['canal', 'caisse_id', 'compte_bancaire_id', 'onglet']) {
+      if (restants.has(cle)) {
+        restants.delete(cle)
+        ancienneForme = true
+      }
+    }
+    if (location.pathname !== attendu || ancienneForme) {
+      const reste = restants.toString()
+      navigate(`${attendu}${reste ? `?${reste}` : ''}`, { replace: true })
+    }
+  }, [chemin, data, idCourant, location.pathname, navigate, onglet, searchParams])
 
-  const pret = Boolean(data) && searchParams.get(cleId) === idCourant && idCourant !== ''
-  const query = `?${contexte(idCourant, onglet).toString()}`
+  const pret = Boolean(data) && idCourant !== '' && location.pathname === chemin(idCourant, onglet)
+  // Le journal (page Rapports) lit encore le contexte dans ses paramètres.
+  const query = `?${new URLSearchParams({ canal: kind, ...(idCourant ? { [cleAncienne]: idCourant } : {}) }).toString()}`
 
   const caisse = kind === 'CAISSE' ? caisses.find((c) => String(c.id) === idCourant) : undefined
   const compte = kind === 'BANQUE' ? comptes.find((c) => String(c.id) === idCourant) : undefined
   const deviseCompte = String(compte?.devise || 'USD').toUpperCase()
   const vide = data && ids.length === 0
 
-  const choisir = (id: string) => setSearchParams(contexte(id, onglet))
-  const changerOnglet = (ong: Onglet) => setSearchParams(contexte(idCourant, ong))
+  const choisir = (id: string) => navigate(chemin(id, onglet))
+  const changerOnglet = (ong: Onglet) => navigate(chemin(idCourant, ong))
 
   return (
     <div className={styles.page}>
@@ -198,10 +218,20 @@ export default function TresorerieWorkspace() {
       {pret && onglets.length > 0 && (
         <>
           <nav className={styles.tabs} aria-label="Opérations">
+            {onglets.includes('mouvements') && (
+              <button
+                type="button"
+                className={onglet === 'mouvements' ? styles.tabActive : styles.tab}
+                aria-current={onglet === 'mouvements' ? 'page' : undefined}
+                onClick={() => changerOnglet('mouvements')}
+              >
+                <ListOrdered size={15} /> Mouvements
+              </button>
+            )}
             {onglets.includes('encaissements') && (
               <button
                 type="button"
-                className={onglet === 'encaissements' ? styles.tabActive : styles.tab}
+                className={`${onglet === 'encaissements' ? styles.tabActive : styles.tab} ${styles.tabEntree}`}
                 aria-current={onglet === 'encaissements' ? 'page' : undefined}
                 onClick={() => changerOnglet('encaissements')}
               >
@@ -211,7 +241,7 @@ export default function TresorerieWorkspace() {
             {onglets.includes('sorties') && (
               <button
                 type="button"
-                className={onglet === 'sorties' ? styles.tabActive : styles.tab}
+                className={`${onglet === 'sorties' ? styles.tabActive : styles.tab} ${styles.tabSortie}`}
                 aria-current={onglet === 'sorties' ? 'page' : undefined}
                 onClick={() => changerOnglet('sorties')}
               >
@@ -223,6 +253,18 @@ export default function TresorerieWorkspace() {
           <Suspense fallback={<div className={styles.loading}>Chargement…</div>}>
             {/* La clé remonte la liste quand le contexte change : ses filtres
                 partent de la caisse ou du compte choisi, pas du précédent. */}
+            {onglet === 'mouvements' && (caisse || compte) && (
+              <MouvementsTresorerie
+                key={`mvt-${kind}-${idCourant}`}
+                canal={kind}
+                caisseId={caisse ? caisse.id : undefined}
+                compteId={compte ? compte.id : undefined}
+                deviseCompte={compte ? deviseCompte : undefined}
+                nomCompte={caisse ? caisse.nom : `${compte?.banque?.nom || 'Banque'} - ${compte?.intitule || ''}`}
+                lienEncaissement={onglets.includes('encaissements') ? `/tresorerie/${espaceChemin}/${idCourant}/encaissements/nouveau` : undefined}
+                lienSortie={onglets.includes('sorties') ? `/tresorerie/${espaceChemin}/${idCourant}/sorties/nouvelle` : undefined}
+              />
+            )}
             {onglet === 'encaissements' && <Encaissements key={`enc-${kind}-${idCourant}`} embedded />}
             {onglet === 'sorties' && <SortiesFonds key={`sor-${kind}-${idCourant}`} embedded />}
           </Suspense>

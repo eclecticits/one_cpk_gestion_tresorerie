@@ -1,0 +1,494 @@
+/* Onglet Mouvements de l'espace Trésorerie : entrées et sorties d'une caisse ou d'un compte. */
+.panneau {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Couleurs de sens, partout sur la page : entrée en bleu, sortie en rouge. */
+.panneau {
+  --entree: #1d4ed8;
+  --entree-fond: #eff6ff;
+  --sortie: #dc2626;
+  --sortie-fond: #fef2f2;
+}
+
+/* Deux étages : à gauche ce qui choisit (période, filtres), à droite ce qui agit
+   (saisir, exporter). Sur un écran étroit, la droite passe sous la gauche. */
+.barre {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+
+.gauche,
+.droite {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gauche {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.droite {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.boutonEntree,
+.boutonSortie {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border: none;
+  border-radius: 8px;
+  color: #fff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: var(--elev-1);
+  cursor: pointer;
+  transition: filter var(--transition-base, 150ms) ease;
+}
+
+.boutonEntree {
+  background: var(--entree);
+}
+
+.boutonSortie {
+  background: var(--sortie);
+}
+
+.boutonEntree:hover,
+.boutonSortie:hover {
+  filter: brightness(0.92);
+}
+
+.boutonEntree:focus-visible,
+.boutonSortie:focus-visible {
+  outline: 2px solid #0f172a;
+  outline-offset: 2px;
+}
+
+.segmentEntree,
+.segmentSortie,
+.segmentEntreeRepos,
+.segmentSortieRepos {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 11px;
+  border: none;
+  border-radius: 7px;
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.segmentEntree {
+  background: var(--entree);
+}
+
+.segmentSortie {
+  background: var(--sortie);
+}
+
+.periodes,
+.segment {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  background: #f8fafc;
+}
+
+.puce,
+.puceActive,
+.segmentBouton,
+.segmentActif {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 11px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #475569;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.puce:hover,
+.segmentBouton:hover {
+  background: #eef2f7;
+}
+
+.puceActive,
+.segmentActif {
+  background: var(--tenant-primary, #3b82f6);
+  color: #fff;
+}
+
+.dates {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dates label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dates input,
+.select,
+.recherche {
+  padding: 6px 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #0f172a;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.boutonSecondaire {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #334155;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.boutonSecondaire:hover:not(:disabled) {
+  background: #f1f5f9;
+}
+
+.boutonSecondaire:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.case {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.recherche {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 220px;
+  max-width: 360px;
+  color: #64748b;
+}
+
+.recherche input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  color: #0f172a;
+}
+
+.effacer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: none;
+  color: #b91c1c;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.erreur {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #fee2e2;
+  color: #991b1b;
+  font-size: 13px;
+}
+
+.cartes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+}
+
+.carte {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+  font-family: inherit;
+  text-align: left;
+}
+
+.carte span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+button.carte {
+  cursor: pointer;
+}
+
+/* Le sens se lit à l'icône et au montant colorés, sans liseré. */
+.carteEntree span svg {
+  color: var(--entree);
+}
+
+.carteSortie span svg {
+  color: var(--sortie);
+}
+
+.carteEntree.carteChoisie {
+  background: var(--entree-fond);
+  border-color: var(--entree);
+}
+
+.carteSortie.carteChoisie {
+  background: var(--sortie-fond);
+  border-color: var(--sortie);
+}
+
+.carte strong {
+  color: #0f172a;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.carteEntree strong {
+  color: var(--entree);
+}
+
+.carteSortie strong {
+  color: var(--sortie);
+}
+
+.negatif {
+  color: #b91c1c !important;
+}
+
+.tableau {
+  /* Même cadre que les listes Encaissements et Sorties : il défile seul,
+     titres de colonnes figés en haut. */
+  max-height: 590px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable both-edges;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: var(--elev-2);
+}
+
+.tableau table {
+  width: 100%;
+  min-width: 980px;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  font-size: 12px;
+}
+
+/* Ligne des titres de colonnes : à la couleur du thème, comme les autres listes. */
+.tableau thead {
+  background: var(--tenant-primary, #1f6b5c);
+}
+
+.tableau th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 10px 6px;
+  overflow: hidden;
+  border-bottom: 2px solid color-mix(in srgb, var(--tenant-primary, #1f6b5c) 75%, #000000);
+  background: var(--tenant-primary, #1f6b5c);
+  box-shadow: 0 8px 14px -14px rgba(15, 23, 42, 0.55);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-align: left;
+  text-overflow: ellipsis;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.colDate { width: 84px; }
+.colLibelle { width: auto; }
+.colTiers { width: 170px; }
+.colReference { width: 120px; }
+.colMontant { width: 120px; }
+.colPointe { width: 70px; }
+
+.tableau td {
+  padding: 6px 6px;
+  overflow: hidden;
+  border-bottom: 1px solid #f1f5f9;
+  background: #fff;
+  color: #334155;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+/* Le libellé et le tiers passent à la ligne plutôt que d'être tronqués. */
+.tableau td.texte {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  line-height: 1.35;
+}
+
+.tableau tbody tr:hover td {
+  background: #f8fafc;
+}
+
+.nombre {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tableau td.entree {
+  color: var(--entree);
+  font-weight: 600;
+}
+
+.tableau td.sortie {
+  color: var(--sortie);
+  font-weight: 600;
+}
+
+.date,
+.reference {
+  white-space: nowrap;
+}
+
+.reference {
+  color: #64748b !important;
+}
+
+.libelle {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.precision {
+  margin-top: 2px;
+  color: #64748b;
+  font-size: 11px;
+}
+
+.tableau .ligneInitiale td {
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 600;
+}
+
+/* Avances à valoir : même bordeaux que le journal ; leur retour en rose. */
+.tableau .ligneAValoir td {
+  background: #fdf2f4;
+}
+
+.tableau .ligneRetour td {
+  background: #fdf2f8;
+}
+
+.badgeAValoir,
+.badgeRetour {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.badgeAValoir {
+  background: #f3c4ce;
+  color: #800020;
+}
+
+.badgeRetour {
+  background: #fce7f3;
+  color: #be185d;
+}
+
+.vide {
+  padding: 24px !important;
+  color: #64748b !important;
+  text-align: center;
+}
+
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: #475569;
+  font-size: 13px;
+}
+
+/* Au repos, Entrées et Sorties gardent leur couleur ; choisis, ils se remplissent. */
+.segmentEntreeRepos {
+  background: var(--entree-fond);
+  color: var(--entree);
+}
+
+.segmentSortieRepos {
+  background: var(--sortie-fond);
+  color: var(--sortie);
+}
+
+.segmentEntreeRepos:hover {
+  background: #dbeafe;
+}
+
+.segmentSortieRepos:hover {
+  background: #fee2e2;
+}

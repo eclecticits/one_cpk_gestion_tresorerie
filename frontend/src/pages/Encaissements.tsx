@@ -46,6 +46,7 @@ import { listCaisses, type Caisse } from '../api/caisses'
 import { useTreasuryLock } from '../hooks/useTreasuryLock'
 import { useConfirmWithInput } from '../contexts/ConfirmContext'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { useContexteTresorerie } from '../hooks/useContexteTresorerie'
 
 interface Notification {
   type: 'success' | 'error' | 'warning' | 'info'
@@ -98,14 +99,17 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
   // l'espace lui-même et la création s'ouvre sous lui : on y revient ensuite.
   const dansEspace = location.pathname.startsWith('/tresorerie/')
   const isCreatePage = location.pathname.endsWith('/encaissements/nouveau')
+  // Liste : /tresorerie/caisse/1/encaissements ; création : la même suivie de /nouveau.
   const listPath = dansEspace
-    ? location.pathname.replace(/\/encaissements\/nouveau$/, '')
+    ? location.pathname.replace(/\/nouveau$/, '')
     : '/encaissements'
-  const createPath = dansEspace ? `${listPath}/encaissements/nouveau` : '/encaissements/nouveau'
-  const workspaceCanal = (searchParams.get('canal') || '').toUpperCase() as '' | 'CAISSE' | 'BANQUE'
-  const workspaceCompteId = searchParams.get('compte_bancaire_id') || ''
-  // Espace Caisse : une caisse précise, désignée par son id.
-  const workspaceCaisseId = searchParams.get('caisse_id') || ''
+  const createPath = `${listPath}/nouveau`
+  // Espace Caisse : une caisse précise ; espace Banque : un compte précis.
+  const {
+    canal: workspaceCanal,
+    compteId: workspaceCompteId,
+    caisseId: workspaceCaisseId,
+  } = useContexteTresorerie()
   const espaceBanque = workspaceCanal === 'BANQUE' && Boolean(workspaceCompteId)
 
   const [showForm, setShowForm] = useState(false)
