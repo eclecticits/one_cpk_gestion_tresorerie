@@ -55,6 +55,7 @@ import ClotureFields, {
 import CaisseSessionBanner from '../components/CaisseSessionBanner'
 import EcartsCaisseEnAttente from '../components/Treasury/EcartsCaisseEnAttente'
 import PageHeader from '../components/PageHeader'
+import { useContexteTresorerie } from '../hooks/useContexteTresorerie'
 import { listOuvertures, getCaisseStatus, type CaisseStatusItem, type Ouverture } from '../api/caisse'
 
 const formatMoney = (value: number) =>
@@ -81,12 +82,19 @@ const formatBilletageResume = (
   return morceaux.join('  ·  ')
 }
 
-export default function ClotureCaisse() {
+interface ClotureCaisseProps {
+  /** Dans l'espace Caisse : la caisse de l'espace, sans en-tête de page ni choix de caisse. */
+  embedded?: boolean
+}
+
+export default function ClotureCaisse({ embedded = false }: ClotureCaisseProps = {}) {
   const { notifyError, notifySuccess } = useToast()
   // Chaque caisse se compte et se clôture à part. Sans `caisse_id` : la caisse
-  // par défaut, comme avant les caisses multiples.
+  // par défaut, comme avant les caisses multiples. Dans l'espace Caisse, c'est
+  // la caisse du chemin (/tresorerie/caisse/2/cloture).
   const [searchParams, setSearchParams] = useSearchParams()
-  const caisseParam = Number(searchParams.get('caisse_id')) || null
+  const { caisseId: caisseEspace } = useContexteTresorerie()
+  const caisseParam = Number(embedded ? caisseEspace : searchParams.get('caisse_id')) || null
   const [caisses, setCaisses] = useState<CaisseStatusItem[]>([])
   const caisseId = caisseParam ?? caisses.find((c) => c.is_default)?.id ?? null
   const caisseCourante = caisses.find((c) => c.id === caisseId)
@@ -428,12 +436,10 @@ export default function ClotureCaisse() {
 
   return (
     <div className={styles.container}>
-      <PageHeader
-        title="Clôture de caisse"
-        subtitle="Comptez les espèces, rapprochez-les du solde théorique et archivez le procès-verbal de la journée."
-        actions={
+      {(() => {
+        const meta = (
           <div className={styles.headerMeta}>
-            {caisses.length > 1 && (
+            {!embedded && caisses.length > 1 && (
               <select
                 className={styles.caisseSelect}
                 aria-label="Caisse"
@@ -468,10 +474,20 @@ export default function ClotureCaisse() {
                   : 'Statut en cours…'}
             </span>
           </div>
-        }
-      />
+        )
+        return embedded ? (
+          <div className={styles.embeddedToolbar}>{meta}</div>
+        ) : (
+          <PageHeader
+            title="Clôture de caisse"
+            subtitle="Comptez les espèces, rapprochez-les du solde théorique et archivez le procès-verbal de la journée."
+            actions={meta}
+          />
+        )
+      })()}
 
-      <CaisseSessionBanner onChanged={refreshCaisse} caisseId={caisseParam} />
+      {/* Dans l'espace, le bandeau de la caisse est déjà affiché au-dessus des onglets. */}
+      {!embedded && <CaisseSessionBanner onChanged={refreshCaisse} caisseId={caisseParam} />}
       <EcartsCaisseEnAttente onChanged={refreshCaisse} />
 
       {ouvertures.length > 0 && (

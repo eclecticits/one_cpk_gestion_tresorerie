@@ -566,3 +566,10 @@
   gap: 6px;
   align-items: center;
 }
+
+/* Dans l'espace Caisse ou Banque : les actions, sans en-tête de page. */
+.embeddedToolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 12px;
+}

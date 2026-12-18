@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_tenant_id, get_current_user, has_permission
+from app.core.permissions import PERMISSION_GERER_CAISSES
 from app.db.session import get_db
 from app.models.caisse_centrale import CaisseCentrale
 from app.models.user import User
@@ -61,7 +62,7 @@ async def list_caisses(
     "",
     response_model=CaisseOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(has_permission("can_edit_settings"))],
+    dependencies=[Depends(has_permission(PERMISSION_GERER_CAISSES))],
 )
 async def create_caisse(
     payload: CaisseCreate,
@@ -106,7 +107,7 @@ async def create_caisse(
 @router.patch(
     "/{caisse_id}",
     response_model=CaisseOut,
-    dependencies=[Depends(has_permission("can_edit_settings"))],
+    dependencies=[Depends(has_permission(PERMISSION_GERER_CAISSES))],
 )
 async def update_caisse(
     caisse_id: int,
@@ -158,7 +159,7 @@ async def update_caisse(
 @router.post(
     "/{caisse_id}/retrait",
     response_model=CaisseOut,
-    dependencies=[Depends(has_permission("can_edit_settings"))],
+    dependencies=[Depends(has_permission(PERMISSION_GERER_CAISSES))],
 )
 async def retirer_caisse(
     caisse_id: int,

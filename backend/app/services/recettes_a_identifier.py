@@ -577,6 +577,7 @@ async def lister_recettes_a_identifier(
     organisation_id: int,
     ouvertes_seulement: bool = True,
     aujourd_hui: date | None = None,
+    compte_bancaire_id: int | None = None,
 ) -> dict[str, Any]:
     aujourd_hui = aujourd_hui or datetime.now(timezone.utc).date()
     query = select(Encaissement).where(
@@ -584,6 +585,9 @@ async def lister_recettes_a_identifier(
         Encaissement.nature_mouvement == NATURE_A_IDENTIFIER,
         Encaissement.is_deleted.is_(False),
     )
+    # Espace Banque : une recette à identifier est un versement reçu sur un compte.
+    if compte_bancaire_id is not None:
+        query = query.where(Encaissement.compte_bancaire_id == compte_bancaire_id)
     if ouvertes_seulement:
         query = query.where(
             Encaissement.statut_operation == "ACTIVE",

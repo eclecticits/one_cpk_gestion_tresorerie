@@ -681,3 +681,10 @@
   font-weight: 600;
   color: #92400e;
 }
+
+/* Dans l'espace Banque : les actions, sans en-tête de page. */
+.embeddedToolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 12px;
+}

@@ -68,11 +68,13 @@ def _uuid(value: str) -> uuid.UUID:
 @router.get("", dependencies=[Depends(has_permission("encaissements"))])
 async def lister(
     statut: Literal["ouvertes", "toutes"] = Query("ouvertes"),
+    compte_bancaire_id: int | None = Query(default=None, description="Espace Banque : les versements reçus sur ce compte"),
     tenant_id: int = Depends(get_current_tenant_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     return await lister_recettes_a_identifier(
-        db, organisation_id=tenant_id, ouvertes_seulement=statut == "ouvertes"
+        db, organisation_id=tenant_id, ouvertes_seulement=statut == "ouvertes",
+        compte_bancaire_id=compte_bancaire_id if isinstance(compte_bancaire_id, int) else None,
     )
 
 

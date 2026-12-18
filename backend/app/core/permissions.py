@@ -11,6 +11,11 @@ MODULE_PERMISSION_MAP: dict[str, str] = {
     "validation_examens": "menu_validation_examens",
     "sorties_fonds": "menu_sorties_fonds",
     "cloture_caisse": "menu_cloture_caisse",
+    # Espaces Caisse et Banque (/tresorerie/caisse, /tresorerie/banque). Pendant
+    # la transition, les menus Encaissements et Sorties de fonds restent ouverts
+    # à côté : deux chemins vers les mêmes opérations, chacun sa permission.
+    "espace_caisse": "menu_espace_caisse",
+    "espace_banque": "menu_espace_banque",
     "budget": "menu_budget",
     "services": "menu_services",
     "rapports": "menu_rapports",
@@ -26,6 +31,17 @@ MODULE_PERMISSION_MAP: dict[str, str] = {
 }
 
 ALL_MENUS = list(MODULE_PERMISSION_MAP.keys())
+
+# Actions propres aux espaces Caisse et Banque. Un transfert relève de l'espace
+# d'où part l'argent. Sa contre-passation reste un geste des Sorties de fonds :
+# l'interface l'annule depuis la liste des sorties.
+PERMISSION_TRANSFERT: dict[str, str] = {
+    "CAISSE": "treso.espace_caisse.transfert",
+    "BANQUE": "treso.espace_banque.transfert",
+}
+# Ajouter, renommer, retirer une caisse ; une banque ou un compte bancaire.
+PERMISSION_GERER_CAISSES = "treso.espace_caisse.gerer"
+PERMISSION_GERER_BANQUES = "treso.espace_banque.gerer"
 
 
 def resolve_permission_code(permission_code: str) -> str:

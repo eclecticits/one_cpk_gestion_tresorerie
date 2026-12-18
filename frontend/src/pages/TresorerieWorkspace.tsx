@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowDownLeft, ArrowRightLeft, ArrowUpRight, Landmark, ListOrdered, Plus, Wallet } from 'lucide-react'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowDownLeft, ArrowRightLeft, ArrowUpRight, FileQuestion, HandCoins, Landmark, ListOrdered, LockKeyhole, Plus, Wallet } from 'lucide-react'
 import { getTreasuryBalances } from '../api/treasury'
 import { toNumber } from '../utils/amount'
 import { lazyWithRetry } from '../utils/lazyWithRetry'
@@ -18,11 +18,18 @@ import styles from './TresorerieWorkspace.module.css'
 const Encaissements = lazyWithRetry(() => import('./Encaissements'))
 const SortiesFonds = lazyWithRetry(() => import('./SortiesFonds'))
 const MouvementsTresorerie = lazyWithRetry(() => import('../components/tresorerie/MouvementsTresorerie'))
+// Fonds de tiers (les deux espaces) et recettes à identifier (la banque) : les
+// pages des menus Encaissements, intégrées et filtrées sur la caisse ou le compte.
+const FondsTiers = lazyWithRetry(() => import('./FondsTiers'))
+const RecettesAIdentifier = lazyWithRetry(() => import('./RecettesAIdentifier'))
+// Clôture de la caisse choisie, sans quitter l'espace.
+const ClotureCaisse = lazyWithRetry(() => import('./ClotureCaisse'))
 
 type WorkspaceKind = 'CAISSE' | 'BANQUE'
 // « Mouvements » est la page d'arrivée (entrées et sorties ensemble) ; on entre
 // dans les listes Encaissements ou Sorties en cliquant sur leur onglet.
-type Onglet = 'mouvements' | 'encaissements' | 'sorties'
+type Onglet = 'mouvements' | 'encaissements' | 'sorties' | 'fonds-tiers' | 'recettes-a-identifier' | 'cloture'
+const ONGLETS: Onglet[] = ['mouvements', 'encaissements', 'sorties', 'fonds-tiers', 'recettes-a-identifier', 'cloture']
 
 const money = (value: unknown, devise: string) =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: devise }).format(toNumber(value as any))
@@ -36,7 +43,11 @@ export default function TresorerieWorkspace() {
   const { hasPermission } = usePermissions()
   const { showSuccess } = useNotification()
   const voitLaBanque = hasPermission('sorties_fonds_banque')
-  const peutTransferer = hasPermission('sorties_fonds')
+  // Chaque espace a sa permission ; un transfert relève de l'espace d'où part l'argent.
+  const accesCaisse = hasPermission('espace_caisse')
+  const accesBanque = hasPermission('espace_banque')
+  const accesEspace = kind === 'CAISSE' ? accesCaisse : accesBanque
+  const peutTransferer = hasPermission(kind === 'CAISSE' ? 'treso.espace_caisse.transfert' : 'treso.espace_banque.transfert')
   const [data, setData] = useState<TreasuryOverviewData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -73,6 +84,11 @@ export default function TresorerieWorkspace() {
     }
     if (hasPermission('encaissements')) liste.push('encaissements')
     if (hasPermission('sorties_fonds') && (kind === 'CAISSE' || voitLaBanque)) liste.push('sorties')
+    if (hasPermission('encaissements') || hasPermission('sorties_fonds')) liste.push('fonds-tiers')
+    // Une recette à identifier est un versement reçu sur un compte : banque seulement.
+    if (kind === 'BANQUE' && hasPermission('encaissements')) liste.push('recettes-a-identifier')
+    // Une banque ne se clôture pas : la clôture est celle d'une caisse.
+    if (kind === 'CAISSE' && hasPermission('cloture_caisse')) liste.push('cloture')
     return liste
   }, [hasPermission, kind, voitLaBanque])
 
@@ -84,7 +100,7 @@ export default function TresorerieWorkspace() {
   const espaceChemin = kind === 'CAISSE' ? 'caisse' : 'banque'
   const cleAncienne = kind === 'CAISSE' ? 'caisse_id' : 'compte_bancaire_id'
   // « /tresorerie/caisse/sorties » : l'onglet à la place de l'id.
-  const idEstOnglet = contexteId === 'mouvements' || contexteId === 'encaissements' || contexteId === 'sorties'
+  const idEstOnglet = ONGLETS.includes(contexteId as Onglet)
   const idDemande = (idEstOnglet ? '' : contexteId) || searchParams.get(cleAncienne) || ''
   const ids = kind === 'CAISSE' ? caisses.map((c) => String(c.id)) : comptes.map((c) => String(c.id))
   const idParDefaut = kind === 'CAISSE'
@@ -100,7 +116,8 @@ export default function TresorerieWorkspace() {
   }, [espaceChemin])
 
   useEffect(() => {
-    if (!data) return
+    // Sans accès à cet espace, la page redirige vers l'autre : rien à réécrire ici.
+    if (!data || !accesEspace) return
     const attendu = chemin(idCourant, onglet)
     const restants = new URLSearchParams(searchParams)
     let ancienneForme = false
@@ -114,7 +131,7 @@ export default function TresorerieWorkspace() {
       const reste = restants.toString()
       navigate(`${attendu}${reste ? `?${reste}` : ''}`, { replace: true })
     }
-  }, [chemin, data, idCourant, location.pathname, navigate, onglet, searchParams])
+  }, [accesEspace, chemin, data, idCourant, location.pathname, navigate, onglet, searchParams])
 
   const pret = Boolean(data) && idCourant !== '' && location.pathname === chemin(idCourant, onglet)
   // Le journal (page Rapports) lit encore le contexte dans ses paramètres.
@@ -127,6 +144,12 @@ export default function TresorerieWorkspace() {
 
   const choisir = (id: string) => navigate(chemin(id, onglet))
   const changerOnglet = (ong: Onglet) => navigate(chemin(idCourant, ong))
+
+  // L'espace demandé n'est pas ouvert à ce rôle : l'autre, s'il l'est (la route
+  // n'admet que les rôles qui ont l'un des deux).
+  if (!accesEspace) {
+    return <Navigate to={kind === 'CAISSE' ? '/tresorerie/banque' : '/tresorerie/caisse'} replace />
+  }
 
   return (
     <div className={styles.page}>
@@ -146,14 +169,16 @@ export default function TresorerieWorkspace() {
                 <ArrowRightLeft size={15} /> Transfert
               </button>
             )}
-            <div className={styles.switcher} aria-label="Espace de trésorerie">
-              <Link className={kind === 'CAISSE' ? styles.switchActive : styles.switch} to="/tresorerie/caisse">
-                <Wallet size={15} /> Caisse
-              </Link>
-              <Link className={kind === 'BANQUE' ? styles.switchActive : styles.switch} to="/tresorerie/banque">
-                <Landmark size={15} /> Banque
-              </Link>
-            </div>
+            {accesCaisse && accesBanque && (
+              <div className={styles.switcher} aria-label="Espace de trésorerie">
+                <Link className={kind === 'CAISSE' ? styles.switchActive : styles.switch} to="/tresorerie/caisse">
+                  <Wallet size={15} /> Caisse
+                </Link>
+                <Link className={kind === 'BANQUE' ? styles.switchActive : styles.switch} to="/tresorerie/banque">
+                  <Landmark size={15} /> Banque
+                </Link>
+              </div>
+            )}
           </div>
         }
       />
@@ -208,7 +233,9 @@ export default function TresorerieWorkspace() {
 
           <div className={styles.liens}>
             <Link to={`/rapports/journal${query}`}>Journal</Link>
-            {caisse && <Link to={`/cloture-caisse?caisse_id=${caisse.id}`}>Ouverture / clôture</Link>}
+            {caisse && !onglets.includes('cloture') && hasPermission('cloture_caisse') && (
+              <Link to={`/cloture-caisse?caisse_id=${caisse.id}`}>Ouverture / clôture</Link>
+            )}
           </div>
         </section>
       )}
@@ -248,6 +275,36 @@ export default function TresorerieWorkspace() {
                 <ArrowUpRight size={15} /> Sorties
               </button>
             )}
+            {onglets.includes('fonds-tiers') && (
+              <button
+                type="button"
+                className={onglet === 'fonds-tiers' ? styles.tabActive : styles.tab}
+                aria-current={onglet === 'fonds-tiers' ? 'page' : undefined}
+                onClick={() => changerOnglet('fonds-tiers')}
+              >
+                <HandCoins size={15} /> Fonds de tiers
+              </button>
+            )}
+            {onglets.includes('recettes-a-identifier') && (
+              <button
+                type="button"
+                className={onglet === 'recettes-a-identifier' ? styles.tabActive : styles.tab}
+                aria-current={onglet === 'recettes-a-identifier' ? 'page' : undefined}
+                onClick={() => changerOnglet('recettes-a-identifier')}
+              >
+                <FileQuestion size={15} /> Recettes à identifier
+              </button>
+            )}
+            {onglets.includes('cloture') && (
+              <button
+                type="button"
+                className={onglet === 'cloture' ? styles.tabActive : styles.tab}
+                aria-current={onglet === 'cloture' ? 'page' : undefined}
+                onClick={() => changerOnglet('cloture')}
+              >
+                <LockKeyhole size={15} /> Clôture
+              </button>
+            )}
           </nav>
 
           <Suspense fallback={<div className={styles.loading}>Chargement…</div>}>
@@ -267,6 +324,9 @@ export default function TresorerieWorkspace() {
             )}
             {onglet === 'encaissements' && <Encaissements key={`enc-${kind}-${idCourant}`} embedded />}
             {onglet === 'sorties' && <SortiesFonds key={`sor-${kind}-${idCourant}`} embedded />}
+            {onglet === 'fonds-tiers' && <FondsTiers key={`ft-${kind}-${idCourant}`} embedded />}
+            {onglet === 'recettes-a-identifier' && <RecettesAIdentifier key={`rai-${kind}-${idCourant}`} embedded />}
+            {onglet === 'cloture' && <ClotureCaisse key={`clo-${idCourant}`} embedded />}
           </Suspense>
         </>
       )}

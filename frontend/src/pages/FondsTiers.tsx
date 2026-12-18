@@ -18,6 +18,7 @@ import {
 import { useAuth } from '../contexts/AuthContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { useToast } from '../hooks/useToast'
+import { useContexteTresorerie } from '../hooks/useContexteTresorerie'
 import styles from './FondsTiers.module.css'
 
 type XlsxModule = typeof import('xlsx')
@@ -83,7 +84,12 @@ const estAReverser = (op: FondsTiersOperation) =>
 const estRequalifiable = (op: FondsTiersOperation) =>
   op.statut === 'OUVERT' && toNumber(op.montant_rembourse) === 0 && toNumber(op.montant_reserve) === 0
 
-export default function FondsTiers() {
+interface FondsTiersProps {
+  /** Dans l'espace Caisse ou Banque : sans en-tête de page, filtrée sur la caisse ou le compte. */
+  embedded?: boolean
+}
+
+export default function FondsTiers({ embedded = false }: FondsTiersProps = {}) {
   const [operations, setOperations] = useState<FondsTiersOperation[]>([])
   const [chargement, setChargement] = useState(true)
   const [erreur, setErreur] = useState<string | null>(null)
@@ -104,18 +110,29 @@ export default function FondsTiers() {
   // sortir de la caisse.
   const [aRequalifier, setARequalifier] = useState<FondsTiersOperation | null>(null)
 
+  // Dans un espace, seuls les fonds reçus par sa caisse ou son compte ; le
+  // reversement part de cette même caisse ou de ce même compte.
+  const { canal, caisseId, compteId } = useContexteTresorerie()
+  const filtreEspace = embedded
+    ? (canal === 'BANQUE' && compteId ? { compte_bancaire_id: compteId } : caisseId ? { caisse_id: caisseId } : undefined)
+    : undefined
+  const cleFiltre = filtreEspace ? JSON.stringify(filtreEspace) : ''
+  const lienReverser = embedded && (caisseId || compteId)
+    ? `/tresorerie/${canal === 'BANQUE' ? 'banque' : 'caisse'}/${canal === 'BANQUE' ? compteId : caisseId}/sorties/nouvelle`
+    : '/sorties-fonds/nouvelle'
+
   const charger = useCallback(async () => {
     setChargement(true)
     setErreur(null)
     try {
-      setOperations(await listFondsTiers())
+      setOperations(await listFondsTiers(undefined, cleFiltre ? JSON.parse(cleFiltre) : undefined))
     } catch (e: any) {
       setErreur(e?.message || 'Impossible de charger les fonds de tiers.')
       setOperations([])
     } finally {
       setChargement(false)
     }
-  }, [])
+  }, [cleFiltre])
 
   useEffect(() => {
     charger()
@@ -286,14 +303,9 @@ export default function FondsTiers() {
     }
   }
 
-  return (
-    <div className={styles.page}>
-      <PageHeader
-        title="Fonds de tiers"
-        subtitle="Argent encaissé pour le compte d'un tiers : présent en trésorerie, absent du budget, à reverser."
-        actions={
+  const actions = (
           <div className={styles.headerActions}>
-            <Link to="/sorties-fonds/nouvelle" className={styles.primaryLink}>
+            <Link to={lienReverser} className={styles.primaryLink}>
               Reverser des fonds
             </Link>
             <button
@@ -327,8 +339,19 @@ export default function FondsTiers() {
               <RefreshCw size={16} aria-hidden="true" />
             </button>
           </div>
-        }
-      />
+  )
+
+  return (
+    <div className={styles.page}>
+      {embedded ? (
+        <div className={styles.embeddedToolbar}>{actions}</div>
+      ) : (
+        <PageHeader
+          title="Fonds de tiers"
+          subtitle="Argent encaissé pour le compte d'un tiers : présent en trésorerie, absent du budget, à reverser."
+          actions={actions}
+        />
+      )}
 
       <section className={styles.summary} aria-label="Synthèse des fonds de tiers" aria-live="polite">
         {soldesParDevise.length === 0 ? (

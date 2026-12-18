@@ -324,7 +324,7 @@ function AppRoutes() {
         <Route path="dashboard" element={<ServiceAwareDashboard />} />
         {/* Espace Trésorerie : /tresorerie/caisse/1/encaissements, /tresorerie/banque/3/sorties.
             Une adresse incomplète (/tresorerie/caisse) mène à la caisse par défaut et à son premier onglet. */}
-        <Route path="tresorerie/:espace/:contexteId?/:onglet?" element={<ProtectedRoute permission={['encaissements', 'sorties_fonds']}><Suspense fallback={<LoadingFallback />}><TresorerieWorkspace /></Suspense></ProtectedRoute>} />
+        <Route path="tresorerie/:espace/:contexteId?/:onglet?" element={<ProtectedRoute permission={['espace_caisse', 'espace_banque']}><Suspense fallback={<LoadingFallback />}><TresorerieWorkspace /></Suspense></ProtectedRoute>} />
         {/* Créations ouvertes depuis l'espace Trésorerie : on y revient après l'enregistrement. */}
         <Route path="tresorerie/:espace/:contexteId/encaissements/nouveau" element={<ProtectedRoute permission="encaissements"><Suspense fallback={<LoadingFallback />}><Encaissements /></Suspense></ProtectedRoute>} />
         <Route path="tresorerie/:espace/:contexteId/sorties/nouvelle" element={<ProtectedRoute permission="sorties_fonds"><Suspense fallback={<LoadingFallback />}><SortiesFonds /></Suspense></ProtectedRoute>} />

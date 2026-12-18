@@ -119,8 +119,9 @@ export const TRANCHE_LABELS: Record<TrancheAnciennete, string> = {
   '+90': 'Plus de 90 jours',
 }
 
-export function listRecettesAIdentifier(statut: 'ouvertes' | 'toutes' = 'ouvertes') {
-  return apiRequest<RecettesAIdentifierResponse>('GET', `/recettes-a-identifier?statut=${statut}`)
+export function listRecettesAIdentifier(statut: 'ouvertes' | 'toutes' = 'ouvertes', compteBancaireId?: string | number) {
+  const compte = compteBancaireId ? `&compte_bancaire_id=${encodeURIComponent(String(compteBancaireId))}` : ''
+  return apiRequest<RecettesAIdentifierResponse>('GET', `/recettes-a-identifier?statut=${statut}${compte}`)
 }
 
 export function createRecetteAIdentifier(payload: RecetteAIdentifierPayload) {

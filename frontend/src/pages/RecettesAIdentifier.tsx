@@ -24,6 +24,7 @@ import type { CompteBancaire } from '../types/banque'
 import type { Service } from '../types'
 import { toNumber } from '../utils/amount'
 import { usePermissions } from '../hooks/usePermissions'
+import { useContexteTresorerie } from '../hooks/useContexteTresorerie'
 import styles from './RecettesAIdentifier.module.css'
 
 /**
@@ -55,8 +56,16 @@ const RAISON_LABELS: Record<PisteIdentification['raison'], string> = {
   nom: 'Nom du libellé',
 }
 
-export default function RecettesAIdentifier() {
+interface RecettesAIdentifierProps {
+  /** Dans l'espace Banque : sans en-tête de page, limitée au compte de l'espace. */
+  embedded?: boolean
+}
+
+export default function RecettesAIdentifier({ embedded = false }: RecettesAIdentifierProps = {}) {
   const { hasPermission } = usePermissions()
+  // Dans l'espace Banque, le compte affiché est celui de l'espace ; la saisie le reprend.
+  const { canal, compteId: compteEspace } = useContexteTresorerie()
+  const compteFiltre = embedded && canal === 'BANQUE' && compteEspace ? compteEspace : undefined
   const peutSaisir = hasPermission('encaissements')
   const peutIdentifier = hasPermission('treso.encaissements.identifier')
   // Rembourser, c'est ouvrir une réquisition : il faut pouvoir en créer une.
@@ -77,7 +86,7 @@ export default function RecettesAIdentifier() {
     setChargement(true)
     setErreur(null)
     try {
-      const res = await listRecettesAIdentifier(filtre)
+      const res = await listRecettesAIdentifier(filtre, compteFiltre)
       setRecettes(res.items)
       setTotaux(res.totaux)
     } catch (e: any) {
@@ -87,7 +96,7 @@ export default function RecettesAIdentifier() {
     } finally {
       setChargement(false)
     }
-  }, [filtre])
+  }, [filtre, compteFiltre])
 
   useEffect(() => {
     charger()
@@ -103,12 +112,7 @@ export default function RecettesAIdentifier() {
     charger()
   }
 
-  return (
-    <div className={styles.page}>
-      <PageHeader
-        title="Recettes à identifier"
-        subtitle="Versements reçus en banque sans payeur connu : déjà en trésorerie, en attente au compte d'attente, hors budget jusqu'à leur identification."
-        actions={
+  const actions = (
           <div className={styles.headerActions}>
             {peutSaisir && (
               <button type="button" className={styles.primaryBtn} onClick={() => setSaisieOuverte(true)}>
@@ -126,8 +130,19 @@ export default function RecettesAIdentifier() {
               <RefreshCw size={16} aria-hidden="true" />
             </button>
           </div>
-        }
-      />
+  )
+
+  return (
+    <div className={styles.page}>
+      {embedded ? (
+        <div className={styles.embeddedToolbar}>{actions}</div>
+      ) : (
+        <PageHeader
+          title="Recettes à identifier"
+          subtitle="Versements reçus en banque sans payeur connu : déjà en trésorerie, en attente au compte d'attente, hors budget jusqu'à leur identification."
+          actions={actions}
+        />
+      )}
 
       <section className={styles.summary} aria-label="Montants en attente d'identification" aria-live="polite">
         {totaux.length === 0 ? (
@@ -331,6 +346,7 @@ export default function RecettesAIdentifier() {
 
       {saisieOuverte && (
         <SaisieVersement
+          compteImpose={compteFiltre}
           onClose={() => setSaisieOuverte(false)}
           onSuccess={(numero) => {
             setSaisieOuverte(false)
@@ -366,7 +382,12 @@ export default function RecettesAIdentifier() {
   )
 }
 
-function SaisieVersement({ onClose, onSuccess }: { onClose: () => void; onSuccess: (numero: string) => void }) {
+function SaisieVersement({ compteImpose, onClose, onSuccess }: {
+  /** Espace Banque : le versement est saisi sur le compte de l'espace. */
+  compteImpose?: string
+  onClose: () => void
+  onSuccess: (numero: string) => void
+}) {
   const [comptes, setComptes] = useState<CompteBancaire[]>([])
   const [compteId, setCompteId] = useState('')
   const [dateValeur, setDateValeur] = useState(aujourdhui())
@@ -381,11 +402,12 @@ function SaisieVersement({ onClose, onSuccess }: { onClose: () => void; onSucces
     listComptesBancaires({ active: true, account_type: 'BANK' })
       .then((liste) => {
         setComptes(liste)
-        const principal = liste.find((c) => c.is_principal) || liste[0]
+        const impose = compteImpose ? liste.find((c) => String(c.id) === compteImpose) : undefined
+        const principal = impose || liste.find((c) => c.is_principal) || liste[0]
         if (principal) setCompteId(String(principal.id))
       })
       .catch(() => setErreur('Impossible de charger les comptes bancaires.'))
-  }, [])
+  }, [compteImpose])
 
   const compte = comptes.find((c) => String(c.id) === compteId)
 
@@ -437,7 +459,7 @@ function SaisieVersement({ onClose, onSuccess }: { onClose: () => void; onSucces
         </p>
         <label className={styles.field}>
           <span>Compte bancaire crédité</span>
-          <select value={compteId} onChange={(e) => setCompteId(e.target.value)}>
+          <select value={compteId} onChange={(e) => setCompteId(e.target.value)} disabled={Boolean(compteImpose)}>
             {comptes.length === 0 && <option value="">Aucun compte bancaire actif</option>}
             {comptes.map((c) => (
               <option key={c.id} value={c.id}>

@@ -571,3 +571,113 @@ async def test_approvisionnement_et_versement_dans_les_journaux_de_chaque_poche(
     assert entrees_principale["items"] == []
     entrees_banque = await list_entrees_banque(**sans_filtre, compte_bancaire_id=banque.id, tenant_id=org.id, user=user, db=db)
     assert [(l["montant"], l["caisse"]) for l in entrees_banque["items"]] == [("120.00", "Guichet")]
+
+
+# ── Permissions des espaces Caisse et Banque ────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_transferer_entre_caisses_demande_la_permission_de_l_espace_caisse(db_session, registre):  # noqa: F811
+    """Sorties de fonds ne suffit plus : le transfert est un geste de l'espace Caisse."""
+    db = db_session
+    org = await _org(db)
+    principale = await _caisse(db, org, usd=Decimal("500"))
+    guichet = await _seconde_caisse(db, org)
+    sorties_seules = await _utilisateur(db, org, code="sorties", permissions=("menu_sorties_fonds",), registre=registre)
+    espace = await _utilisateur(db, org, code="caisse", permissions=("treso.espace_caisse.transfert",), registre=registre)
+    await db.commit()
+    payload = _transfert(source_type="CAISSE", source_id=principale.id, destination_type="CAISSE", destination_id=guichet.id)
+
+    with pytest.raises(HTTPException) as exc:
+        await create_transfert(payload=payload, request=_FakeRequest(), user=sorties_seules,
+                               tenant_id=org.id, db=db, idempotency_key=None)
+    assert exc.value.status_code == 403
+    assert "treso.espace_caisse.transfert" in exc.value.detail
+
+    transfert = await create_transfert(payload=payload, request=_FakeRequest(), user=espace,
+                                       tenant_id=org.id, db=db, idempotency_key=None)
+    assert (transfert.source_id, transfert.destination_id) == (principale.id, guichet.id)
+
+
+@pytest.mark.asyncio
+async def test_le_transfert_releve_de_l_espace_d_ou_part_l_argent(db_session, registre):  # noqa: F811
+    """Le droit de l'espace Caisse n'ouvre pas les transferts entre comptes bancaires."""
+    db = db_session
+    org = await _org(db)
+    await _caisse(db, org)
+    rawbank = await _banque(db, org, solde=Decimal("1000"))
+    equity = await _banque(db, org, solde=Decimal("0"))
+    caisse_seule = await _utilisateur(
+        db, org, code="caisse", permissions=("treso.espace_caisse.transfert", "sorties_fonds_banque"), registre=registre)
+    banque = await _utilisateur(
+        db, org, code="banque", permissions=("treso.espace_banque.transfert", "sorties_fonds_banque"), registre=registre)
+    await db.commit()
+    payload = _transfert(source_type="BANQUE", source_id=rawbank.id, destination_type="BANQUE", destination_id=equity.id)
+
+    with pytest.raises(HTTPException) as exc:
+        await create_transfert(payload=payload, request=_FakeRequest(), user=caisse_seule,
+                               tenant_id=org.id, db=db, idempotency_key=None)
+    assert exc.value.status_code == 403
+    assert "treso.espace_banque.transfert" in exc.value.detail
+
+    await create_transfert(payload=payload, request=_FakeRequest(), user=banque,
+                           tenant_id=org.id, db=db, idempotency_key=None)
+    await db.refresh(rawbank)
+    assert rawbank.solde_actuel == Decimal("900")
+
+
+@pytest.mark.asyncio
+async def test_le_droit_banque_ne_dispense_pas_de_voir_la_banque(db_session, registre):  # noqa: F811
+    """Le cloisonnement reste : sans « sorties par banque », pas de débit d'un compte."""
+    db = db_session
+    org = await _org(db)
+    await _caisse(db, org)
+    rawbank = await _banque(db, org, solde=Decimal("1000"))
+    equity = await _banque(db, org, solde=Decimal("0"))
+    sans_banque = await _utilisateur(db, org, code="banque", permissions=("treso.espace_banque.transfert",), registre=registre)
+    await db.commit()
+    with pytest.raises(HTTPException) as exc:
+        await create_transfert(
+            payload=_transfert(source_type="BANQUE", source_id=rawbank.id, destination_type="BANQUE", destination_id=equity.id),
+            request=_FakeRequest(), user=sans_banque, tenant_id=org.id, db=db, idempotency_key=None,
+        )
+    assert exc.value.status_code == 403
+    assert "sorties_fonds_banque" in exc.value.detail
+
+
+def _code_exige(route_path: str, methode: str, router) -> set[str]:
+    """Les codes que `has_permission` vérifie sur une route (lus dans la fermeture de la garde)."""
+    codes: set[str] = set()
+    for route in router.routes:
+        if getattr(route, "path", None) == route_path and methode in getattr(route, "methods", set()):
+            for dependance in route.dependencies:
+                fonction = dependance.dependency
+                for cellule in fonction.__closure__ or ():
+                    if isinstance(cellule.cell_contents, str):
+                        codes.add(cellule.cell_contents)
+    return codes
+
+
+def test_gerer_caisses_et_comptes_releve_des_espaces_et_non_plus_des_parametres():
+    from app.api.v1.endpoints import banques, caisses
+
+    for chemin, methode in (("", "POST"), ("/{caisse_id}", "PATCH"), ("/{caisse_id}/retrait", "POST")):
+        codes = _code_exige(chemin, methode, caisses.router)
+        assert "treso.espace_caisse.gerer" in codes and "can_edit_settings" not in codes, (chemin, methode, codes)
+    for chemin, methode in (
+        ("/banques", "POST"), ("/banques/{banque_id}", "PATCH"), ("/banques/{banque_id}", "DELETE"),
+        ("/comptes-bancaires", "POST"), ("/comptes-bancaires/{compte_id}", "PATCH"),
+        ("/comptes-bancaires/{compte_id}", "DELETE"),
+    ):
+        codes = _code_exige(chemin, methode, banques.router)
+        assert "treso.espace_banque.gerer" in codes and "can_edit_settings" not in codes, (chemin, methode, codes)
+
+
+def test_les_espaces_sont_des_menus_comme_les_autres():
+    from app.core.permissions import ALL_MENUS, resolve_permission_code
+
+    assert {"espace_caisse", "espace_banque"} <= set(ALL_MENUS)
+    assert resolve_permission_code("espace_caisse") == "menu_espace_caisse"
+    assert resolve_permission_code("espace_banque") == "menu_espace_banque"
+    # Pendant la transition, les anciens menus restent.
+    assert {"encaissements", "sorties_fonds"} <= set(ALL_MENUS)

@@ -1142,3 +1142,10 @@
   font-size: 13px;
   font-weight: 600;
 }
+
+/* Dans l'espace Caisse : période et statut, sans en-tête de page. */
+.embeddedToolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin: 0 0 12px;
+}

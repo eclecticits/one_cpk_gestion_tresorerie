@@ -6,6 +6,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, has_permission, get_current_tenant_id
+from app.core.permissions import PERMISSION_GERER_BANQUES
 from app.db.session import get_db
 from app.models.banque import Banque
 from app.models.compte_bancaire import CompteBancaire
@@ -205,7 +206,7 @@ async def list_banques(
     return [BanqueOut.model_validate(b) for b in res.scalars().all()]
 
 
-@router.post("/banques", response_model=BanqueOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(has_permission("can_edit_settings"))])
+@router.post("/banques", response_model=BanqueOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(has_permission(PERMISSION_GERER_BANQUES))])
 async def create_banque(
     payload: BanqueCreate,
     tenant_id: int = Depends(get_current_tenant_id),
@@ -235,7 +236,7 @@ async def create_banque(
     return BanqueOut.model_validate(banque)
 
 
-@router.patch("/banques/{banque_id}", response_model=BanqueOut, dependencies=[Depends(has_permission("can_edit_settings"))])
+@router.patch("/banques/{banque_id}", response_model=BanqueOut, dependencies=[Depends(has_permission(PERMISSION_GERER_BANQUES))])
 async def update_banque(
     banque_id: int,
     payload: BanqueUpdate,
@@ -272,7 +273,7 @@ async def update_banque(
     return BanqueOut.model_validate(banque)
 
 
-@router.delete("/banques/{banque_id}", dependencies=[Depends(has_permission("can_edit_settings"))])
+@router.delete("/banques/{banque_id}", dependencies=[Depends(has_permission(PERMISSION_GERER_BANQUES))])
 async def delete_banque(
     banque_id: int,
     tenant_id: int = Depends(get_current_tenant_id),
@@ -325,7 +326,7 @@ async def list_comptes_bancaires(
     "/comptes-bancaires",
     response_model=CompteBancaireOut,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(has_permission("can_edit_settings"))],
+    dependencies=[Depends(has_permission(PERMISSION_GERER_BANQUES))],
 )
 async def create_compte_bancaire(
     payload: CompteBancaireCreate,
@@ -427,7 +428,7 @@ async def create_compte_bancaire(
 @router.patch(
     "/comptes-bancaires/{compte_id}",
     response_model=CompteBancaireOut,
-    dependencies=[Depends(has_permission("can_edit_settings"))],
+    dependencies=[Depends(has_permission(PERMISSION_GERER_BANQUES))],
 )
 async def update_compte_bancaire(
     compte_id: int,
@@ -577,7 +578,7 @@ async def update_compte_bancaire(
 
 @router.delete(
     "/comptes-bancaires/{compte_id}",
-    dependencies=[Depends(has_permission("can_edit_settings"))],
+    dependencies=[Depends(has_permission(PERMISSION_GERER_BANQUES))],
 )
 async def delete_compte_bancaire(
     compte_id: int,

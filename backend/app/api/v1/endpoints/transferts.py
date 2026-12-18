@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,11 +13,24 @@ from app.schemas.transfert import (
     TransfertInterneCreate,
     TransfertInterneOut,
 )
-from app.api.v1.endpoints.sorties_fonds import _refuser_banque, _voit_la_banque
+from app.api.v1.endpoints.sorties_fonds import _refuser_banque, _user_has_permission, _voit_la_banque
+from app.core.permissions import PERMISSION_TRANSFERT
 from app.services.audit_service import get_request_ip
 from app.services.transferts_internes_service import contrepasser_transfer, create_transfer
 
 router = APIRouter()
+
+
+async def _exiger_espace(db: AsyncSession, user: User, permissions: dict[str, str], jambe: str | None) -> None:
+    """Le transfert relève de l'espace (Caisse ou Banque) d'où part l'argent."""
+    code = permissions.get((jambe or "").upper())
+    if code is None:
+        return  # type de jambe invalide : le service le refuse avec son propre message
+    if not await _user_has_permission(db, user, code):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Accès refusé : votre compte n'a pas les droits nécessaires. Permission requise : {code}.",
+        )
 
 
 def _transfer_to_out(t: TransfertInterne) -> TransfertInterneOut:
@@ -54,7 +67,7 @@ async def list_transferts(
     return [_transfer_to_out(item) for item in result.scalars().all()]
 
 
-@router.post("", response_model=TransfertInterneOut, status_code=status.HTTP_201_CREATED, dependencies=[Depends(has_permission("sorties_fonds"))])
+@router.post("", response_model=TransfertInterneOut, status_code=status.HTTP_201_CREATED)
 async def create_transfert(
     payload: TransfertInterneCreate,
     # `Request` nu, jamais `Request | None` : FastAPI ne reconnaît l'objet
@@ -70,6 +83,7 @@ async def create_transfert(
     # Les appels HTTP reçoivent une chaîne ou None ; les tests directs peuvent
     # transmettre l'objet par défaut de FastAPI avant résolution des dépendances.
     header_key = idempotency_key if isinstance(idempotency_key, str) else None
+    await _exiger_espace(db, user, PERMISSION_TRANSFERT, payload.source_type)
     # Sortir de l'argent d'une banque reste l'affaire de qui voit la banque :
     # le caissier transfère de caisse à caisse, ou verse à la banque, jamais
     # l'inverse (même règle que les sorties, cf. PERMISSION_SORTIES_BANQUE).

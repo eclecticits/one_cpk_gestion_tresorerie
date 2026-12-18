@@ -115,6 +115,29 @@ export const PERMISSION_TREE: PermissionModule[] = [
           { code: 'treso.dashboard.export', label: 'Exporter le tableau de bord', kind: 'export', deferred: true },
         ],
       },
+      // Espaces Caisse et Banque. Pendant la transition, les menus Encaissements
+      // et Sorties de fonds restent ouverts : leurs onglets dans l'espace gardent
+      // leurs propres droits. Un transfert relève de l'espace d'où part l'argent.
+      {
+        key: 'espace_caisse',
+        label: 'Espace Caisse',
+        menuCode: 'menu_espace_caisse',
+        tasks: [
+          { code: 'menu_espace_caisse', label: 'Accès au menu', kind: 'other' },
+          { code: 'treso.espace_caisse.transfert', label: 'Transférer depuis une caisse', kind: 'create' },
+          { code: 'treso.espace_caisse.gerer', label: 'Ajouter, renommer ou retirer une caisse', kind: 'manage' },
+        ],
+      },
+      {
+        key: 'espace_banque',
+        label: 'Espace Banque',
+        menuCode: 'menu_espace_banque',
+        tasks: [
+          { code: 'menu_espace_banque', label: 'Accès au menu', kind: 'other' },
+          { code: 'treso.espace_banque.transfert', label: 'Transférer depuis un compte bancaire', kind: 'create' },
+          { code: 'treso.espace_banque.gerer', label: 'Ajouter, modifier ou retirer une banque ou un compte', kind: 'manage' },
+        ],
+      },
       {
         key: 'encaissements',
         label: 'Encaissements',

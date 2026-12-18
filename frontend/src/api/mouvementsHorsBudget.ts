@@ -107,9 +107,16 @@ export function fondsTiersDisponible(op: FondsTiersOperation): number {
   return Math.max(0, Number(op.disponible) || 0)
 }
 
-export async function listFondsTiers(statut?: string): Promise<FondsTiersOperation[]> {
-  const qs = statut ? `?statut=${encodeURIComponent(statut)}` : ''
-  return apiRequest<FondsTiersOperation[]>('GET', `/fonds-tiers${qs}`)
+export async function listFondsTiers(
+  statut?: string,
+  espace?: { caisse_id?: string | number; compte_bancaire_id?: string | number },
+): Promise<FondsTiersOperation[]> {
+  const params = new URLSearchParams()
+  if (statut) params.set('statut', statut)
+  if (espace?.caisse_id) params.set('caisse_id', String(espace.caisse_id))
+  if (espace?.compte_bancaire_id) params.set('compte_bancaire_id', String(espace.compte_bancaire_id))
+  const qs = params.toString()
+  return apiRequest<FondsTiersOperation[]>('GET', `/fonds-tiers${qs ? `?${qs}` : ''}`)
 }
 
 export async function getFondsTiers(operationId: string): Promise<FondsTiersOperation> {
