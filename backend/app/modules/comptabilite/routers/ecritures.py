@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -257,7 +257,9 @@ async def list_operations_a_comptabiliser(
         .where(
             SortieFonds.organisation_id == tenant_id,
             SortieFonds.statut_comptabilisation == STATUT_A_COMPTABILISER_MANUELLEMENT,
-            SortieFonds.is_deleted.is_(False),
+            # Une sortie ne se supprime pas : elle s'annule. Annulée, elle n'a plus
+            # rien à comptabiliser (même règle que la clôture et le budget).
+            or_(SortieFonds.statut.is_(None), SortieFonds.statut == "VALIDE"),
         )
         .order_by(SortieFonds.date_paiement.desc(), SortieFonds.created_at.desc())
     )
