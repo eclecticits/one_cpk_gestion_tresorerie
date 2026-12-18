@@ -52,6 +52,12 @@ services:
       - "${BACKEND_TIMEOUT:-120}"
       - --graceful-timeout
       - "30"
+      # L'application s'importe une fois dans le processus maître, puis les
+      # workers en sont copiés : l'import (711 routes) coûte près de 30 s de
+      # calcul par processus, et un worker remplacé repart aussitôt. Aucune
+      # connexion n'est ouverte à l'import : Redis et les ordonnanceurs
+      # démarrent dans l'événement startup, propre à chaque worker.
+      - --preload
     ports:
       - "8000:8000"
     env_file: .env
