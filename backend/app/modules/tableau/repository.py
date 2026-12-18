@@ -304,7 +304,15 @@ def _provinces_membres(organisation_ids: list[int], exercice: str):
     union = union_all(
         lignes(TableauPersonnePhysiqueSnapshot), lignes(TableauPersonneMoraleSnapshot)
     ).subquery()
-    return select(union.c.organisation_id, union.c.numero_ordre, union.c.province).where(union.c.rang == 1).subquery()
+    # Calculée une fois par requête (CTE matérialisée) : en simple sous-requête,
+    # Postgres la recalculait pour chaque fiche de la Base, faute de bien
+    # estimer le nombre de fiches, soit les deux tiers du temps du comptage.
+    return (
+        select(union.c.organisation_id, union.c.numero_ordre, union.c.province)
+        .where(union.c.rang == 1)
+        .cte()
+        .prefix_with("MATERIALIZED")
+    )
 
 
 async def provinces_par_membre(
