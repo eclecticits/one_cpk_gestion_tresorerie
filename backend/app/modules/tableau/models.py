@@ -74,6 +74,14 @@ class TableauSourceRow(Base):
         # n'a de sens que rapporté à son onglet, et c'est ce que l'opérateur lit
         # dans les erreurs d'import.
         UniqueConstraint("import_id", "feuille", "line_number", name="uq_tableau_source_row_line"),
+        # La Base du Tableau cherche la ligne d'un membre dans les bilans Forco
+        # par son N° d'ordre nettoyé, une fois par fiche : sans cet index, chaque
+        # recherche relisait les lignes importées (repository.cle_normalisee_source).
+        Index(
+            "ix_tableau_source_rows_cle_normalisee",
+            "organisation_id",
+            text("upper(replace(business_key_candidate, ' ', ''))"),
+        ),
     )
 
     import_ref: Mapped[TableauImport] = relationship("TableauImport", back_populates="source_rows")

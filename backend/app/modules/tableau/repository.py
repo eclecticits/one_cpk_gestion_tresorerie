@@ -13,6 +13,7 @@ from sqlalchemy import (
     cast,
     func,
     literal,
+    literal_column,
     or_,
     select,
     true,
@@ -553,6 +554,17 @@ async def list_base_tableau(
     return list(res.scalars().all())
 
 
+def cle_normalisee_source(colonne):
+    """`upper(replace(clé, ' ', ''))` : le N° d'ordre d'une ligne importée, nettoyé.
+
+    L'expression doit rester identique à celle de l'index
+    `ix_tableau_source_rows_cle_normalisee`, constantes comprises : passées en
+    paramètres, Postgres finirait par choisir un plan générique qui ne reconnaît
+    plus l'index, et la Base du Tableau retomberait à plusieurs secondes.
+    """
+    return func.upper(func.replace(colonne, literal_column("' '"), literal_column("''")))
+
+
 def _ligne_bilan_forco(organisation_id, numero_ordre, exercice: str, valeur):
     """Une valeur de la ligne du membre dans le dernier bilan Forco de l'exercice.
 
@@ -570,7 +582,7 @@ def _ligne_bilan_forco(organisation_id, numero_ordre, exercice: str, valeur):
             imp.exercice == exercice,
             ligne.organisation_id == organisation_id,
             func.coalesce(func.trim(numero_ordre), "") != "",
-            func.upper(func.replace(ligne.business_key_candidate, " ", "")) == numero_ordre,
+            cle_normalisee_source(ligne.business_key_candidate) == numero_ordre,
         )
         .order_by(imp.date_situation.desc(), imp.created_at.desc(), imp.id.desc(), ligne.id.desc())
         .limit(1)
@@ -646,8 +658,9 @@ def _arrivees_par_transfert(organisation_ids: list[int], exercice: str):
             fiche("telephone").label("telephone"),
             cast(literal(None), Boolean).label("assurance"),
             fiche("sexe").label("sexe"),
-            _nhv_bilan_forco(t.destination_id, t.numero_ordre, exercice).label("nhv"),
-            _ligne_bilan_forco(t.destination_id, t.numero_ordre, exercice, lambda ligne: ligne.raw_data).label("heures_bilan"),
+            # Les heures du bilan Forco s'ajoutent une fois les lignes retenues (_avec_heures_bilan).
+            cast(literal(None), Numeric(8, 2)).label("nhv"),
+            cast(literal(None), JSONB).label("heures_bilan"),
             actif_effectif_sql(t.destination_id, t.numero_ordre, exercice, cast(literal(None), Boolean), morale).label("actif"),
             fiche("associe_gerant").label("gerant"),
             case((morale, func.coalesce(fiche("raison_sociale"), t.nom)), else_=cast(literal(None), String)).label("raison_sociale"),
@@ -683,6 +696,11 @@ def _membres_a_completer(
     situation: str | None = "en_exercice",
 ):
     """Membres des fichiers personnes physiques et morales encore sans dossier.
+
+    Sans les heures du bilan Forco : `nhv` porte seulement la valeur de repli du
+    fichier, et `heures_bilan` est vide. `_avec_heures_bilan` les ajoute aux
+    lignes retenues ; les chercher ici coûtait deux recherches dans les bilans
+    importés pour chaque instantané, doublons et membres filtrés compris.
 
     Lecture seule, sans verdict : ces fichiers ne disent rien de la cotisation ni du CA.
     Le NHV affiché est le cumul « Σ » des heures validées du dernier bilan Forco de
@@ -748,14 +766,12 @@ def _membres_a_completer(
             func.coalesce(pp.nif, pp.numero_impot),
             func.coalesce(pp.cabinet_attache, pp.nom_employeur, pp.cabinet_stage),
             pp.sexe,
-            func.coalesce(
-                _nhv_bilan_forco(pp.organisation_id, pp.numero_ordre, exercice),
-                pp.pourcentage_120_for,
-            ),
+            # Repli : la colonne « % 120 FOR », si le membre n'est dans aucun bilan Forco.
+            pp.pourcentage_120_for,
             actif_effectif_sql(pp.organisation_id, pp.numero_ordre, exercice, pp.actif, literal(False)),
             cast(literal(None), String),
             cast(literal(None), String),
-            _ligne_bilan_forco(pp.organisation_id, pp.numero_ordre, exercice, lambda ligne: ligne.raw_data),
+            cast(literal(None), JSONB),
             pp.maitre_stage,
             pp.date_debut_stage,
         ),
@@ -908,6 +924,33 @@ def _avec_corrections(lignes, organisation_ids: list[int]):
     )
 
 
+def _avec_heures_bilan(lignes, exercice: str) -> list:
+    """Les colonnes de `lignes`, avec les heures du dernier bilan Forco de l'exercice.
+
+    `nhv` : le cumul « Σ » du bilan, à défaut la valeur de repli de la ligne
+    (« % 120 FOR » du fichier des personnes physiques). `heures_bilan` : la ligne
+    du bilan, pour juger les heures année par année. Une personne morale n'a pas
+    d'heures de formation : ses deux colonnes restent vides.
+    """
+    morale = lignes.c.genre == "PM"
+    colonnes = []
+    for colonne in lignes.c:
+        if colonne.name == "ordre_page":
+            continue
+        if colonne.name == "nhv":
+            colonne = case(
+                (morale, colonne),
+                else_=func.coalesce(_nhv_bilan_forco(lignes.c.organisation_id, lignes.c.numero_ordre, exercice), colonne),
+            ).label("nhv")
+        elif colonne.name == "heures_bilan":
+            colonne = case(
+                (morale, colonne),
+                else_=_ligne_bilan_forco(lignes.c.organisation_id, lignes.c.numero_ordre, exercice, lambda ligne: ligne.raw_data),
+            ).label("heures_bilan")
+        colonnes.append(colonne)
+    return colonnes
+
+
 async def list_membres_a_completer(
     db: AsyncSession,
     organisation_ids: list[int],
@@ -926,11 +969,13 @@ async def list_membres_a_completer(
     situation: str | None = "en_exercice",
 ) -> tuple[list, dict]:
     """Renvoie (lignes de la page, résumé de l'ensemble)."""
-    union, filtres = _membres_a_completer(
-        organisation_ids, exercice, recherche=recherche, categorie=categorie, organisation_id=organisation_id,
+    criteres = dict(
+        recherche=recherche, categorie=categorie, organisation_id=organisation_id,
         personne=personne, province=province, sexe=sexe, anciennete=anciennete, actif=actif,
         situation=situation,
     )
+    union, filtres = _membres_a_completer(organisation_ids, exercice, **criteres)
+    # Le résumé compte sans les heures du bilan Forco : aucun filtre ne les lit.
     total, sans_numero, imports, organisations = (await db.execute(
         select(
             func.count(),
@@ -939,16 +984,24 @@ async def list_membres_a_completer(
             func.array_agg(func.distinct(union.c.organisation_id)),
         ).select_from(union).where(*filtres)
     )).one()
-    q = (
-        select(union, TableauSourceRow.normalization_errors.label("erreurs"))
+    ordre_page = func.row_number().over(order_by=(
+        *_recherche_ordre(recherche, union.c.numero_ordre, union.c.nom), func.lower(union.c.nom), union.c.genre, union.c.id,
+    )).label("ordre_page")
+    retenues = (
+        select(union, TableauSourceRow.normalization_errors.label("erreurs"), ordre_page)
         # Outer : un membre arrivé par transfert n'a pas de ligne de fichier.
         .outerjoin(TableauSourceRow, TableauSourceRow.id == union.c.source_row_id)
         .where(*filtres)
-        .order_by(*_recherche_ordre(recherche, union.c.numero_ordre, union.c.nom), func.lower(union.c.nom), union.c.genre, union.c.id)
+        .order_by(ordre_page)
     )
     if limit is not None:
-        q = q.limit(limit).offset(offset)
-    lignes = (await db.execute(q)).all()
+        retenues = retenues.limit(limit).offset(offset)
+    retenues = retenues.subquery()
+    # Les heures se cherchent dans les bilans une fois par membre retenu (et
+    # seulement pour la page demandée), l'ordre de la page conservé.
+    lignes = (await db.execute(
+        select(*_avec_heures_bilan(retenues, exercice)).order_by(retenues.c.ordre_page)
+    )).all()
     return lignes, {
         "total": total or 0,
         "sans_numero": sans_numero or 0,
