@@ -666,7 +666,13 @@ def test_un_membre_d_un_an_est_juge_sur_les_heures_de_son_annee_pas_sur_sigma():
                      heures_bilan={"Hv1": 60, "Hv2": 35, "Hv3": 0})
     r = _releve(membre)
     assert "- Formation (NHV) : 0 h validées sur la dernière année (minimum requis : 20 h)\n" in r.corps
-    assert "95 h" not in r.corps
+    # Les 95 h ne disparaissent pas sans un mot : le relevé dit pourquoi elles ne comptent pas.
+    note = ("Votre inscription au Tableau date de 2025 : seules les heures de 2026 comptent pour vous. "
+            "Les 95 h validées en 2024 et 2025 ne sont pas retenues.")
+    assert f"  2026 : 0 h (moins de 20 h)\n  {note}\n" in r.corps
+    assert note in html_releve(r) and f"_{note}_" in variables_whatsapp(r)["resume"]
+    assert r.formation_detail["origine"] == "inscrit en 2025"
+    assert r.formation_detail["ecartees"] == [{"annee": "2024", "heures": 60.0}, {"annee": "2025", "heures": 35.0}]
     assert r.formation_detail["total"] == 0 and r.avertissements == []
     assert r.motifs[-1].startswith("Formation insuffisante en 2026 : 0 h validées")
 
@@ -773,3 +779,118 @@ def test_les_fiches_d_une_personne_sont_reunies_pour_la_reconnaitre():
     assert qualite(bureau, "EC/16.00573", [], "KINDUELO LUMBU LYVIE", "F") == (None, None)
     # Une unité inconnue (supprimée) revient au Conseil.
     assert releves_module.unite_du_releve(fiches, 99) == 1
+
+
+# ── Mise en règle par la commission ─────────────────────────────────────────
+
+
+def _mis_en_regle(portee, criteres, motif, **extra):
+    delai = extra.pop("delai", None)
+    donnees = {"conclusion": "INSCRIT", "cotisation_etat": "payee", "formation_etat": "insuffisant", "nhv": 6.0}
+    donnees.update(extra)
+    return _membre(
+        deliberation={
+            "id": 7, "conclusion": "INSCRIT", "portee": portee, "criteres": criteres, "motif": motif,
+            "reference_seance": "Séance du 20/11/2026", "delai_regularisation": delai,
+        },
+        **donnees,
+    )
+
+
+def _valeur(releve, debut):
+    return next(valeur for label, valeur in releve.criteres if label.startswith(debut))
+
+
+def test_mise_en_regle_justifiee_ne_laisse_pas_croire_a_un_droit_plein():
+    releve = _releve(_mis_en_regle("justifiee", ["formation"], "Formation justifiée par des pièces probantes"))
+    assert releve.en_regle
+    assert releve.conclusion_libelle == "EN RÈGLE, par décision de la Commission Tableau"
+    assert _valeur(releve, "Formation") == "justifiée auprès de la Commission Tableau"
+    assert releve.formation_detail is None
+    assert releve.motifs == ["Formation justifiée par des pièces probantes (Séance du 20/11/2026)."]
+    assert releve.consigne == ""
+    assert "Décision de la Commission Tableau :" in releve.corps
+    assert any("Relisez-le avant d'envoyer" in a for a in releve.avertissements)
+    assert "Décision de la Commission Tableau" in html_releve(releve)
+    assert "*Décision de la Commission Tableau*" in variables_whatsapp(releve)["motifs"]
+
+
+def test_derogation_liste_ce_qui_reste_a_remplir_avec_le_delai():
+    releve = _releve(_mis_en_regle("derogation", ["formation"], "Cas de force majeure", delai=date(2027, 3, 31)))
+    assert releve.conclusion_libelle == "EN RÈGLE, par dérogation de la Commission Tableau"
+    # La valeur des fichiers reste affichée : la condition n'est pas remplie.
+    assert _valeur(releve, "Formation") != "justifiée auprès de la Commission Tableau"
+    assert releve.motifs[0] == "Cas de force majeure (Séance du 20/11/2026)."
+    assert releve.motifs[1] == "Les conditions suivantes restent à remplir, avant le 31/03/2027 :"
+    assert releve.motifs[2].startswith("Formation")
+    assert "formation" in releve.consigne
+    # La cotisation, en ordre, n'appelle aucune démarche.
+    assert "preuve de paiement" not in releve.consigne
+
+
+def test_un_critere_non_couvert_par_la_decision_reste_a_remplir():
+    # La commission a justifié la cotisation, mais la formation n'est pas remplie non plus.
+    releve = _releve(_mis_en_regle(
+        "justifiee", ["cotisation"], "Cotisation régularisée après la date de situation", cotisation_etat="non_payee",
+    ))
+    assert _valeur(releve, "Cotisation") == "justifiée auprès de la Commission Tableau"
+    assert releve.motifs[1] == "Les conditions suivantes restent à remplir :"
+    assert [m for m in releve.motifs[2:] if m.startswith("Formation")]
+    assert not [m for m in releve.motifs[2:] if m.startswith("Cotisation")]
+
+
+def test_mise_en_regle_d_un_membre_qui_remplit_tout_reste_un_releve_ordinaire():
+    releve = _releve(_mis_en_regle(
+        "justifiee", ["cotisation"], "Erreur dans les données importées", formation_etat="atteint", nhv=130.0,
+    ))
+    assert releve.conclusion_libelle == "EN RÈGLE"
+    assert releve.motifs == []
+    assert releve.avertissements == []
+
+
+def test_la_portee_de_la_mise_en_regle_est_controlee():
+    from app.modules.tableau.deliberations import _valider_portee
+
+    with pytest.raises(HTTPException):
+        _valider_portee("INSCRIT", ["formation"], None, None)
+    with pytest.raises(HTTPException):
+        _valider_portee("INSCRIT", [], "justifiee", None)
+    with pytest.raises(HTTPException):
+        _valider_portee("INSCRIT", ["formation"], "justifiee", date(2099, 1, 1))
+    with pytest.raises(HTTPException):
+        _valider_portee("INSCRIT", [], "derogation", date(2020, 1, 1))
+    assert _valider_portee("INSCRIT", [], "derogation", date(2099, 1, 1)) == ("derogation", date(2099, 1, 1))
+    # Un retrait n'a pas de portée : elle est ignorée.
+    assert _valider_portee("NON INSCRIT", ["formation"], "derogation", date(2099, 1, 1)) == (None, None)
+
+
+def test_mise_en_regle_par_la_tranche_nhv_est_dite_au_membre():
+    """La tranche « En règle » des réglages est une délibération de la commission :
+    le relevé la cite, et la formation reste à compléter."""
+    releve = _releve(_membre(
+        conclusion="INSCRIT", cotisation_etat="payee", formation_etat="insuffisant", nhv=109.0,
+        regle_deliberation={"type": "tranche", "critere": "formation",
+                            "libelle": "NHV 109 h, sous les 120 h requises, dans la tranche 50 h à 119 h"},
+    ))
+    assert releve.conclusion_libelle == "EN RÈGLE, par décision de la Commission Tableau"
+    assert releve.motifs[0] == (
+        "Formation admise par délibération de la Commission Tableau : "
+        "NHV 109 h, sous les 120 h requises, dans la tranche 50 h à 119 h."
+    )
+    assert releve.motifs[1] == "Les conditions suivantes restent à remplir :"
+    assert any(m.startswith("Formation insuffisante") for m in releve.motifs[2:])
+
+
+def test_exemption_d_age_des_reglages_est_dite_au_membre():
+    releve = _releve(_membre(
+        conclusion="INSCRIT", cotisation_etat="payee", formation_etat="insuffisant", nhv=10.0,
+        regle_deliberation={"type": "age", "critere": "formation", "libelle": "Membre de plus de 70 ans (74) : exempté des 120h"},
+    ))
+    assert releve.conclusion_libelle == "EN RÈGLE, par décision de la Commission Tableau"
+    assert _valeur(releve, "Formation") == "exemptée par la Commission Tableau"
+    assert releve.motifs == ["Membre de plus de 70 ans (74) : exempté des 120h."]
+
+
+def test_un_ancien_membre_n_a_pas_d_annee_ecartee():
+    r = _releve(_membre(nhv=95.0, heures_bilan={"Hv1": 45, "Hv2": 0, "Hv3": 50}))
+    assert r.formation_detail["ecartees"] == [] and r.formation_detail["note"] is None

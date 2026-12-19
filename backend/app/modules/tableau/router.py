@@ -810,6 +810,8 @@ async def deliberer_membre(
     criteres: list[str] = Form(default_factory=list),
     reference_seance: str | None = Form(default=None, max_length=200),
     observation: str | None = Form(default=None, max_length=2000),
+    portee: Literal["justifiee", "derogation"] | None = Form(default=None),
+    delai_regularisation: date | None = Form(default=None),
     piece: UploadFile | None = File(default=None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -824,6 +826,7 @@ async def deliberer_membre(
         categorie=membre["categorie"], conclusion=conclusion,
         conclusion_automatique=membre["conclusion_automatique"], criteres=criteres, motif=motif,
         reference_seance=reference_seance, observation=observation, piece=piece,
+        portee=portee, delai_regularisation=delai_regularisation,
     )
     return deliberations_service.deliberation_payload(deliberation, membre["conclusion_automatique"])
 
@@ -987,6 +990,20 @@ class TableauReleveEnvoiIn(BaseModel):
 
 
 @router.get(
+    "/explication",
+    summary="Pourquoi un membre est, ou n'est pas, en règle : critère par critère",
+    dependencies=[Depends(has_any_permission(VIEW_PERMS))],
+)
+async def explication_membre(
+    numero_ordre: str = Query(..., min_length=1, max_length=50),
+    exercice: str | None = Query(default=None, max_length=20),
+    db: AsyncSession = Depends(get_db),
+    tenant_id: int = Depends(get_current_tenant_id),
+) -> dict[str, Any]:
+    return await releves_service.explication(db, tenant_id, exercice, numero_ordre)
+
+
+@router.get(
     "/releves/apercu",
     summary="Relevé de situation d'un membre, tel qu'il partirait",
     dependencies=[Depends(has_permission("tableau.notify"))],
@@ -1071,6 +1088,8 @@ class TableauDeliberationLotIn(TableauSelectionMembresIn):
     criteres: list[str] = Field(default_factory=list)
     reference_seance: str | None = Field(default=None, max_length=200)
     observation: str | None = Field(default=None, max_length=2000)
+    portee: Literal["justifiee", "derogation"] | None = None
+    delai_regularisation: date | None = None
 
 
 @router.post(
@@ -1087,7 +1106,8 @@ async def deliberer_selection(
     return await deliberations_service.deliberer_lot(
         db, user, tenant_id,
         exercice=payload.exercice, conclusion=payload.conclusion, criteres=payload.criteres, motif=payload.motif,
-        reference_seance=payload.reference_seance, observation=payload.observation, **payload.selection(),
+        reference_seance=payload.reference_seance, observation=payload.observation,
+        portee=payload.portee, delai_regularisation=payload.delai_regularisation, **payload.selection(),
     )
 
 

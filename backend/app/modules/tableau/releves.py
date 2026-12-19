@@ -190,7 +190,10 @@ class Releve:
     conformites: list[bool | None] = field(default_factory=list)
     conclusion_libelle: str = ""
     # Sous la conclusion, pourquoi le membre n'est pas en règle : un motif par critère.
+    # Pour une mise en règle par la commission : sa décision, et ce qui reste à remplir.
     motifs: list[str] = field(default_factory=list)
+    # Titre du bloc des motifs, quand ce n'est pas « Motif(s) ».
+    titre_motifs: str = ""
     # Heures validées année par année (bilan Forco), sous la ligne Formation.
     formation_detail: dict[str, Any] | None = None
     # Pour qui envoie, jamais dans le message : une incohérence des données importées.
@@ -270,6 +273,19 @@ def detail_formation(
             "conforme": heures >= par_an if par_an is not None else None,
         })
     somme = sum(verdict_engine._heures_colonne(bilan.get(colonne)) for colonne in colonnes)
+    # Les années du bilan que le palier ne juge pas (nouveau membre, retour) : leurs
+    # heures existent mais ne comptent pas, ce que le membre doit pouvoir lire.
+    ecartees = []
+    for colonne in colonnes:
+        if colonne in palier["colonnes"]:
+            continue
+        heures = verdict_engine._heures_colonne(bilan.get(colonne))
+        recul = len(colonnes) - 1 - colonnes.index(colonne)
+        if heures > 0:
+            ecartees.append({"annee": str(exercice_annee - recul) if exercice_annee else colonne, "heures": heures})
+    retour = reglages.annee_retour(membre.get("numero_ordre"), exercice_annee)
+    inscription = verdict_engine.annee_ordre(membre.get("numero_ordre"))
+    origine = f"de retour en {retour}" if retour is not None else (f"inscrit en {inscription}" if inscription else None)
     nhv = membre.get("nhv")
     # Le total jugé, comme la règle : Σ dès que le palier juge plusieurs années ;
     # une seule année, ses heures à elle, et non le Σ des trois.
@@ -282,7 +298,34 @@ def detail_formation(
         "total_conforme": total >= total_min if total is not None and total_min is not None else None,
         "somme_colonnes": somme,
         "ecart": len(palier["colonnes"]) > 1 and total is not None and abs(total - somme) > 1e-6,
+        "ecartees": ecartees,
+        "origine": origine,
+        "note": _note_annees_ecartees(annees, ecartees, retour, inscription),
     }
+
+
+def _enumerer(elements: list[str]) -> str:
+    return elements[0] if len(elements) == 1 else f"{', '.join(elements[:-1])} et {elements[-1]}"
+
+
+def _note_annees_ecartees(
+    annees: list[dict[str, Any]], ecartees: list[dict[str, Any]], retour: int | None, inscription: int | None,
+) -> str | None:
+    """« Votre inscription au Tableau date de 2025 : seules les heures de 2026 comptent
+    pour vous. Les 95 h validées en 2024 et 2025 ne sont pas retenues. » None quand
+    aucune heure n'est écartée : rien à expliquer."""
+    if not ecartees or not annees:
+        return None
+    depart = f"Votre retour au Tableau date de {retour}" if retour is not None else (
+        f"Votre inscription au Tableau date de {inscription}" if inscription else "Selon votre ancienneté au Tableau"
+    )
+    retenues = [a["annee"] for a in annees]
+    portee = f"les heures de {retenues[0]}" if len(retenues) == 1 else f"les heures de {_enumerer(retenues)}"
+    total = sum(e["heures"] for e in ecartees)
+    return (
+        f"{depart} : seules {portee} comptent pour vous. "
+        f"Les {_heures(total)} h validées en {_enumerer([e['annee'] for e in ecartees])} ne sont pas retenues."
+    )
 
 
 def texte_detail_formation(detail: dict[str, Any]) -> str:
@@ -476,9 +519,9 @@ def _motif_formation(
     return None
 
 
-def motifs_releve(
+def motifs_par_critere(
     membre: dict[str, Any], reglages: verdict_engine.TableauReglages, exercice_annee: int | None = None,
-) -> list[str]:
+) -> list[tuple[str, str]]:
     """Pourquoi le membre n'est pas en règle, dans l'ordre des critères du relevé.
 
     Chaque motif dit ce qui manque, pas seulement ce qui ne va pas : le solde de
@@ -487,7 +530,7 @@ def motifs_releve(
     pour non conforme), dit comme tel. Aucun montant n'est cité.
     """
     categorie = membre.get("categorie")
-    motifs: list[str] = []
+    motifs: list[tuple[str, str]] = []
     for critere in verdict_engine.criteres_requis(categorie, reglages) or []:
         if critere == "cotisation":
             etat = membre.get("cotisation_etat")
@@ -500,23 +543,23 @@ def motifs_releve(
             if penalites:
                 etat = verdict_engine.etat_cotisation(categorie, notes, None, reglages, penalites=False)
             if not etat:
-                motifs.append("Cotisation : aucun paiement n'est enregistré à votre dossier.")
+                motifs.append((critere, "Cotisation : aucun paiement n'est enregistré à votre dossier."))
             elif etat == "payee" and penalites:
-                motifs.append("Pénalités non réglées : la cotisation est payée, mais des pénalités restent dues.")
+                motifs.append((critere, "Pénalités non réglées : la cotisation est payée, mais des pénalités restent dues."))
             elif etat == "partielle":
-                motifs.append(
+                motifs.append((critere,
                     "Cotisation partiellement réglée : le solde reste à régler"
                     + (", ainsi que les pénalités dues." if penalites else ".")
-                )
+                ))
             elif etat != "payee":
-                motifs.append(
+                motifs.append((critere,
                     "Cotisation non réglée : elle reste due"
                     + (", ainsi que les pénalités." if penalites else ".")
-                )
+                ))
         elif critere == "formation":
             motif = _motif_formation(membre, reglages, exercice_annee)
             if motif:
-                motifs.append(motif)
+                motifs.append((critere, motif))
         elif critere == "assurance":
             valeur = membre.get("assurance")
             # Le membre doit être assuré pour l'année du Tableau en préparation
@@ -528,12 +571,12 @@ def motifs_releve(
             else:
                 attestation = "une attestation en cours de validité"
             if valeur is None:
-                motifs.append(
+                motifs.append((critere,
                     f"Assurance : aucune attestation n'est enregistrée au dossier ; "
                     f"{attestation} est à déclarer sur votre espace membre."
-                )
+                ))
             elif not valeur:
-                motifs.append(f"Assurance non valide : {attestation} est à déclarer sur votre espace membre.")
+                motifs.append((critere, f"Assurance non valide : {attestation} est à déclarer sur votre espace membre."))
         elif critere == "chiffre_affaires":
             valeur = membre.get("chiffre_affaires")
             depuis = _date_reglage(reglages._definition(categorie, "ca_declaration_min"))
@@ -543,10 +586,17 @@ def motifs_releve(
             if depuis:
                 a_declarer += f", par une déclaration faite à partir du {depuis}"
             if valeur is None:
-                motifs.append(f"Chiffre d'affaires : aucune déclaration n'est enregistrée au dossier ; {a_declarer}.")
+                motifs.append((critere, f"Chiffre d'affaires : aucune déclaration n'est enregistrée au dossier ; {a_declarer}."))
             elif not valeur:
-                motifs.append(f"Chiffre d'affaires non déclaré : {a_declarer}.")
-    return motifs or [MOTIF_DECISION]
+                motifs.append((critere, f"Chiffre d'affaires non déclaré : {a_declarer}."))
+    return motifs
+
+
+def motifs_releve(
+    membre: dict[str, Any], reglages: verdict_engine.TableauReglages, exercice_annee: int | None = None,
+) -> list[str]:
+    """Les motifs du relevé d'un membre non en règle, dans l'ordre des critères."""
+    return [motif for _, motif in motifs_par_critere(membre, reglages, exercice_annee)] or [MOTIF_DECISION]
 
 
 def consigne_declaration(
@@ -706,8 +756,17 @@ def construire_releve(
             )
     releve.conclusion_libelle = libelle
     releve.en_regle = en_regle
-    deliberation = membre.get("deliberation")
-    if en_regle:
+    deliberation = membre.get("deliberation") or deliberation_par_regle(membre.get("regle_deliberation"))
+    requis = verdict_engine.criteres_requis(categorie, reglages) or []
+    restants: list[str] = []
+    mise_en_regle = (
+        en_regle and deliberation is not None
+        and deliberation.get("conclusion") == verdict_engine.INSCRIT
+        and not all(conforme is True for conforme in releve.conformites)
+    )
+    if mise_en_regle:
+        restants = _mise_en_regle_par_la_commission(releve, membre, deliberation, requis, reglages, exercice_annee)
+    elif en_regle:
         releve.motifs = []
     elif deliberation and deliberation.get("motif"):
         # Retrait décidé par la commission : son motif, et non des critères peut-être remplis.
@@ -720,7 +779,11 @@ def construire_releve(
         critere for critere, (_, _, conforme) in zip(verdict_engine.criteres_requis(categorie, reglages) or [], evalues)
         if conforme is True
     }
-    releve.consigne = "" if en_regle else consigne_declaration(categorie, reglages, societe, en_ordre)
+    if restants:
+        # Mis en règle, mais des conditions restent à remplir : la démarche ne vise qu'elles.
+        releve.consigne = consigne_declaration(categorie, reglages, societe, set(requis) - set(restants))
+    else:
+        releve.consigne = "" if en_regle else consigne_declaration(categorie, reglages, societe, en_ordre)
     releve.politesse = f"Veuillez agréer, {formule}, l'expression de {politesse}."
     organisation = libelle_organisation(organisation)
     releve.organisation = organisation
@@ -728,12 +791,115 @@ def construire_releve(
     releve.corps = composer_corps(releve)
     # Les motifs découlent des critères : ils restent hors de l'empreinte, sans quoi
     # chaque relevé déjà envoyé paraîtrait nouveau et repartirait.
-    lignes = [f"{label} : {valeur}" for label, valeur in criteres]
+    lignes = [f"{label} : {valeur}" for label, valeur in releve.criteres]
+    if mise_en_regle:
+        # La décision change ce que dit le relevé : une nouvelle décision appelle un nouvel envoi.
+        lignes.append(f"Décision : {deliberation.get('id')} {deliberation.get('portee')} {','.join(restants)}")
     releve.empreinte = _empreinte(exercice, numero, verdict, lignes)
     if not releve.emails and not releve.telephone:
         releve.blocage = "sans_contact"
         releve.raison = "Ni e-mail ni téléphone au dossier : complétez la fiche du membre."
     return releve
+
+
+#: Ce que la commission a justifié, à la place de la valeur des fichiers.
+JUSTIFIE = {
+    "cotisation": "justifiée auprès de la Commission Tableau",
+    "formation": "justifiée auprès de la Commission Tableau",
+    "assurance": "justifiée auprès de la Commission Tableau",
+    "chiffre_affaires": "justifié auprès de la Commission Tableau",
+}
+
+
+def deliberation_par_regle(regle: dict[str, Any] | None) -> dict[str, Any] | None:
+    """La règle de délibération des réglages (tranche NHV, âge), lue comme une
+    décision de la commission : c'est elle qui l'a arrêtée pour tous les membres
+    dans le cas. Tranche : la formation reste à compléter ; âge : exemptée."""
+    if not regle or not regle.get("critere"):
+        return None
+    libelle = (regle.get("libelle") or "").strip().rstrip(".")
+    if regle.get("type") == "age":
+        return {
+            "id": "regle-age", "conclusion": verdict_engine.INSCRIT, "portee": "justifiee",
+            "criteres": [regle["critere"]], "motif": libelle,
+            "texte_justifie": "exemptée par la Commission Tableau",
+        }
+    return {
+        "id": f"regle-{regle.get('type')}", "conclusion": verdict_engine.INSCRIT, "portee": None,
+        "criteres": [regle["critere"]],
+        "motif": f"Formation admise par délibération de la Commission Tableau : {libelle}" if libelle else "",
+    }
+
+
+def _en_date(valeur: Any) -> date | None:
+    if isinstance(valeur, datetime):
+        return valeur.date()
+    if isinstance(valeur, date):
+        return valeur
+    if isinstance(valeur, str):
+        try:
+            return date.fromisoformat(valeur[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _mise_en_regle_par_la_commission(
+    releve: Releve,
+    membre: dict[str, Any],
+    deliberation: dict[str, Any],
+    requis: list[str],
+    reglages: verdict_engine.TableauReglages,
+    exercice_annee: int | None,
+) -> list[str]:
+    """Un membre que la commission met en règle sans qu'il remplisse toutes les conditions.
+
+    Le relevé ne le laisse pas se croire en règle de plein droit : la conclusion
+    nomme la décision, le motif et la séance suivent. Un critère que la
+    commission tient pour justifié (portée « justifiee ») s'affiche comme tel ;
+    tous les autres critères non remplis, en dérogation comme hors du champ de
+    la décision, sont listés comme restant à remplir, avec le délai s'il y en a
+    un. Renvoie ces critères restants.
+    """
+    portee = deliberation.get("portee")
+    justifies = set(deliberation.get("criteres") or []) if portee == "justifiee" else set()
+    conformites = dict(zip(requis, releve.conformites))
+    restants = [c for c in requis if conformites.get(c) is not True and c not in justifies]
+    for index, critere in enumerate(requis):
+        if critere in justifies and conformites.get(critere) is not True:
+            label, _ = releve.criteres[index]
+            releve.criteres[index] = (label, deliberation.get("texte_justifie") or JUSTIFIE[critere])
+            releve.conformites[index] = True
+            if critere == "formation":
+                # Les heures des fichiers contrediraient la justification.
+                releve.formation_detail = None
+                releve.avertissements = [a for a in releve.avertissements if not a.startswith("Bilan Forco")]
+
+    releve.conclusion_libelle = (
+        f"{CONCLUSIONS_ENVOYABLES[verdict_engine.INSCRIT]}, "
+        + ("par dérogation de la Commission Tableau" if portee == "derogation" else "par décision de la Commission Tableau")
+    )
+    releve.titre_motifs = "Décision de la Commission Tableau"
+    motif = (deliberation.get("motif") or "").strip().rstrip(".")
+    seance = (deliberation.get("reference_seance") or "").strip()
+    lignes = [f"{motif}{f' ({seance})' if seance else ''}." if motif else "Décision de la commission."]
+    if restants:
+        delai = _en_date(deliberation.get("delai_regularisation"))
+        echeance = f", avant le {delai.strftime('%d/%m/%Y')}" if delai else ""
+        lignes.append(f"Les conditions suivantes restent à remplir{echeance} :")
+        lignes += [m for critere, m in motifs_par_critere(membre, reglages, exercice_annee) if critere in restants]
+    releve.motifs = lignes
+    releve.avertissements.append(
+        "En règle par décision de la Commission Tableau, sans remplir toutes les conditions des fichiers : "
+        "le relevé cite la décision"
+        + (" et les conditions qui restent à remplir" if restants else "")
+        + ". Relisez-le avant d'envoyer."
+    )
+    return restants
+
+
+def _titre_motifs(releve: Releve) -> str:
+    return releve.titre_motifs or titre_motifs(releve.motifs)
 
 
 def composer_corps(releve: Releve) -> str:
@@ -747,9 +913,11 @@ def composer_corps(releve: Releve) -> str:
         corps.append(f"- {label} : {valeur}")
         if label == LIBELLE_FORMATION and releve.formation_detail:
             corps.append(f"  {texte_detail_formation(releve.formation_detail)}")
+            if releve.formation_detail.get("note"):
+                corps.append(f"  {releve.formation_detail['note']}")
     corps += ["", f"Conclusion : {releve.conclusion_libelle}"]
     if releve.motifs:
-        corps += [f"{titre_motifs(releve.motifs)} :", *(f"- {motif}" for motif in releve.motifs)]
+        corps += [f"{_titre_motifs(releve)} :", *(f"- {motif}" for motif in releve.motifs)]
     corps += [""]
     if releve.consigne:
         corps += [releve.consigne, ESPACE_MEMBRE_URL, ""]
@@ -796,7 +964,7 @@ def html_releve(releve: Releve) -> str:
         libelle_formation=LIBELLE_FORMATION,
         conclusion=releve.conclusion_libelle,
         motifs=releve.motifs,
-        titre_motifs=titre_motifs(releve.motifs),
+        titre_motifs=_titre_motifs(releve),
         apercu_boite=f"Conclusion : {releve.conclusion_libelle} – {releve.reference}",
         en_regle=releve.en_regle,
         consigne=releve.consigne,
@@ -826,12 +994,14 @@ def variables_whatsapp(releve: Releve) -> dict[str, str]:
             f"▸ {_libelle_whatsapp(label)} : {valeur}\n"
             + (f"   {texte_detail_formation(releve.formation_detail)}\n"
                if label == LIBELLE_FORMATION and releve.formation_detail else "")
+            + (f"   _{releve.formation_detail['note']}_\n"
+               if label == LIBELLE_FORMATION and releve.formation_detail and releve.formation_detail.get("note") else "")
             for label, valeur in releve.criteres
         ).rstrip("\n"),
         "conclusion": releve.conclusion_libelle,
         # Titre sans deux-points : le rendu retire une ligne « Étiquette : » seule.
         "motifs": (
-            f"*{titre_motifs(releve.motifs)}*\n" + "\n".join(f"▸ {motif}" for motif in releve.motifs)
+            f"*{_titre_motifs(releve)}*\n" + "\n".join(f"▸ {motif}" for motif in releve.motifs)
             if releve.motifs else ""
         ),
         "consigne": f"{releve.consigne}\n{ESPACE_MEMBRE_URL}" if releve.consigne else "",
@@ -859,6 +1029,8 @@ def _membre_depuis_dossier(dossier: TableauDossier) -> dict[str, Any]:
         "conclusion": dossier.conclusion,
         "sortie": dossier.sortie,
         "deliberation": getattr(dossier, "deliberation", None),
+        "regle_deliberation": getattr(dossier, "regle_deliberation", None),
+        "conclusion_motif": dossier.conclusion_motif,
         "cotisation_etat": etat,
         "cotisation_notes": notes,
         "nhv": float(dossier.heures_forco) if dossier.heures_forco is not None else None,
@@ -877,7 +1049,7 @@ def _membre_depuis_ligne(ligne: dict[str, Any]) -> dict[str, Any]:
         **{k: ligne.get(k) for k in (
             "numero_ordre", "nom", "sexe", "email", "telephone", "categorie", "conclusion", "sortie",
             "nhv", "formation_etat", "chiffre_affaires", "raison_sociale", "associe_gerant", "date_situation",
-            "deliberation", "heures_bilan",
+            "deliberation", "regle_deliberation", "heures_bilan", "conclusion_motif",
         )},
         "prenom": None,
         "cotisation_etat": notes.get("etat") if notes else None,
@@ -1069,6 +1241,13 @@ def _membres_de_la_base(base: dict[str, Any]) -> list[dict[str, Any]]:
 
 async def charger_releve(db: AsyncSession, organisation_id: int, exercice: str | None, numero_ordre: str) -> tuple[Releve, str]:
     """Le relevé d'un membre, d'après la Base du Tableau. Renvoie aussi l'exercice retenu."""
+    membre, ctx = await _membre_et_contexte(db, organisation_id, exercice, numero_ordre)
+    return _releve_de(membre, ctx), ctx.exercice
+
+
+async def _membre_et_contexte(
+    db: AsyncSession, organisation_id: int, exercice: str | None, numero_ordre: str,
+) -> tuple[dict[str, Any], Contexte]:
     numero = _norm_numero_ordre(numero_ordre)
     if not numero:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="N° d'ordre manquant.")
@@ -1077,7 +1256,58 @@ async def charger_releve(db: AsyncSession, organisation_id: int, exercice: str |
     membre = next((m for m in _membres_de_la_base(base) if m["numero_ordre"] == numero), None)
     if membre is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Membre introuvable dans la Base du Tableau.")
-    return _releve_de(membre, await _contexte(db, organisation_id, exercice)), exercice
+    return membre, await _contexte(db, organisation_id, exercice)
+
+
+#: Ce que veut dire le mode d'un critère pour la catégorie, en clair.
+LIBELLES_MODE = {
+    verdict_engine.BLOQUANT: "exigé : un défaut rend non en règle",
+    verdict_engine.A_DELIBERER_MODE: "exigé : un défaut renvoie à la délibération",
+}
+
+
+async def explication(db: AsyncSession, organisation_id: int, exercice: str | None, numero_ordre: str) -> dict[str, Any]:
+    """Pourquoi un membre est (ou n'est pas) en règle, critère par critère.
+
+    Calculée avec le relevé, et non à côté : la fenêtre « Pourquoi ? », la Base
+    et le message envoyé disent la même chose. Rien n'est envoyé.
+    """
+    membre, ctx = await _membre_et_contexte(db, organisation_id, exercice, numero_ordre)
+    releve = _releve_de(membre, ctx)
+    categorie = membre.get("categorie")
+    regles = verdict_engine.regles_categorie(categorie, ctx.reglages) or {}
+    requis = verdict_engine.criteres_requis(categorie, ctx.reglages) or []
+    criteres = [
+        {
+            "critere": critere,
+            "libelle": label,
+            "valeur": valeur,
+            "conforme": conforme,
+            "exigence": LIBELLES_MODE.get(regles.get(critere, ""), ""),
+        }
+        for critere, (label, valeur), conforme in zip(requis, releve.criteres, releve.conformites)
+    ]
+    sortie = membre.get("sortie")
+    return {
+        "exercice": ctx.exercice,
+        "numero_ordre": releve.numero_ordre,
+        "nom": releve.nom,
+        "categorie": categorie,
+        "conclusion": membre.get("conclusion"),
+        "conclusion_libelle": sortie["libelle"] if sortie else releve.conclusion_libelle,
+        "en_regle": releve.en_regle,
+        # Le motif du calcul, avec les réglages qui ont joué (tranche, âge, palier).
+        "motif_calcul": membre.get("conclusion_motif"),
+        "criteres": criteres,
+        "formation_detail": releve.formation_detail,
+        "titre_motifs": _titre_motifs(releve) if releve.motifs else "",
+        "motifs": releve.motifs,
+        "consigne": releve.consigne,
+        "deliberation": membre.get("deliberation"),
+        "regle_deliberation": membre.get("regle_deliberation"),
+        "sortie": sortie,
+        "avertissements": releve.avertissements,
+    }
 
 
 #: Filtres de la Base repris pour une sélection « tous les membres du filtre » :

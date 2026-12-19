@@ -86,6 +86,9 @@ class TableauDeliberationOut(BaseModel):
     #: Les données ont changé depuis et le calcul conclurait autrement : à revoir.
     diverge: bool = False
     criteres: list[str] = Field(default_factory=list)
+    #: Mise en règle : « justifiee » (critères remplis hors fichiers) ou « derogation » (à remplir).
+    portee: Literal["justifiee", "derogation"] | None = None
+    delai_regularisation: date | None = None
     motif: str
     libelle: str
     reference_seance: str | None = None
@@ -155,6 +158,9 @@ class TableauDossierOut(BaseModel):
     # Sortie du Tableau qui vaut pour l'exercice : le membre n'est alors plus jugé.
     sortie: TableauSortieOut | None = None
     deliberation: TableauDeliberationOut | None = None
+    # Mise en règle par une règle des réglages (tranche NHV, âge), sans décision de la commission :
+    # {"type", "critere", "libelle"}.
+    regle_deliberation: dict[str, Any] | None = None
     statut_actif: TableauStatutActifOut | None = None
 
     model_config = {"from_attributes": True}
@@ -416,7 +422,12 @@ class TableauMembreACompleterOut(BaseModel):
     signalements: list[str] = Field(default_factory=list)
     sortie: TableauSortieOut | None = None
     deliberation: TableauDeliberationOut | None = None
+    # Mise en règle par une règle des réglages (tranche NHV, âge), sans décision de la commission :
+    # {"type", "critere", "libelle"}.
+    regle_deliberation: dict[str, Any] | None = None
     statut_actif: TableauStatutActifOut | None = None
+    # Heures retenues par la règle, année par année, années écartées (voir `releves.detail_formation`).
+    formation_detail: dict[str, Any] | None = None
     #: Champ → correction à la main en vigueur (voir `corrections.payload_corrections`).
     corrections: dict[str, TableauCorrectionChampOut] = Field(default_factory=dict)
 

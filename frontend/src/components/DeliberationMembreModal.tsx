@@ -6,6 +6,7 @@ import {
   revoquerDeliberation,
   type ConclusionTableau,
   type CritereTableau,
+  type PorteeMiseEnRegle,
   type TableauSituationDeliberation,
 } from '../api/tableau'
 import { buildUploadUrl, openUploadUrl } from '../utils/uploads'
@@ -41,6 +42,47 @@ export const puce: React.CSSProperties = {
   cursor: 'pointer', fontSize: '12px', fontWeight: 400,
 }
 
+/** Aujourd'hui, AAAA-MM-JJ : le délai d'une dérogation ne peut pas être déjà passé. */
+const aujourdhui = () => new Date().toISOString().slice(0, 10)
+
+/**
+ * Portée d'une mise en règle. Le relevé envoyé au membre en dépend : condition
+ * justifiée (affichée comme telle, rien à faire), ou dérogation (la condition
+ * reste à remplir, le relevé la liste avec le délai). Sans ce choix, le membre
+ * se croyait en règle de plein droit.
+ */
+export function PorteeMiseEnRegleChamps({
+  portee,
+  onPortee,
+  delai,
+  onDelai,
+}: {
+  portee: PorteeMiseEnRegle | ''
+  onPortee: (valeur: PorteeMiseEnRegle) => void
+  delai: string
+  onDelai: (valeur: string) => void
+}) {
+  const option = (valeur: PorteeMiseEnRegle, titre: string, aide: string) => (
+    <label style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '13px', fontWeight: 400 }}>
+      <input type="radio" name="portee-mise-en-regle" checked={portee === valeur} onChange={() => onPortee(valeur)} style={{ marginTop: '3px' }} />
+      <span><strong>{titre}</strong> <span style={{ color: '#6b7280' }}>{aide}</span></span>
+    </label>
+  )
+  return (
+    <fieldset style={{ gridColumn: '1 / -1', border: 'none', padding: 0, margin: 0, display: 'grid', gap: '6px' }}>
+      <legend style={{ fontSize: '12px', fontWeight: 600, marginBottom: '5px' }}>Portée de la mise en règle</legend>
+      {option('justifiee', 'Condition justifiée', ": le membre l'a remplie, les fichiers ne le montrent pas encore (pièces reçues, régularisation, erreur de données). Le relevé l'affiche « justifiée auprès de la Commission Tableau ».")}
+      {option('derogation', 'Dérogation', ': la condition reste à remplir, la commission maintient le membre au Tableau. Le relevé le dit, et liste ce qui reste à remplir.')}
+      {portee === 'derogation' && (
+        <label style={{ ...champ, maxWidth: '260px', marginLeft: '24px' }}>
+          À régulariser avant le (facultatif)
+          <input type="date" value={delai} min={aujourdhui()} onChange={event => onDelai(event.target.value)} style={saisie} />
+        </label>
+      )}
+    </fieldset>
+  )
+}
+
 const libelle = (conclusion: string | null | undefined) =>
   (conclusion && LIBELLES_DECISION[conclusion as ConclusionTableau]) || conclusion || 'Sans conclusion'
 
@@ -69,6 +111,8 @@ export default function DeliberationMembreModal({
   const [decision, setDecision] = useState<ConclusionTableau | ''>('')
   const [motif, setMotif] = useState('')
   const [criteresCoches, setCriteresCoches] = useState<string[]>([])
+  const [portee, setPortee] = useState<PorteeMiseEnRegle | ''>('')
+  const [delai, setDelai] = useState('')
   const [reference, setReference] = useState('')
   const [observation, setObservation] = useState('')
   const [piece, setPiece] = useState<File | null>(null)
@@ -101,6 +145,8 @@ export default function DeliberationMembreModal({
     if (!membre.numero_ordre) return "Ce membre n'a pas de N° d'ordre : corrigez-le d'abord."
     if (!situation) return null
     if (!decision) return 'Choisissez la décision.'
+    if (miseEnRegle && !portee) return 'Précisez la portée de la mise en règle.'
+    if (miseEnRegle && portee === 'justifiee' && !criteresCoches.length) return 'Cochez le ou les critères justifiés.'
     if (!motif.trim()) return 'Indiquez le motif.'
     return null
   })()
@@ -119,6 +165,7 @@ export default function DeliberationMembreModal({
         conclusion: decision,
         motif,
         criteres: criteresCoches,
+        ...(miseEnRegle && portee ? { portee, delai_regularisation: portee === 'derogation' && delai ? delai : undefined } : {}),
         reference_seance: reference,
         observation,
         piece,
@@ -223,6 +270,8 @@ export default function DeliberationMembreModal({
               <input value={reference} onChange={event => setReference(event.target.value)} maxLength={200} placeholder="Séance du 20/11/2026, délibération n°…" style={saisie} />
             </label>
 
+            {miseEnRegle && <PorteeMiseEnRegleChamps portee={portee} onPortee={setPortee} delai={delai} onDelai={setDelai} />}
+
             <div style={{ ...champ, gridColumn: '1 / -1' }}>
               Motif
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
@@ -246,7 +295,9 @@ export default function DeliberationMembreModal({
             {criteres.length > 0 && (
               <fieldset style={{ gridColumn: '1 / -1', border: 'none', padding: 0, margin: 0, display: 'grid', gap: '6px' }}>
                 <legend style={{ fontSize: '12px', fontWeight: 600, marginBottom: '5px' }}>
-                  {miseEnRegle ? 'Critères levés par la décision (facultatif)' : 'Critères retenus contre le membre (facultatif)'}
+                  {!miseEnRegle
+                    ? 'Critères retenus contre le membre (facultatif)'
+                    : portee === 'justifiee' ? 'Critères justifiés (au moins un)' : 'Critères concernés par la dérogation (facultatif)'}
                 </legend>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
                   {criteres.map(critere => (

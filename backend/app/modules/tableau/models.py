@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, text
@@ -654,6 +654,10 @@ class TableauDeliberation(Base):
             "conclusion IN ('INSCRIT', 'NON INSCRIT', 'À DÉLIBÉRER')",
             name="ck_tableau_deliberation_conclusion",
         ),
+        CheckConstraint(
+            "portee IS NULL OR portee IN ('justifiee', 'derogation')",
+            name="ck_tableau_deliberation_portee",
+        ),
         Index("ix_tableau_deliberations_membre", "organisation_id", "exercice", "numero_ordre"),
         Index(
             "uq_tableau_deliberation_en_vigueur", "organisation_id", "exercice", "numero_ordre",
@@ -673,6 +677,12 @@ class TableauDeliberation(Base):
     conclusion_automatique: Mapped[str | None] = mapped_column(String(30), nullable=True)
     #: Critères levés (mise en règle) ou retenus (retrait) : cotisation, formation, assurance, chiffre_affaires.
     criteres: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    #: Mise en règle seulement. « justifiee » : les critères levés sont remplis,
+    #: justifiés hors des fichiers ; « derogation » : ils restent à remplir, la
+    #: commission maintient le membre au Tableau.
+    portee: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    #: Dérogation : la date avant laquelle régulariser, citée dans le relevé.
+    delai_regularisation: Mapped[date | None] = mapped_column(Date, nullable=True)
     motif: Mapped[str] = mapped_column(Text, nullable=False)
     reference_seance: Mapped[str | None] = mapped_column(String(200), nullable=True)
     observation: Mapped[str | None] = mapped_column(Text, nullable=True)

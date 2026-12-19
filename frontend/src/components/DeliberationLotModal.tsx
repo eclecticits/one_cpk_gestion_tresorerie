@@ -4,11 +4,12 @@ import {
   delibererSelection,
   getMotifsDeliberation,
   type ConclusionTableau,
+  type PorteeMiseEnRegle,
   type CritereTableau,
   type DeliberationLotSaisie,
   type TableauDeliberationLot,
 } from '../api/tableau'
-import { LIBELLES_CRITERE, LIBELLES_DECISION, bouton, champ, puce, saisie } from './DeliberationMembreModal'
+import { LIBELLES_CRITERE, LIBELLES_DECISION, PorteeMiseEnRegleChamps, bouton, champ, puce, saisie } from './DeliberationMembreModal'
 
 /**
  * Délibération groupée : la même décision, le même motif et la même séance pour
@@ -40,6 +41,8 @@ export default function DeliberationLotModal({
   const [motifs, setMotifs] = useState<{ mise_en_regle: string[]; retrait: string[] } | null>(null)
   const [motif, setMotif] = useState('')
   const [criteresCoches, setCriteresCoches] = useState<string[]>([])
+  const [portee, setPortee] = useState<PorteeMiseEnRegle | ''>('')
+  const [delai, setDelai] = useState('')
   const [reference, setReference] = useState('')
   const [observation, setObservation] = useState('')
   const [confirme, setConfirme] = useState(false)
@@ -56,7 +59,12 @@ export default function DeliberationLotModal({
   }, [categorieMotifs])
 
   const suggestions = motifs ? (decision === 'INSCRIT' ? motifs.mise_en_regle : motifs.retrait) : []
-  const manque = !motif.trim() ? 'Indiquez le motif.' : !confirme ? 'Cochez la confirmation.' : null
+  const miseEnRegle = decision === 'INSCRIT'
+  const manque = miseEnRegle && !portee
+    ? 'Précisez la portée de la mise en règle.'
+    : miseEnRegle && portee === 'justifiee' && !criteresCoches.length
+      ? 'Cochez le ou les critères justifiés.'
+      : !motif.trim() ? 'Indiquez le motif.' : !confirme ? 'Cochez la confirmation.' : null
 
   const basculerCritere = (critere: string) =>
     setCriteresCoches(actuels => actuels.includes(critere) ? actuels.filter(c => c !== critere) : [...actuels, critere])
@@ -71,6 +79,7 @@ export default function DeliberationLotModal({
         conclusion: decision,
         motif,
         criteres: criteresCoches,
+        ...(miseEnRegle && portee ? { portee, delai_regularisation: portee === 'derogation' && delai ? delai : undefined } : {}),
         reference_seance: reference || undefined,
         observation: observation || undefined,
       }))
@@ -135,6 +144,8 @@ export default function DeliberationLotModal({
                 <input value={reference} onChange={event => setReference(event.target.value)} maxLength={200} placeholder="Séance du 24/11/2026, délibération n°…" style={saisie} />
               </label>
 
+              {miseEnRegle && <PorteeMiseEnRegleChamps portee={portee} onPortee={setPortee} delai={delai} onDelai={setDelai} />}
+
               <div style={{ ...champ, gridColumn: '1 / -1' }}>
                 Motif
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
@@ -158,7 +169,9 @@ export default function DeliberationLotModal({
               {criteres.length > 0 && (
                 <fieldset style={{ gridColumn: '1 / -1', border: 'none', padding: 0, margin: 0 }}>
                   <legend style={{ fontSize: '12px', fontWeight: 600, marginBottom: '5px' }}>
-                    {decision === 'INSCRIT' ? 'Critères levés par la décision (facultatif)' : 'Critères retenus (facultatif)'}
+                    {!miseEnRegle
+                      ? 'Critères retenus (facultatif)'
+                      : portee === 'justifiee' ? 'Critères justifiés (au moins un)' : 'Critères concernés par la dérogation (facultatif)'}
                   </legend>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
                     {criteres.map(critere => (

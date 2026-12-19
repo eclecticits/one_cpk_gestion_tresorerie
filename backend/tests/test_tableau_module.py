@@ -2496,6 +2496,8 @@ def test_la_tranche_de_formation_renvoie_au_conseil_par_defaut():
 def test_la_conclusion_de_la_tranche_est_au_choix():
     deliberee = V.evaluer(_ec("EC Salarié", heures_forco=96), 2026, _tranche("inscrit"))
     assert deliberee["conclusion"] == V.INSCRIT and deliberee["motif"].startswith("Délibéré en règle")
+    # La Base le signale dans la colonne NHV : une règle des réglages, et non le calcul seul.
+    assert deliberee["regle"]["type"] == "tranche" and deliberee["regle"]["critere"] == "formation"
     assert V.evaluer(_ec("EC Salarié", heures_forco=96), 2026, _tranche("non_inscrit"))["conclusion"] == V.NON_INSCRIT
     # « Ne rien changer » : le « sinon » décide, ici À délibérer.
     reglages = _tranche("aucune")

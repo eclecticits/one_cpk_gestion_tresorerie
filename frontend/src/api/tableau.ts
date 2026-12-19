@@ -195,6 +195,9 @@ export interface TableauDeliberation {
   /** Les données ont changé depuis, et le calcul conclurait autrement : à revoir. */
   diverge: boolean
   criteres: string[]
+  /** Mise en règle : critères justifiés hors fichiers, ou dérogation (ils restent à remplir). */
+  portee?: PorteeMiseEnRegle | null
+  delai_regularisation?: string | null
   motif: string
   libelle: string
   reference_seance: string | null
@@ -281,6 +284,8 @@ export interface TableauDossier {
   assurance_valide?: boolean | null
   sortie?: TableauSortie | null
   deliberation?: TableauDeliberation | null
+  /** Mis en règle par une règle des réglages (tranche NHV, âge), sans décision de la commission. */
+  regle_deliberation?: { type: 'tranche' | 'age'; critere: CritereTableau; libelle: string } | null
   statut_actif?: TableauStatutActif | null
 }
 
@@ -486,7 +491,11 @@ export interface TableauMembreACompleter {
   signalements: string[]
   sortie?: TableauSortie | null
   deliberation?: TableauDeliberation | null
+  /** Mis en règle par une règle des réglages (tranche NHV, âge), sans décision de la commission. */
+  regle_deliberation?: { type: 'tranche' | 'age'; critere: CritereTableau; libelle: string } | null
   statut_actif?: TableauStatutActif | null
+  /** Heures que la règle retient, année par année ; années du bilan écartées (nouveau membre, retour). */
+  formation_detail?: TableauFormationDetail | null
   /** Champ → correction à la main en vigueur. */
   corrections?: Record<string, TableauCorrectionChamp>
 }
@@ -612,12 +621,61 @@ export const getDeliberationMembre = (numeroOrdre: string, exercice?: string) =>
   return apiRequest<TableauSituationDeliberation>('GET', `${BASE}/deliberations?${qs}`)
 }
 
+export interface TableauFormationDetail {
+  annees: Array<{ annee: string; heures: number; minimum: number | null; conforme: boolean | null }>
+  /** Heures retenues par la règle (Σ quand le palier juge plusieurs années). */
+  total: number | null
+  total_min: number | null
+  total_conforme: boolean | null
+  somme_colonnes: number
+  ecart: boolean
+  /** Années du bilan que le palier ne juge pas, avec leurs heures. */
+  ecartees: Array<{ annee: string; heures: number }>
+  /** « inscrit en 2025 », « de retour en 2024 ». */
+  origine: string | null
+  /** La phrase du relevé qui explique les années écartées. */
+  note: string | null
+}
+
+export interface TableauExplication {
+  exercice: string
+  numero_ordre: string
+  nom: string
+  categorie: string | null
+  conclusion: string | null
+  conclusion_libelle: string
+  en_regle: boolean
+  motif_calcul: string | null
+  criteres: Array<{ critere: CritereTableau; libelle: string; valeur: string; conforme: boolean | null; exigence: string }>
+  formation_detail: TableauFormationDetail | null
+  titre_motifs: string
+  motifs: string[]
+  consigne: string
+  deliberation: TableauDeliberation | null
+  regle_deliberation: TableauDossier['regle_deliberation']
+  sortie: TableauSortie | null
+  avertissements: string[]
+}
+
+/** Pourquoi un membre est, ou n'est pas, en règle : calculé avec le relevé, rien n'est envoyé. */
+export const getExplicationMembre = (numeroOrdre: string, exercice?: string) => {
+  const qs = new URLSearchParams({ numero_ordre: numeroOrdre })
+  if (exercice) qs.set('exercice', exercice)
+  return apiRequest<TableauExplication>('GET', `${BASE}/explication?${qs}`)
+}
+
+/** justifiee : la condition est remplie, justifiée hors des fichiers ; derogation : elle reste à remplir. */
+export type PorteeMiseEnRegle = 'justifiee' | 'derogation'
+
 export interface DeliberationSaisie {
   numero_ordre: string
   exercice?: string
   conclusion: ConclusionTableau
   motif: string
   criteres: string[]
+  portee?: PorteeMiseEnRegle
+  /** AAAA-MM-JJ, dérogation seulement. */
+  delai_regularisation?: string
   reference_seance?: string
   observation?: string
   piece?: File | null
@@ -643,6 +701,8 @@ export interface DeliberationLotSaisie {
   conclusion: ConclusionTableau
   motif: string
   criteres: string[]
+  portee?: PorteeMiseEnRegle
+  delai_regularisation?: string
   reference_seance?: string
   observation?: string
 }

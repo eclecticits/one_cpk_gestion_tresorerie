@@ -849,10 +849,13 @@ def evaluer(dossier: dict[str, Any], exercice_annee: int | None = None,
             insuffisante += f", de retour au Tableau en {retour}"
         if depasse_age and reglages.age_action != "aucune":
             if reglages.age_action == "inscrit":
+                motif = f"Membre de plus de {reglages.age_seuil} ans ({age}) : exempté des {seuil_h}h"
                 return {
                     "conclusion": reglages.age_conclusion_label,
-                    "motif": f"Membre de plus de {reglages.age_seuil} ans ({age}) : exempté des {seuil_h}h",
+                    "motif": motif,
                     "exemptions": exemptions + [f"âge > {reglages.age_seuil} ans"],
+                    # Une règle des réglages, et non le calcul seul, met le membre en règle.
+                    "regle": {"type": "age", "critere": "formation", "libelle": motif},
                 }
             return {
                 "conclusion": A_DELIBERER,
@@ -887,5 +890,9 @@ def evaluer(dossier: dict[str, Any], exercice_annee: int | None = None,
 
     # 4) Tous les critères satisfaits, la formation éventuellement par la tranche
     if formation_deliberee:
-        return {"conclusion": INSCRIT, "motif": f"Délibéré en règle : {formation_deliberee}", "exemptions": exemptions}
+        return {
+            "conclusion": INSCRIT, "motif": f"Délibéré en règle : {formation_deliberee}", "exemptions": exemptions,
+            # La tranche réglée « En règle » admet une formation insuffisante : à dire au membre.
+            "regle": {"type": "tranche", "critere": "formation", "libelle": formation_deliberee},
+        }
     return {"conclusion": INSCRIT, "motif": "Tous les critères sont satisfaits", "exemptions": exemptions}

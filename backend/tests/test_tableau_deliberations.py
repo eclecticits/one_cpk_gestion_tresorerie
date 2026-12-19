@@ -50,7 +50,9 @@ async def _deliberer(db, user, conclusion=verdict_engine.INSCRIT, motif="Cotisat
         exercice=membre["exercice"], numero_ordre=membre["numero_ordre"], nom=membre["nom"],
         categorie=membre["categorie"], conclusion=conclusion,
         conclusion_automatique=membre["conclusion_automatique"],
-        criteres=extra.pop("criteres", ["cotisation"]), motif=motif, **extra,
+        criteres=extra.pop("criteres", ["cotisation"]), motif=motif,
+        # Une mise en règle dit sa portée ; par défaut, la cotisation est justifiée.
+        portee=extra.pop("portee", "justifiee" if conclusion == verdict_engine.INSCRIT else None), **extra,
     )
 
 
@@ -157,7 +159,7 @@ async def test_le_lot_delibere_chacun_et_nomme_ceux_qu_il_ecarte(db_session, adm
         db_session, admin_isole, admin_isole.organisation_id,
         exercice="2026", numeros=[NUMERO, "EC/16.99902", "EC/16.99999"], filtres=None,
         conclusion=verdict_engine.INSCRIT, criteres=[], motif="Cas de force majeure",
-        reference_seance="Séance du 24/11/2026",
+        reference_seance="Séance du 24/11/2026", portee="derogation",
     )
     assert [m["numero_ordre"] for m in resultat["deliberes"]] == ["EC/16.99902"]
     assert [(m["numero_ordre"], m["raison"]) for m in resultat["ecartes"]] == [(NUMERO, "Déjà délibéré dans ce sens")]
@@ -180,3 +182,29 @@ async def test_le_lot_suit_le_filtre_de_la_base(db_session, admin_isole):
             exercice="2026", numeros=[NUMERO], filtres=None,
             conclusion=verdict_engine.INSCRIT, criteres=[], motif=" ",
         )
+
+
+async def test_la_portee_et_le_delai_de_la_mise_en_regle_suivent_jusqu_a_la_base(db_session, admin_isole):
+    await _membres(db_session, admin_isole)
+    with pytest.raises(HTTPException):
+        await _deliberer(db_session, admin_isole, portee=None)
+    await _deliberer(
+        db_session, admin_isole, motif="Cas de force majeure", criteres=["formation"],
+        portee="derogation", delai_regularisation=date(2099, 3, 31),
+    )
+    deliberation = (await _membre(db_session, admin_isole))["deliberation"]
+    assert (deliberation["portee"], deliberation["delai_regularisation"]) == ("derogation", date(2099, 3, 31))
+
+
+async def test_l_explication_d_un_membre_suit_le_releve_et_cite_la_decision(db_session, admin_isole):
+    from app.modules.tableau import releves
+
+    await _membres(db_session, admin_isole)
+    await _deliberer(db_session, admin_isole, motif="Cas de force majeure", criteres=["cotisation"], portee="derogation")
+    explication = await releves.explication(db_session, admin_isole.organisation_id, "2026", NUMERO)
+    releve, _ = await releves.charger_releve(db_session, admin_isole.organisation_id, "2026", NUMERO)
+    assert explication["conclusion"] == verdict_engine.INSCRIT
+    assert explication["conclusion_libelle"] == releve.conclusion_libelle == "EN RÈGLE, par dérogation de la Commission Tableau"
+    assert [c["critere"] for c in explication["criteres"]] == verdict_engine.criteres_requis("EC Salarié")
+    assert explication["motifs"] == releve.motifs and explication["deliberation"]["portee"] == "derogation"
+    assert all(c["exigence"] for c in explication["criteres"])

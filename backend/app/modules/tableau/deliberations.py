@@ -16,7 +16,7 @@ la délibération dans l'historique.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException, UploadFile, status
@@ -32,6 +32,10 @@ from .sorties import _enregistrer_piece, cle_numero, est_morale
 
 CONCLUSIONS = (verdict_engine.INSCRIT, verdict_engine.NON_INSCRIT, verdict_engine.A_DELIBERER)
 CRITERES = ("cotisation", "formation", "assurance", "chiffre_affaires")
+
+#: Portée d'une mise en règle : critères remplis mais justifiés hors des fichiers,
+#: ou maintien au Tableau alors qu'ils restent à remplir.
+PORTEES = ("justifiee", "derogation")
 
 #: Motifs proposés dans la fenêtre ; le champ reste libre.
 MOTIFS_SUGGERES: dict[str, list[str]] = {
@@ -79,7 +83,8 @@ def _refus(message: str) -> HTTPException:
 def libelle_deliberation(deliberation: TableauDeliberation) -> str:
     """« En règle par délibération de la commission (séance du 12/11) : motif »."""
     conclusion = verdict_engine.libelle_conclusion(deliberation.conclusion) or deliberation.conclusion
-    texte = f"{conclusion} par délibération de la commission"
+    # Une dérogation se dit : le membre est maintenu sans remplir la condition.
+    texte = f"{conclusion} par {'dérogation' if deliberation.portee == 'derogation' else 'délibération'} de la commission"
     if deliberation.reference_seance:
         texte += f" ({deliberation.reference_seance})"
     return f"{texte} : {deliberation.motif}"
@@ -99,6 +104,8 @@ def deliberation_payload(
         "diverge": bool(verdict_automatique) and verdict_automatique != deliberation.conclusion
         and verdict_automatique != deliberation.conclusion_automatique,
         "criteres": list(deliberation.criteres or []),
+        "portee": deliberation.portee,
+        "delai_regularisation": deliberation.delai_regularisation,
         "motif": deliberation.motif,
         "libelle": libelle_deliberation(deliberation),
         "reference_seance": deliberation.reference_seance,
@@ -113,9 +120,11 @@ def appliquer(verdict: dict[str, Any], deliberation: TableauDeliberation | None)
     """Le verdict tel que la commission l'a fixé, le calcul automatique gardé à côté."""
     automatique = verdict.get("conclusion")
     if deliberation is None:
-        return {**verdict, "deliberation": None}
+        return {**verdict, "deliberation": None, "regle": verdict.get("regle")}
     return {
         **verdict,
+        # La décision de la commission prime : la règle des réglages ne dit plus rien.
+        "regle": None,
         "conclusion": deliberation.conclusion,
         "motif": libelle_deliberation(deliberation),
         "deliberation": deliberation_payload(deliberation, automatique),
@@ -196,6 +205,30 @@ async def situation_du_membre(
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Membre {cle} introuvable dans la Base de l'exercice.")
 
 
+def _valider_portee(
+    conclusion: str, criteres: list[str], portee: str | None, delai: date | None,
+) -> tuple[str | None, date | None]:
+    """Une mise en règle dit sa portée ; les autres décisions n'en ont pas.
+
+    « justifiee » nomme au moins un critère (celui que les pièces justifient) ;
+    le délai ne vaut que pour une dérogation, et ne peut pas être déjà passé.
+    """
+    if conclusion != verdict_engine.INSCRIT:
+        return None, None
+    if portee not in PORTEES:
+        raise _refus(
+            "Précisez la portée de la mise en règle : condition justifiée (le membre l'a remplie) "
+            "ou dérogation (elle reste à remplir)."
+        )
+    if portee == "justifiee" and not criteres:
+        raise _refus("Indiquez le ou les critères que les pièces justifient.")
+    if delai is not None and portee != "derogation":
+        raise _refus("Un délai de régularisation ne se fixe que pour une dérogation.")
+    if delai is not None and delai < date.today():
+        raise _refus("Le délai de régularisation ne peut pas être déjà passé.")
+    return portee, delai
+
+
 def _valider(conclusion: str, motif: str, criteres: list[str]) -> str:
     """Contrôles communs à la délibération d'un membre et au lot. Renvoie le motif nettoyé."""
     if conclusion not in CONCLUSIONS:
@@ -239,6 +272,8 @@ async def _enregistrer(
     motif: str,
     reference_seance: str | None,
     observation: str | None,
+    portee: str | None = None,
+    delai_regularisation: date | None = None,
     lot: int | None = None,
 ) -> TableauDeliberation:
     """Remplace la délibération en vigueur du membre, sans valider la transaction."""
@@ -260,6 +295,8 @@ async def _enregistrer(
         conclusion=conclusion,
         conclusion_automatique=conclusion_automatique,
         criteres=[c for c in CRITERES if c in criteres],
+        portee=portee,
+        delai_regularisation=delai_regularisation,
         motif=motif,
         reference_seance=_texte(reference_seance, 200),
         observation=(observation or "").strip()[:2000] or None,
@@ -280,6 +317,8 @@ async def _enregistrer(
             "conclusion": conclusion,
             "conclusion_automatique": conclusion_automatique,
             "criteres": deliberation.criteres,
+            "portee": portee,
+            "delai_regularisation": delai_regularisation.isoformat() if delai_regularisation else None,
             "motif": motif,
             "remplace": precedente.id if precedente else None,
             "lot": lot,
@@ -305,12 +344,15 @@ async def deliberer(
     reference_seance: str | None = None,
     observation: str | None = None,
     piece: UploadFile | None = None,
+    portee: str | None = None,
+    delai_regularisation: date | None = None,
 ) -> TableauDeliberation:
     """Enregistre la délibération du membre ; celle qui était en vigueur est révoquée."""
     cle = cle_numero(numero_ordre)
     if not cle:
         raise _refus("Un membre sans n° d'ordre ne peut pas être délibéré : corrigez d'abord son numéro.")
     texte_motif = _valider(conclusion, motif, criteres)
+    portee, delai_regularisation = _valider_portee(conclusion, criteres, portee, delai_regularisation)
     if conclusion_automatique and conclusion == conclusion_automatique:
         libelle = verdict_engine.libelle_conclusion(conclusion) or conclusion
         raise _refus(f"Le calcul conclut déjà « {libelle} » : il n'y a rien à délibérer.")
@@ -320,6 +362,7 @@ async def deliberer(
         exercice=exercice, cle=cle, nom=nom, categorie=categorie, conclusion=conclusion,
         conclusion_automatique=conclusion_automatique, criteres=criteres, motif=texte_motif,
         reference_seance=reference_seance, observation=observation,
+        portee=portee, delai_regularisation=delai_regularisation,
     )
     if piece is not None and piece.filename:
         deliberation.piece_path, deliberation.piece_nom = await _enregistrer_piece(
@@ -348,6 +391,8 @@ async def deliberer_lot(
     motif: str,
     reference_seance: str | None = None,
     observation: str | None = None,
+    portee: str | None = None,
+    delai_regularisation: date | None = None,
 ) -> dict[str, Any]:
     """Délibère toute une sélection d'un coup : même décision, même motif, même séance.
 
@@ -359,6 +404,7 @@ async def deliberer_lot(
     from .releves import membres_selection
 
     texte_motif = _valider(conclusion, motif, criteres)
+    portee, delai_regularisation = _valider_portee(conclusion, criteres, portee, delai_regularisation)
     membres, exercice = await membres_selection(db, organisation_id, exercice=exercice, numeros=numeros, filtres=filtres)
     if len(membres) > LOT_MAX:
         raise _refus(f"La sélection compte {len(membres)} membres : {LOT_MAX} au plus par délibération groupée.")
@@ -377,7 +423,8 @@ async def deliberer_lot(
             db, user, organisation_id,
             exercice=exercice, cle=cle_numero(membre["numero_ordre"]), nom=nom, categorie=membre.get("categorie"),
             conclusion=conclusion, conclusion_automatique=automatique, criteres=criteres, motif=texte_motif,
-            reference_seance=reference_seance, observation=observation, lot=lot,
+            reference_seance=reference_seance, observation=observation,
+            portee=portee, delai_regularisation=delai_regularisation, lot=lot,
         )
         deliberes.append({"numero_ordre": membre.get("numero_ordre"), "nom": nom})
     if deliberes:

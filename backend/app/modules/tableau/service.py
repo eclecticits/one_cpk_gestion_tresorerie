@@ -2066,6 +2066,7 @@ async def get_base_tableau(
             _appliquer_decisions(groupe, verdicts, await _decisions_par_membre(db, org_id, exercice))
             for dossier in groupe:
                 dossier.deliberation = None
+                dossier.regle_deliberation = None
                 if dossier.sortie:
                     # Sorti du Tableau : plus de verdict, comme pour les membres sans dossier.
                     conclusion, motif = None, dossier.sortie["libelle"]
@@ -2076,6 +2077,7 @@ async def get_base_tableau(
                     )
                     conclusion, motif = verdict["conclusion"], verdict["motif"]
                     dossier.deliberation = verdict["deliberation"]
+                    dossier.regle_deliberation = verdict.get("regle")
                 # Valeurs d'affichage : la session ne doit pas les voir comme une modification.
                 set_committed_value(dossier, "conclusion", conclusion)
                 set_committed_value(dossier, "conclusion_motif", motif)
@@ -2178,6 +2180,7 @@ async def get_base_tableau(
                 deliberations_service.pour_membre(deliberations, ligne.organisation_id, ligne.numero_ordre),
             )
             membre["deliberation"] = verdict["deliberation"]
+            membre["regle_deliberation"] = verdict.get("regle")
             membre["conclusion"] = verdict["conclusion"]
             membre["conclusion_motif"] = verdict["motif"]
         membre["chiffre_affaires"] = verdict_engine.ca_declare(
@@ -2194,6 +2197,9 @@ async def get_base_tableau(
         membre["formation_minimum"] = reglages_membre.seuil_formation(formation, annee_exercice)
         membre["formation_tranche"] = verdict_engine.tranche_formation_membre(formation, annee_exercice, reglages_membre)
         membre["annee_retour"] = reglages_membre.annee_retour(ligne.numero_ordre, annee_exercice)
+        # Les heures que la règle retient, année par année, comme le relevé les montre.
+        from app.modules.tableau.releves import detail_formation
+        membre["formation_detail"] = detail_formation(membre, reglages_membre, annee_exercice)
         membres_a_completer.append(membre)
     total_membres = resume["total"] + resume_a_completer["total"]
     effectifs = None

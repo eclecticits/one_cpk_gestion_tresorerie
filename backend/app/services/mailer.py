@@ -1576,6 +1576,9 @@ def _releve_situation_html(
             f'<tr><td style="{cellule} text-align:left; color:{_GRIS_RELEVE};">Minimum exigé</td>{minima}'
             f'<td style="{cellule} color:{_GRIS_RELEVE};">{heures(detail.get("total_min"))}</td></tr>'
             "</table>"
+            # Les années que la règle ne juge pas, et pourquoi.
+            + (f'<p style="margin:4px 0 0 17px; font-size:12px; color:{_GRIS_RELEVE};">{e(detail["note"])}</p>'
+               if detail.get("note") else "")
         )
 
     def ligne(label: str, valeur: str, conforme: bool | None) -> str:

@@ -1,10 +1,11 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { AlertTriangle, ArrowLeftRight, BarChart2, Bot, CheckCircle2, ChevronLeft, ChevronRight, Columns3, Download, FileSpreadsheet, FileText, Gavel, GitCompare, Layers, Pencil, Power, PowerOff, RefreshCw, Save, Search, Send, Settings, Table2, UserX, X, XCircle } from 'lucide-react'
+import { AlertTriangle, ArrowLeftRight, BarChart2, Bot, CheckCircle2, ChevronLeft, CircleHelp, ChevronRight, Columns3, Download, FileSpreadsheet, FileText, Gavel, GitCompare, Layers, Pencil, Power, PowerOff, RefreshCw, Save, Search, Send, Settings, Table2, UserX, X, XCircle } from 'lucide-react'
 import TableauAssistantChat from '../components/TableauAssistantChat'
 import SortieMembreModal, { type MembreSortie } from '../components/SortieMembreModal'
 import RowActionsMenu, { type ActionLigne } from '../components/RowActionsMenu'
 import DeliberationMembreModal, { type MembreDeliberation } from '../components/DeliberationMembreModal'
+import ExplicationMembreModal from '../components/ExplicationMembreModal'
 import DeliberationLotModal from '../components/DeliberationLotModal'
 import StatutActifModal, { type MembreStatutActif } from '../components/StatutActifModal'
 import CorrectionMembreModal, { type MembreCorrection } from '../components/CorrectionMembreModal'
@@ -62,6 +63,7 @@ import {
   type ModeCritere,
   type TableauCotisationNotes,
   type TableauDossier,
+  type TableauFormationDetail,
   type TableauImport,
   type TableauReport,
   type TableauStats,
@@ -183,6 +185,35 @@ const COULEUR_NHV_DELIBERER = '#b45309'
  * Sans tranche réglée, rouge sous 60 % du minimum du membre ; avec une tranche,
  * rouge pour tout ce qui reste hors tranche sous le minimum.
  */
+const heuresCourtes = (valeur: number) => `${Number.isInteger(valeur) ? valeur : String(valeur).replace('.', ',')} h`
+
+/**
+ * NHV de la Base : le Σ des heures déclarées, tel qu'importé. Dessous, en gris :
+ * quand des années sont écartées (nouveau membre, retour), celles que la règle
+ * retient, pourquoi, et les heures retenues ; chaque année sous le minimum annuel.
+ * Le détail année par année au survol.
+ */
+function nhvRetenu(nhv: number | null, detail: TableauFormationDetail | null | undefined): React.ReactNode {
+  if (!detail) return nhv ?? '—'
+  const note = (texte: string) => <span key={texte} style={{ display: 'block', fontSize: '11px', color: '#6b7280', fontWeight: 400 }}>{texte}</span>
+  const retenu = detail.ecartees.length ? detail.total : nhv
+  const lignes: React.ReactNode[] = []
+  const different = nhv != null && retenu != null && Math.abs(nhv - retenu) > 1e-6
+  if (detail.ecartees.length) {
+    const annees = detail.annees.map(a => a.annee)
+    lignes.push(note(`${annees.join(', ')} ${annees.length > 1 ? 'seules retenues' : 'seule retenue'}${detail.origine ? ` (${detail.origine})` : ''}`))
+    if (different) lignes.push(note(`retenu : ${heuresCourtes(retenu!)}`))
+  }
+  for (const annee of detail.annees) {
+    if (annee.conforme === false && annee.minimum != null) lignes.push(note(`${annee.annee} : ${heuresCourtes(annee.heures)}, moins de ${heuresCourtes(annee.minimum)}`))
+  }
+  const survol = [
+    ...detail.ecartees.map(a => `${a.annee} : ${heuresCourtes(a.heures)} (non retenue)`),
+    ...detail.annees.map(a => `${a.annee} : ${heuresCourtes(a.heures)}${a.minimum != null ? ` sur ${heuresCourtes(a.minimum)} minimum` : ''}`),
+  ].join('\n')
+  return <span title={survol}>{nhv ?? '—'}{lignes}</span>
+}
+
 function styleNhv(
   valeur: number | null | undefined,
   minimum: number,
@@ -895,6 +926,8 @@ export default function TableauModulePage() {
   }
   const [sortieMembre, setSortieMembre] = useState<MembreSortie | null>(null)
   const [deliberationMembre, setDeliberationMembre] = useState<MembreDeliberation | null>(null)
+  // « Pourquoi ? » : l'explication d'une conclusion, avec la ligne pour les raccourcis.
+  const [explicationMembre, setExplicationMembre] = useState<{ designation: MembreDeliberation; dossier?: TableauDossier } | null>(null)
   const [statutActifMembre, setStatutActifMembre] = useState<MembreStatutActif | null>(null)
   const [correctionMembre, setCorrectionMembre] = useState<MembreCorrection | null>(null)
   const [releveMembre, setReleveMembre] = useState<MembreReleve | null>(null)
@@ -1567,6 +1600,7 @@ export default function TableauModulePage() {
       actif?: boolean | null
       sortie?: TableauSortie | null
       deliberation?: TableauDeliberation | null
+      regle_deliberation?: TableauDossier['regle_deliberation']
     },
     dossier?: TableauDossier,
   ) => {
@@ -1657,8 +1691,23 @@ export default function TableauModulePage() {
         destructive: !membre.sortie,
       })
     }
+    // « Pourquoi ? » sur ce qui demande une explication : pas en règle, ou en règle par décision.
+    const aExpliquer = !!numero && !membre.sortie && (
+      membre.conclusion !== 'INSCRIT' || !!membre.deliberation || !!membre.regle_deliberation
+    )
     return (
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+        {aExpliquer && (
+          <button
+            type="button"
+            onClick={() => setExplicationMembre({ designation, dossier })}
+            title={membre.conclusion === 'INSCRIT' ? 'Pourquoi en règle ?' : 'Pourquoi pas en règle ?'}
+            aria-label={`Pourquoi cette conclusion pour ${membre.nom}`}
+            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '28px', height: '28px', padding: 0, border: '1px solid #d1d5db', borderRadius: '5px', background: '#fff', color: '#374151', cursor: 'pointer' }}
+          >
+            <CircleHelp size={15} />
+          </button>
+        )}
         {dernier && !membre.sortie && (
           <span title={`Dernier relevé envoyé le ${new Date(dernier.date).toLocaleDateString('fr-FR')}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px', color: '#6b7280', whiteSpace: 'nowrap' }}>
             <Send size={11} /> {new Date(dernier.date).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })}
@@ -1703,8 +1752,35 @@ export default function TableauModulePage() {
     date_situation: string | null | undefined
     source_file_name: string | null | undefined
     corrections?: Record<string, TableauCorrectionChamp>
+    deliberation?: TableauDeliberation | null
+    regle_deliberation?: TableauDossier['regle_deliberation']
+    formation_detail?: TableauFormationDetail | null
     action: React.ReactNode
   }): Record<ColonneBase, React.ReactNode> => {
+    // Critère visé par une délibération : une mention grise sous la valeur, le détail au survol.
+    // Sans critère coché, la décision porte sur toute la situation : chaque colonne le rappelle.
+    const delibere = (critere: CritereTableau) => {
+      const deliberation = ligne.deliberation
+      const regle = ligne.regle_deliberation
+      if (!deliberation && regle?.critere === critere) {
+        return (
+          <span style={{ display: 'block', fontSize: '11px', color: '#6b7280', fontWeight: 400 }}
+            title={`Délibéré par la commission : ${regle.libelle}`}>
+            (délibéré par la commission)
+          </span>
+        )
+      }
+      if (!deliberation) return null
+      if (deliberation.criteres.length && !deliberation.criteres.includes(critere)) return null
+      const mention = deliberation.conclusion === 'INSCRIT'
+        ? (deliberation.portee === 'derogation' ? 'dérogation' : deliberation.portee === 'justifiee' ? 'justifié par délibération' : 'délibéré')
+        : deliberation.conclusion === 'NON INSCRIT' ? 'retenu par délibération' : 'à délibérer'
+      return (
+        <span style={{ display: 'block', fontSize: '11px', color: '#6b7280', fontWeight: 400 }} title={deliberation.libelle}>
+          ({mention})
+        </span>
+      )
+    }
     // Valeur corrigée à la main : signalée sous la valeur, le détail au survol.
     const corrige = (champ: string) => {
       const correction = ligne.corrections?.[champ]
@@ -1722,7 +1798,7 @@ export default function TableauModulePage() {
             etat: ligne.formation_etat, tranche: ligne.formation_tranche, trancheReglee: trancheNhvReglee(ligne.categorie),
           }) }}
           title={[`Minimum ${minimumNhv} h`, ligne.formation_tranche ? LIBELLE_TRANCHE_NHV[ligne.formation_tranche] : ''].filter(Boolean).join(' — ')}
-        >{ligne.nhv ?? '—'}</td>
+        >{nhvRetenu(ligne.nhv, ligne.formation_detail)}{delibere('formation')}</td>
     const signale = !!ligne.signalements?.length
     return {
       rang: <td style={{ ...baseTdStyle, color: '#6b7280' }}>{ligne.rang}</td>,
@@ -1753,7 +1829,7 @@ export default function TableauModulePage() {
       email: <td style={baseTdStyle}>{ligne.email ? <a href={`mailto:${ligne.email}`}>{ligne.email}</a> : '—'}{corrige('email')}</td>,
       cabinet: <td style={baseTdStyle}>{ligne.cabinet || '—'}{corrige('cabinet')}</td>,
       nif: <td style={{ ...baseTdStyle, whiteSpace: 'nowrap' }}>{ligne.nif || '—'}{corrige('nif')}</td>,
-      chiffre_affaires: <td style={baseTdStyle}>{ligne.chiffre_affaires}</td>,
+      chiffre_affaires: <td style={baseTdStyle}>{ligne.chiffre_affaires}{delibere('chiffre_affaires')}</td>,
       raison_sociale: <td style={baseTdStyle}>{ligne.raison_sociale || '—'}{corrige('raison_sociale')}</td>,
       associe_gerant: <td style={baseTdStyle}>{ligne.associe_gerant || '—'}{corrige('associe_gerant')}</td>,
       maitre_stage: <td style={baseTdStyle}>{ligne.maitre_stage || '—'}</td>,
@@ -1787,8 +1863,8 @@ export default function TableauModulePage() {
       ),
       nhv: heures,
       formation: heures,
-      cotisation: <td style={baseTdStyle}>{ligne.cotisation}</td>,
-      assurance: <td style={baseTdStyle}>{booleanStatus(ligne.assurance)}</td>,
+      cotisation: <td style={baseTdStyle}>{ligne.cotisation}{delibere('cotisation')}</td>,
+      assurance: <td style={baseTdStyle}>{booleanStatus(ligne.assurance)}{delibere('assurance')}</td>,
       conclusion: <td style={baseTdStyle}>{ligne.conclusion}</td>,
       situation: (
         <td style={{ ...baseTdStyle, whiteSpace: 'nowrap' }} title={ligne.source_file_name || undefined}>
@@ -2355,6 +2431,8 @@ export default function TableauModulePage() {
                             : libelleConclusion(dossier.conclusion) || 'À analyser',
                           date_situation: dossier.date_situation,
                           source_file_name: dossier.source_file_name,
+                          deliberation: dossier.sortie ? null : dossier.deliberation,
+                          regle_deliberation: dossier.sortie ? null : dossier.regle_deliberation,
                           action: celluleActions({ ...dossier, nom: nomComplet(dossier.nom, dossier.prenom) }, dossier),
                         })
                         return (
@@ -2412,6 +2490,9 @@ export default function TableauModulePage() {
                           date_situation: membre.date_situation,
                           source_file_name: membre.source_file_name,
                           corrections: membre.corrections,
+                          deliberation: membre.sortie ? null : membre.deliberation,
+                          regle_deliberation: membre.sortie ? null : membre.regle_deliberation,
+                          formation_detail: membre.formation_detail,
                           action: celluleActions(membre),
                         })
                         return (
@@ -3328,6 +3409,22 @@ export default function TableauModulePage() {
         />
       )}
 
+      {explicationMembre && explicationMembre.designation.numero_ordre && (() => {
+        const { designation, dossier } = explicationMembre
+        const numero = designation.numero_ordre!
+        const puis = (action: () => void) => () => { setExplicationMembre(null); action() }
+        return (
+          <ExplicationMembreModal
+            numeroOrdre={numero}
+            nom={designation.nom}
+            exercice={base?.exercice || undefined}
+            onClose={() => setExplicationMembre(null)}
+            onEnvoyer={canNotify ? puis(() => setReleveMembre({ numero_ordre: numero, nom: designation.nom })) : undefined}
+            onDeliberer={canDecide ? puis(() => setDeliberationMembre(designation)) : undefined}
+            onCorriger={canCorrect ? puis(() => (dossier ? openCorrection(dossier) : setCorrectionMembre(designation))) : undefined}
+          />
+        )
+      })()}
       {deliberationMembre && (
         <DeliberationMembreModal
           membre={deliberationMembre}
