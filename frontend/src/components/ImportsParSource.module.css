@@ -342,9 +342,10 @@
   top: 0;
   z-index: 1;
   padding: 9px 10px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-  color: #475569;
+  /* Les libellés des colonnes portent la couleur du thème du conseil. */
+  border-bottom: 1px solid color-mix(in srgb, var(--tenant-primary, #1f6b5c) 80%, #000);
+  background: var(--tenant-primary, #1f6b5c);
+  color: #fff;
   font-weight: 700;
   text-align: left;
   white-space: nowrap;
@@ -366,6 +367,10 @@
   font-variant-numeric: tabular-nums;
   width: 1%;
   white-space: nowrap;
+}
+
+.table th.lineCell {
+  color: color-mix(in srgb, #fff 80%, transparent) !important;
 }
 
 .emptyCell {

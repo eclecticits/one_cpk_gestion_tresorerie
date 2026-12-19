@@ -107,15 +107,17 @@ const baseTableStyle: React.CSSProperties = {
 const baseThStyle: React.CSSProperties = {
   textAlign: 'left',
   padding: '10px 12px',
-  borderBottom: '1px solid #e5e7eb',
-  color: '#6b7280',
+  // Les libellés des colonnes portent la couleur du thème du conseil.
+  borderBottom: '1px solid color-mix(in srgb, var(--tenant-primary, #1f6b5c) 80%, #000)',
+  color: '#fff',
   fontWeight: 600,
+  letterSpacing: '.01em',
   whiteSpace: 'nowrap',
   // L'en-tête reste visible quand on fait défiler une longue page de membres.
   position: 'sticky',
   top: 0,
   zIndex: 1,
-  background: '#f9fafb',
+  background: 'var(--tenant-primary, #1f6b5c)',
 }
 
 const baseTdStyle: React.CSSProperties = {
@@ -185,6 +187,17 @@ const COULEUR_NHV_DELIBERER = '#b45309'
  * Sans tranche réglée, rouge sous 60 % du minimum du membre ; avec une tranche,
  * rouge pour tout ce qui reste hors tranche sous le minimum.
  */
+/**
+ * Bouton « Pourquoi ? » : plein, à la couleur de la conclusion, point
+ * d'interrogation blanc. On repère les lignes sans lire la colonne Conclusion.
+ */
+function couleurPourquoi(conclusion: string | null | undefined): string {
+  return conclusion === 'INSCRIT' ? '#2563eb'
+    : conclusion === 'NON INSCRIT' ? '#dc2626'
+    : conclusion === 'À DÉLIBÉRER' ? '#d97706'
+    : '#64748b'
+}
+
 const heuresCourtes = (valeur: number) => `${Number.isInteger(valeur) ? valeur : String(valeur).replace('.', ',')} h`
 
 /**
@@ -286,7 +299,7 @@ const LIBELLES_COLONNES_BASE: Record<ColonneBase, string> = {
 
 const COLONNES_BASE_DEFAUT: ColonneBase[] = [
   'rang', 'numero_ordre', 'nom', 'conseil', 'categorie', 'province', 'sexe', 'actif',
-  'anciennete', 'nhv', 'cotisation', 'assurance', 'conclusion', 'situation', 'action',
+  'anciennete', 'cotisation', 'nhv', 'assurance', 'conclusion', 'situation', 'action',
 ]
 
 // Colonnes que l'utilisateur peut masquer ; l'identité du membre et l'action restent.
@@ -331,7 +344,7 @@ const COLONNES_BASE_PAR_CATEGORIE: Partial<Record<string, ColonneBase[]>> = {
   ],
   'EC Salarié': [
     'rang', 'numero_ordre', 'nom', 'conseil', 'sexe', 'actif', 'telephone', 'email',
-    'anciennete', 'nhv', 'cotisation', 'conclusion', 'action',
+    'anciennete', 'cotisation', 'nhv', 'conclusion', 'action',
   ],
   'Société': [
     'rang', 'numero_ordre', 'nom', 'conseil', 'raison_sociale', 'telephone', 'email', 'associe_gerant',
@@ -1703,17 +1716,20 @@ export default function TableauModulePage() {
             onClick={() => setExplicationMembre({ designation, dossier })}
             title={membre.conclusion === 'INSCRIT' ? 'Pourquoi en règle ?' : 'Pourquoi pas en règle ?'}
             aria-label={`Pourquoi cette conclusion pour ${membre.nom}`}
-            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '28px', height: '28px', padding: 0, border: '1px solid #d1d5db', borderRadius: '5px', background: '#fff', color: '#374151', cursor: 'pointer' }}
+            className={styles.boutonPourquoi}
+            style={{ '--pourquoi': couleurPourquoi(membre.conclusion) } as React.CSSProperties}
           >
-            <CircleHelp size={15} />
+            <CircleHelp size={17} strokeWidth={2.25} aria-hidden="true" />
           </button>
         )}
-        {dernier && !membre.sortie && (
-          <span title={`Dernier relevé envoyé le ${new Date(dernier.date).toLocaleDateString('fr-FR')}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '11px', color: '#6b7280', whiteSpace: 'nowrap' }}>
-            <Send size={11} /> {new Date(dernier.date).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })}
-          </span>
-        )}
-        <RowActionsMenu items={items} libelle={`Actions pour ${membre.nom}`} />
+        <RowActionsMenu
+          items={items}
+          libelle={`Actions pour ${membre.nom}`}
+          vertical
+          teinte
+          // La date du dernier envoi : un point discret, le détail au survol et dans le menu.
+          pastille={dernier && !membre.sortie ? `relevé envoyé le ${new Date(dernier.date).toLocaleDateString('fr-FR')}` : undefined}
+        />
       </span>
     )
   }
@@ -2827,11 +2843,11 @@ export default function TableauModulePage() {
                   <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '8px', overflow: 'auto' }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
                       <thead>
-                        <tr style={{ background: '#f9fafb', borderBottom: '1px solid #e5e7eb' }}>
-                          <th style={{ padding: '9px 12px', textAlign: 'left', fontWeight: '600' }}>Type</th>
-                          <th style={{ padding: '9px 12px', textAlign: 'left', fontWeight: '600' }}>Nom</th>
-                          <th style={{ padding: '9px 12px', textAlign: 'left', fontWeight: '600' }}>Catégorie</th>
-                          <th style={{ padding: '9px 12px', textAlign: 'left', fontWeight: '600' }}>Détail</th>
+                        <tr>
+                          <th style={baseThStyle}>Type</th>
+                          <th style={baseThStyle}>Nom</th>
+                          <th style={baseThStyle}>Catégorie</th>
+                          <th style={baseThStyle}>Détail</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -3422,6 +3438,7 @@ export default function TableauModulePage() {
             onEnvoyer={canNotify ? puis(() => setReleveMembre({ numero_ordre: numero, nom: designation.nom })) : undefined}
             onDeliberer={canDecide ? puis(() => setDeliberationMembre(designation)) : undefined}
             onCorriger={canCorrect ? puis(() => (dossier ? openCorrection(dossier) : setCorrectionMembre(designation))) : undefined}
+            dernierEnvoi={dernierReleve(numero)?.date}
           />
         )
       })()}

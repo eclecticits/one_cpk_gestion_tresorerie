@@ -697,8 +697,42 @@
   box-shadow: inset 1px 0 0 #eef0f3;
 }
 
+/* Bouton « Pourquoi ? » de la colonne Action : plein, couleur de la conclusion (--pourquoi). */
+.boutonPourquoi {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--pourquoi) 80%, #000);
+  border-radius: 8px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--pourquoi) 88%, #fff), var(--pourquoi));
+  color: #fff;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--pourquoi) 35%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
+}
+
+.boutonPourquoi:hover {
+  filter: brightness(1.06);
+  transform: translateY(-1px);
+  box-shadow: 0 3px 8px color-mix(in srgb, var(--pourquoi) 40%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.boutonPourquoi:active {
+  transform: translateY(0);
+  filter: brightness(0.95);
+}
+
+.boutonPourquoi:focus-visible {
+  outline: 2px solid var(--pourquoi);
+  outline-offset: 2px;
+}
+
 thead .baseActionCell {
-  background-color: #f9fafb;
+  background-color: var(--tenant-primary, #1f6b5c);
+  box-shadow: inset 1px 0 0 color-mix(in srgb, #fff 25%, transparent);
 }
 
 /* Lignes sorties ou signalées : la cellule épinglée garde la teinte de la ligne. */

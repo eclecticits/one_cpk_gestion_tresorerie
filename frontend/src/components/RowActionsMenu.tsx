@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { MoreHorizontal } from 'lucide-react'
+import { MoreHorizontal, MoreVertical } from 'lucide-react'
 import styles from './RowActionsMenu.module.css'
 
 export type ActionLigne = {
@@ -38,11 +38,20 @@ export default function RowActionsMenu({
   items,
   libelle,
   libelleDeclencheur,
+  vertical = false,
+  teinte = false,
+  pastille,
 }: {
   items: ActionLigne[]
   libelle: string
   /** Texte a cote des trois points, pour un menu d'en-tete plutot que de ligne. */
   libelleDeclencheur?: string
+  /** Trois points verticaux plutot qu'horizontaux. */
+  vertical?: boolean
+  /** Declencheur aux couleurs du theme du conseil. */
+  teinte?: boolean
+  /** Petit point dans le coin du declencheur ; le texte s'affiche au survol. */
+  pastille?: string
 }) {
   const [ouvert, setOuvert] = useState(false)
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
@@ -140,15 +149,16 @@ export default function RowActionsMenu({
       <button
         type="button"
         ref={declencheurRef}
-        className={`${styles.actionIconBtn} ${styles.actionMenuBtn} ${libelleDeclencheur ? styles.actionMenuBtnLibelle : ''}`}
+        className={`${styles.actionIconBtn} ${styles.actionMenuBtn} ${libelleDeclencheur ? styles.actionMenuBtnLibelle : ''} ${teinte ? styles.actionMenuBtnTeinte : ''}`}
         onClick={() => (ouvert ? fermer(true) : ouvrir())}
         onKeyDown={surToucheDeclencheur}
         aria-haspopup="menu"
         aria-expanded={ouvert}
-        title={libelleDeclencheur ? undefined : 'Autres actions'}
-        aria-label={libelle}
+        title={libelleDeclencheur ? undefined : pastille ? `Autres actions · ${pastille}` : 'Autres actions'}
+        aria-label={pastille ? `${libelle} (${pastille})` : libelle}
       >
-        <MoreHorizontal size={16} aria-hidden="true" />
+        {vertical ? <MoreVertical size={16} aria-hidden="true" /> : <MoreHorizontal size={16} aria-hidden="true" />}
+        {pastille && <span className={styles.actionMenuPastille} aria-hidden="true" />}
         {libelleDeclencheur && <span>{libelleDeclencheur}</span>}
       </button>
       {ouvert && position && createPortal(

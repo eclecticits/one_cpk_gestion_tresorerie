@@ -47,6 +47,33 @@
   color: #0f172a;
 }
 
+/* Declencheur aux couleurs du theme (Tableau). */
+.actionMenuBtnTeinte {
+  position: relative;
+  border-color: color-mix(in srgb, var(--tenant-primary, #1f6b5c) 45%, #fff);
+  background: color-mix(in srgb, var(--tenant-primary, #1f6b5c) 10%, #fff);
+  color: var(--tenant-primary, #1f6b5c);
+}
+
+.actionMenuBtnTeinte:hover,
+.actionMenuBtnTeinte[aria-expanded='true'] {
+  border-color: var(--tenant-primary, #1f6b5c);
+  background: color-mix(in srgb, var(--tenant-primary, #1f6b5c) 18%, #fff);
+  color: var(--tenant-primary, #1f6b5c);
+}
+
+/* Repere discret (un releve deja envoye, par exemple) : le detail au survol. */
+.actionMenuPastille {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tenant-primary, #1f6b5c);
+  box-shadow: 0 0 0 1.5px #fff;
+}
+
 .rowMenu {
   position: fixed;
   /* Au-dessus des fenêtres (.modal 10000, création 10100, sélecteur de poste 10200) :

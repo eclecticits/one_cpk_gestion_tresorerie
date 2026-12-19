@@ -335,8 +335,11 @@
   text-align: left;
 }
 
+/* Les libellés des colonnes portent la couleur du thème du conseil. */
 .tableView thead th {
-  color: var(--viz-muted);
+  background: var(--tenant-primary, #1f6b5c);
+  border-bottom-color: color-mix(in srgb, var(--tenant-primary, #1f6b5c) 80%, #000);
+  color: #fff;
   font-weight: 700;
 }
 

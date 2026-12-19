@@ -31,7 +31,10 @@ export default function ExplicationMembreModal({
   onEnvoyer,
   onDeliberer,
   onCorriger,
+  dernierEnvoi,
 }: {
+  /** Date du dernier relevé envoyé, pour ne pas renvoyer sans le savoir. */
+  dernierEnvoi?: string | null
   numeroOrdre: string
   nom: string
   exercice?: string
@@ -175,7 +178,10 @@ export default function ExplicationMembreModal({
               </div>
             )}
 
-            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: '8px' }}>
+              <span style={{ marginRight: 'auto', fontSize: '12px', color: '#6b7280' }}>
+                {dernierEnvoi ? `Dernier relevé envoyé le ${new Date(dernierEnvoi).toLocaleDateString('fr-FR')}` : 'Aucun relevé envoyé'}
+              </span>
               {onCorriger && <button type="button" style={bouton} onClick={onCorriger}><Pencil size={15} /> Corriger le dossier</button>}
               {onDeliberer && <button type="button" style={bouton} onClick={onDeliberer}><Gavel size={15} /> Délibérer</button>}
               {onEnvoyer && <button type="button" style={bouton} onClick={onEnvoyer}><Send size={15} /> Envoyer sa situation</button>}
