@@ -1,6 +1,7 @@
 import os
 import sys
 import importlib
+import importlib.util
 import pkgutil
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -31,7 +32,14 @@ from app.db.base import Base  # noqa: E402
 import app.models as _models_pkg  # noqa: E402
 for module_info in pkgutil.iter_modules(_models_pkg.__path__, _models_pkg.__name__ + "."):
     importlib.import_module(module_info.name)
-from app.modules.secretariat import models as _secretariat_models  # noqa: F401,E402
+# Les modèles des modules (comptabilité, secrétariat, Tableau…) aussi : un modèle
+# de app/models peut pointer vers l'un d'eux (caisse_centrale -> compta_comptes).
+# Sans eux, un fichier de tests lancé seul, qui ne les importe pas lui-même,
+# échouait à create_all sur une clé étrangère introuvable.
+import app.modules as _modules_pkg  # noqa: E402
+for module_info in pkgutil.iter_modules(_modules_pkg.__path__, _modules_pkg.__name__ + "."):
+    if module_info.ispkg and importlib.util.find_spec(f"{module_info.name}.models") is not None:
+        importlib.import_module(f"{module_info.name}.models")
 
 
 @pytest.fixture(autouse=True)
