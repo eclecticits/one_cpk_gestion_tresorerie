@@ -12,6 +12,10 @@
 // (exercice chargé après coup, par exemple) devient la valeur par défaut. Dès
 // qu'il y touche, elle est figée : un bouton « Réinitialiser » qui y revient
 // efface donc la couleur.
+//
+// Un champ peut déclarer sa valeur « tous » avec `data-filtre-tous` : il se
+// colore alors dès qu'il restreint la liste, y compris à sa valeur par défaut,
+// et seulement « Tous » / « Toutes » le laisse sans couleur.
 
 const ZONE_FILTRES = /filt|toolbar/i
 const PROFONDEUR_MAX = 6
@@ -64,7 +68,8 @@ function evaluer(champ: Champ): void {
   } else if (!etat.touche) {
     etat.defaut = actuelle
   }
-  const actif = etat.touche && actuelle !== etat.defaut
+  const valeurTous = champ.getAttribute('data-filtre-tous')
+  const actif = valeurTous !== null ? actuelle !== valeurTous : etat.touche && actuelle !== etat.defaut
   // Pour une case à cocher, c'est son libellé qu'on colore.
   const cible = champ instanceof HTMLInputElement && (champ.type === 'checkbox' || champ.type === 'radio')
     ? champ.closest('label') ?? champ

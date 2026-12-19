@@ -754,6 +754,9 @@ function FiltresConditions({
 }
 
 const SITUATIONS_PHYSIQUES = ['DECEDE', 'DEMISSIONNAIRE', 'RADIE', 'OMIS']
+/** Base du Tableau : ouverte sur les personnes physiques inscrites et en exercice. */
+const BASE_PERSONNE_DEFAUT = 'physique'
+const BASE_ACTIF_DEFAUT = 'true'
 const STYLE_LIGNE_SORTIE: React.CSSProperties = { background: '#f3f4f6', color: '#6b7280' }
 
 /** À la place de la conclusion : un membre sorti du Tableau n'est plus jugé. */
@@ -874,12 +877,13 @@ export default function TableauModulePage() {
   const [baseExercice, setBaseExercice] = useState('')
   const [baseSearch, setBaseSearch] = useState('')
   const [baseCategorie, setBaseCategorie] = useState('')
-  const [basePersonne, setBasePersonne] = useState('')
+  const [basePersonne, setBasePersonne] = useState(BASE_PERSONNE_DEFAUT)
   const [baseProvince, setBaseProvince] = useState('')
   const [baseSexe, setBaseSexe] = useState('')
   const [baseAnciennete, setBaseAnciennete] = useState('')
-  const [baseActif, setBaseActif] = useState('')
-  // Par défaut, les membres sortis du Tableau (décès, cessation…) sont écartés.
+  // Par défaut : les inscrits en exercice. Les sortis du Tableau (décès,
+  // cessation…) et les inactifs sont écartés.
+  const [baseActif, setBaseActif] = useState(BASE_ACTIF_DEFAUT)
   const [baseSituation, setBaseSituation] = useState('en_exercice')
   const [colonnesMasqueesParVue, setColonnesMasqueesParVue] = useState(lireColonnesBaseMasquees)
   const [menuColonnesOuvert, setMenuColonnesOuvert] = useState(false)
@@ -1317,19 +1321,21 @@ export default function TableauModulePage() {
     const effectif = base?.effectifs_situation?.[valeur]
     return effectif === undefined ? libelle : `${libelle} (${effectif})`
   }
+  // Les valeurs par défaut (personne physique, en exercice) ne comptent pas comme des filtres posés.
   const filtresBaseActifs = [
-    baseSearch, baseCategorie, basePersonne, baseProvince, baseSexe, baseAnciennete, baseActif,
-    baseSituation !== 'en_exercice' ? baseSituation : '',
+    baseSearch, baseCategorie, baseProvince, baseSexe, baseAnciennete,
+    basePersonne !== BASE_PERSONNE_DEFAUT,
+    baseSituation !== 'en_exercice' || baseActif !== BASE_ACTIF_DEFAUT,
     ...Object.values(baseRegles),
   ].filter(Boolean).length
   const effacerFiltresBase = () => {
     setBaseSearch('')
     setBaseCategorie('')
-    setBasePersonne('')
+    setBasePersonne(BASE_PERSONNE_DEFAUT)
     setBaseProvince('')
     setBaseSexe('')
     setBaseAnciennete('')
-    setBaseActif('')
+    setBaseActif(BASE_ACTIF_DEFAUT)
     setBaseSituation('en_exercice')
     setBaseRegles({})
     setBasePage(1)
@@ -2025,6 +2031,8 @@ export default function TableauModulePage() {
                 Personne
                 <select
                   value={basePersonne}
+                  // Filtré par défaut (personnes physiques) : coloré tant que ce n'est pas « Toutes ».
+                  data-filtre-tous=""
                   onChange={event => {
                     const personne = event.target.value
                     setBasePersonne(personne)
@@ -2076,6 +2084,8 @@ export default function TableauModulePage() {
                     et « sorti + actif » ne peut plus se choisir. */}
                 <select
                   value={baseSituation === 'en_exercice' && baseActif ? `en_exercice:${baseActif}` : baseSituation}
+                  // Filtré par défaut (en exercice) : coloré tant que ce n'est pas « Tous ».
+                  data-filtre-tous="tous"
                   onChange={event => {
                     const [situation, actif = ''] = event.target.value.split(':')
                     setBaseSituation(situation)
