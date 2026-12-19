@@ -435,6 +435,9 @@ class TableauBaseOut(BaseModel):
     imports_couverts: list[int] = Field(default_factory=list)
     analysis_import_id: int | None = None
     organisation_options: list[dict[str, Any]] = Field(default_factory=list)
+    #: Effectif de chaque choix du filtre « Situation au Tableau » (clé = valeur du choix).
+    #: Absent quand un filtre calculé par les règles (conclusion, cotisation…) est actif.
+    effectifs_situation: dict[str, int] | None = None
     limit: int = 50
     offset: int = 0
     dossiers: list[TableauDossierOut] = Field(default_factory=list)

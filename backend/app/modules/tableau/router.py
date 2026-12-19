@@ -86,6 +86,9 @@ FiltrePersonne = Literal["morale", "physique"]
 FiltreSexe = Literal["M", "F"]
 FiltreAnciennete = Literal["Ancien", "Nouveau"]
 FiltreSituation = Literal["en_exercice", "sortis", "tous", "DECEDE", "DEMISSIONNAIRE", "RADIE", "OMIS", "CESSE", "TRANSFERE"]
+#: Statut « Actif » d'un membre inscrit : « inconnu » garde ceux dont le statut n'est pas renseigné.
+FiltreActif = bool | Literal["inconnu"]
+_ACTIF_PARAMETRE = {"true": True, "false": False, "inconnu": "inconnu"}
 FiltreConclusion = Literal["INSCRIT", "NON INSCRIT", "À DÉLIBÉRER", "SANS"]
 FiltreCotisation = Literal["payee", "partielle", "non_payee", "inconnue"]
 FiltreOuiNon = Literal["oui", "non", "inconnu"]
@@ -234,7 +237,9 @@ async def get_base(
     province: str | None = Query(default=None, max_length=100),
     sexe: FiltreSexe | None = Query(default=None),
     anciennete: FiltreAnciennete | None = Query(default=None),
-    actif: bool | None = Query(default=None),
+    actif: Literal["true", "false", "inconnu"] | None = Query(
+        default=None, description="Statut « Actif » : true, false, ou inconnu (non renseigné)",
+    ),
     situation: FiltreSituation = Query(
         default="en_exercice", description="Par défaut, les membres sortis du Tableau sont écartés",
     ),
@@ -279,7 +284,8 @@ async def get_base(
         province=province,
         sexe=sexe,
         anciennete=anciennete,
-        actif=actif,
+        actif=_ACTIF_PARAMETRE.get(actif) if actif else None,
+        avec_effectifs=True,
         conclusion=conclusion,
         cotisation=cotisation,
         assurance=assurance,
@@ -1022,7 +1028,7 @@ class TableauReleveFiltres(BaseModel):
     province: str | None = Field(default=None, max_length=100)
     sexe: FiltreSexe | None = None
     anciennete: FiltreAnciennete | None = None
-    actif: bool | None = None
+    actif: FiltreActif | None = None
     situation: FiltreSituation = "en_exercice"
     conclusion: FiltreConclusion | None = None
     cotisation: FiltreCotisation | None = None

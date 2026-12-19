@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import re
 
+from typing import Literal
+
 from sqlalchemy import (
     Boolean,
     Date,
@@ -197,6 +199,30 @@ def _sortie_du_membre(organisation, numero, exercice: str, situation: str | None
     if situation:
         conditions.append(TableauSortieMembre.situation == situation)
     return select(TableauSortieMembre.id).where(*conditions).exists()
+
+
+def _situation_sortie_sql(organisation, numero, exercice: str):
+    """La situation de la sortie qui vaut pour l'exercice (la plus récente), NULL pour un inscrit."""
+    return (
+        select(TableauSortieMembre.situation)
+        .where(
+            TableauSortieMembre.organisation_id == organisation,
+            TableauSortieMembre.numero_ordre == cle_numero_sql(numero),
+            _sortie_en_vigueur(_annee_exercice(exercice)),
+        )
+        .order_by(TableauSortieMembre.date_effet.desc(), TableauSortieMembre.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
+#: Filtre du statut « Actif » : vrai, faux, ou « inconnu » pour un statut non renseigné.
+FiltreActifValeur = bool | Literal["inconnu"] | None
+
+
+def condition_actif(colonne, actif: FiltreActifValeur):
+    """`colonne IS vrai/faux`, ou `IS NULL` pour un statut non renseigné."""
+    return colonne.is_(None if actif == "inconnu" else actif)
 
 
 def filtre_situation(organisation, numero, exercice: str, situation: str | None):
@@ -423,6 +449,23 @@ def actif_de(actifs: dict[tuple[int, str], bool], organisation_id: int | None, n
     return valeur
 
 
+def _actif_dossier_sql(organisation_ids: list[int], exercice: str):
+    """Statut « Actif » effectif d'un dossier : la déclaration, sinon le fichier des personnes physiques."""
+    actifs = _actifs_membres(organisation_ids, exercice)
+    actif_fichier = (
+        select(actifs.c.actif)
+        .where(
+            actifs.c.organisation_id == TableauDossier.organisation_id,
+            actifs.c.numero_ordre == TableauDossier.numero_ordre,
+        )
+        .scalar_subquery()
+    )
+    return actif_effectif_sql(
+        TableauDossier.organisation_id, TableauDossier.numero_ordre, exercice,
+        actif_fichier, TableauDossier.categorie.in_(CATEGORIES_MORALES),
+    )
+
+
 def _base_filtrage(
     q,
     *,
@@ -436,7 +479,7 @@ def _base_filtrage(
     province: str | None = None,
     sexe: str | None = None,
     anciennete: str | None = None,
-    actif: bool | None = None,
+    actif: FiltreActifValeur = None,
     situation: str | None = "en_exercice",
 ):
     q = q.where(pas_une_fiche_essai(TableauDossier.nom, TableauDossier.numero_ordre))
@@ -459,19 +502,7 @@ def _base_filtrage(
             ),
         ))
     if actif is not None:
-        actifs = _actifs_membres(organisation_ids, exercice)
-        actif_fichier = (
-            select(actifs.c.actif)
-            .where(
-                actifs.c.organisation_id == TableauDossier.organisation_id,
-                actifs.c.numero_ordre == TableauDossier.numero_ordre,
-            )
-            .scalar_subquery()
-        )
-        q = q.where(actif_effectif_sql(
-            TableauDossier.organisation_id, TableauDossier.numero_ordre, exercice,
-            actif_fichier, TableauDossier.categorie.in_(CATEGORIES_MORALES),
-        ).is_(actif))
+        q = q.where(condition_actif(_actif_dossier_sql(organisation_ids, exercice), actif))
     if province:
         provinces = _provinces_membres(organisation_ids, exercice)
         q = q.where(
@@ -519,7 +550,7 @@ async def list_base_tableau(
     province: str | None = None,
     sexe: str | None = None,
     anciennete: str | None = None,
-    actif: bool | None = None,
+    actif: FiltreActifValeur = None,
     situation: str | None = "en_exercice",
 ) -> list[TableauDossier]:
     """Situation qui fait foi pour chaque membre de l'exercice, tous imports confondus.
@@ -700,7 +731,7 @@ def _membres_a_completer(
     province: str | None = None,
     sexe: str | None = None,
     anciennete: str | None = None,
-    actif: bool | None = None,
+    actif: FiltreActifValeur = None,
     situation: str | None = "en_exercice",
 ):
     """Membres des fichiers personnes physiques et morales encore sans dossier.
@@ -835,7 +866,7 @@ def _membres_a_completer(
     if anciennete:
         filtres.append(_filtre_anciennete(union.c.numero_ordre, exercice, anciennete))
     if actif is not None:
-        filtres.append(union.c.actif.is_(actif))
+        filtres.append(condition_actif(union.c.actif, actif))
     condition = filtre_situation(union.c.organisation_id, union.c.numero_ordre, exercice, situation)
     if condition is not None:
         filtres.append(condition)
@@ -973,7 +1004,7 @@ async def list_membres_a_completer(
     province: str | None = None,
     sexe: str | None = None,
     anciennete: str | None = None,
-    actif: bool | None = None,
+    actif: FiltreActifValeur = None,
     situation: str | None = "en_exercice",
 ) -> tuple[list, dict]:
     """Renvoie (lignes de la page, résumé de l'ensemble)."""
@@ -1019,6 +1050,79 @@ async def list_membres_a_completer(
     }
 
 
+#: Codes de sortie, dans l'ordre du filtre « Situation au Tableau ».
+CODES_SORTIE = ("DECEDE", "DEMISSIONNAIRE", "RADIE", "OMIS", "CESSE", "TRANSFERE")
+
+
+async def effectifs_situation(
+    db: AsyncSession,
+    organisation_ids: list[int],
+    exercice: str,
+    *,
+    anomalie_only: bool = False,
+    recherche: str | None = None,
+    categorie: str | None = None,
+    organisation_id: int | None = None,
+    personne: str | None = None,
+    province: str | None = None,
+    sexe: str | None = None,
+    anciennete: str | None = None,
+) -> dict[str, int]:
+    """Effectif de chaque choix du filtre « Situation au Tableau », les autres filtres appliqués.
+
+    Clés : les valeurs du filtre (« en_exercice », « en_exercice:true »,
+    « en_exercice:false », « en_exercice:inconnu », « sortis », un code de sortie,
+    « tous »). Deux requêtes groupées, l'une sur les dossiers, l'autre sur les
+    membres sans dossier, comptés comme la Base les liste.
+    """
+    criteres = dict(
+        recherche=recherche, categorie=categorie, organisation_id=organisation_id,
+        personne=personne, province=province, sexe=sexe, anciennete=anciennete,
+    )
+    classee = _base_classee(organisation_ids, exercice)
+    dossiers = _base_filtrage(
+        select(
+            _situation_sortie_sql(TableauDossier.organisation_id, TableauDossier.numero_ordre, exercice).label("situation"),
+            _actif_dossier_sql(organisation_ids, exercice).label("actif"),
+        )
+        .join(classee, classee.c.dossier_id == TableauDossier.id)
+        .where(classee.c.rang == 1),
+        organisation_ids=organisation_ids, exercice=exercice, anomalie_only=anomalie_only,
+        situation="tous", **criteres,
+    ).subquery()
+    groupes = [dossiers]
+    if not anomalie_only:
+        union, filtres = _membres_a_completer(organisation_ids, exercice, situation="tous", **criteres)
+        groupes.append(
+            select(
+                _situation_sortie_sql(union.c.organisation_id, union.c.numero_ordre, exercice).label("situation"),
+                union.c.actif.label("actif"),
+            ).where(*filtres).subquery()
+        )
+    compte: dict[tuple[str | None, bool | None], int] = {}
+    for groupe in groupes:
+        lignes = await db.execute(
+            select(groupe.c.situation, groupe.c.actif, func.count()).group_by(groupe.c.situation, groupe.c.actif)
+        )
+        for situation, actif, nombre in lignes.all():
+            compte[(situation, actif)] = compte.get((situation, actif), 0) + nombre
+
+    def somme(condition) -> int:
+        return sum(nombre for cle, nombre in compte.items() if condition(*cle))
+
+    effectifs = {
+        "en_exercice": somme(lambda s, a: s is None),
+        "en_exercice:true": somme(lambda s, a: s is None and a is True),
+        "en_exercice:false": somme(lambda s, a: s is None and a is False),
+        "en_exercice:inconnu": somme(lambda s, a: s is None and a is None),
+        "sortis": somme(lambda s, a: s is not None),
+        "tous": somme(lambda s, a: True),
+    }
+    for code in CODES_SORTIE:
+        effectifs[code] = somme(lambda s, a, code=code: s == code)
+    return effectifs
+
+
 async def get_base_summary(
     db: AsyncSession,
     organisation_ids: list[int],
@@ -1032,7 +1136,7 @@ async def get_base_summary(
     province: str | None = None,
     sexe: str | None = None,
     anciennete: str | None = None,
-    actif: bool | None = None,
+    actif: FiltreActifValeur = None,
     situation: str | None = "en_exercice",
 ) -> dict:
     classee = _base_classee(organisation_ids, exercice)

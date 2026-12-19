@@ -141,3 +141,48 @@ async def test_annuler_la_sortie_reintegre_le_membre(db_session, test_admin_user
     assert "EC/18.97071" not in _numeros(await get_base_tableau(db_session, [org], exercice="2033"))
     await annuler_sortie(db_session, test_admin_user, org, sortie.id)
     assert "EC/18.97071" in _numeros(await get_base_tableau(db_session, [org], exercice="2033"))
+
+
+@pytest.mark.asyncio
+async def test_effectifs_de_la_situation_au_tableau_et_statut_non_renseigne(db_session, test_admin_user):
+    """Le filtre « Situation au Tableau » porte aussi le statut Actif des inscrits.
+
+    Chaque choix affiche son effectif, les autres filtres appliqués ; « inconnu »
+    garde les inscrits dont le statut n'est pas renseigné.
+    """
+    org = test_admin_user.organisation_id
+    pp = _xlsx(
+        ["N° Ordre", "Nom", "Statut", "Actif"],
+        [
+            ["EC/18.97080", "ACTIF Jean", "en cabinet", "Oui"],
+            ["EC/18.97081", "INACTIF Paul", "salarié", "Non"],
+            ["EC/18.97082", "SANSSTATUT Marie", "salarié", None],
+            ["EC/18.97083", "DECEDE Luc", "en cabinet", "Oui"],
+        ],
+    )
+    pm = _xlsx(["N° d'ordre", "Société"], [["SEC/18.97002", "CABINET Y"]])
+    situation = date(2067, 6, 1)
+    await import_source_snapshot(db_session, test_admin_user, org, "pp-2067.xlsx", pp, "personnes_physiques", "2067", situation)
+    await import_source_snapshot(db_session, test_admin_user, org, "pm-2067.xlsx", pm, "personnes_morales", "2067", situation)
+    await declarer_sortie(
+        db_session, test_admin_user, org, "tenant-test",
+        numero_ordre="EC/18.97083", nom="DECEDE Luc", categorie="EC Cabinet",
+        situation="DECEDE", date_effet=date(2026, 3, 12), lieu_deces="Kinshasa",
+    )
+
+    base = await get_base_tableau(db_session, [org], exercice="2067", avec_effectifs=True)
+    effectifs = base["effectifs_situation"]
+    # La société sans statut déclaré compte parmi les actives.
+    assert {cle: effectifs[cle] for cle in (
+        "en_exercice", "en_exercice:true", "en_exercice:false", "en_exercice:inconnu", "sortis", "DECEDE", "RADIE", "tous",
+    )} == {
+        "en_exercice": 4, "en_exercice:true": 2, "en_exercice:false": 1, "en_exercice:inconnu": 1,
+        "sortis": 1, "DECEDE": 1, "RADIE": 0, "tous": 5,
+    }
+    physiques = await get_base_tableau(db_session, [org], exercice="2067", personne="physique", avec_effectifs=True)
+    assert physiques["effectifs_situation"]["en_exercice:true"] == 1
+
+    inconnus = await get_base_tableau(db_session, [org], exercice="2067", actif="inconnu")
+    assert _numeros(inconnus) == {"EC/18.97082"}
+    # Sans la demande de l'écran, rien n'est compté.
+    assert (await get_base_tableau(db_session, [org], exercice="2067"))["effectifs_situation"] is None

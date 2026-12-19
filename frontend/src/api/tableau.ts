@@ -514,6 +514,8 @@ export interface TableauBase {
   province_options: string[]
   membres_sans_numero: number
   imports_couverts: number[]
+  /** Effectif de chaque choix de « Situation au Tableau » ; null si un filtre des règles est actif. */
+  effectifs_situation?: Record<string, number> | null
   analysis_import_id: number | null
   organisation_options: Array<{ id: number; nom: string }>
   limit: number
@@ -804,7 +806,8 @@ export interface FiltresBaseReleve {
   province?: string
   sexe?: string
   anciennete?: string
-  actif?: boolean
+  /** Statut « Actif » d'un inscrit ; « inconnu » : non renseigné. */
+  actif?: boolean | 'inconnu'
   situation?: string
   conclusion?: string
   cotisation?: string

@@ -50,6 +50,7 @@ from .report_generator import generate_analyse_report, generate_pv
 from .signature import signature_commission
 from .repository import (
     dernier_exercice,
+    effectifs_situation,
     get_analyse_for_import,
     get_base_summary,
     get_import,
@@ -1828,7 +1829,8 @@ async def get_base_tableau(
     province: str | None = None,
     sexe: str | None = None,
     anciennete: str | None = None,
-    actif: bool | None = None,
+    actif: bool | str | None = None,
+    avec_effectifs: bool = False,
     conclusion: str | None = None,
     cotisation: str | None = None,
     assurance: str | None = None,
@@ -2194,8 +2196,17 @@ async def get_base_tableau(
         membre["annee_retour"] = reglages_membre.annee_retour(ligne.numero_ordre, annee_exercice)
         membres_a_completer.append(membre)
     total_membres = resume["total"] + resume_a_completer["total"]
+    effectifs = None
+    if avec_effectifs:
+        effectifs = await effectifs_situation(
+            db, organisation_ids, exercice, anomalie_only=anomalie_only, recherche=recherche,
+            categorie=categorie, organisation_id=organisation_id, personne=personne,
+            province=province, sexe=sexe, anciennete=anciennete,
+        )
     return {
         "exercice": exercice,
+        # Effectif de chaque choix de « Situation au Tableau », pour l'écran de la Base seulement.
+        "effectifs_situation": effectifs,
         "national": national,
         "organisations": sorted({*resume["organisations"], *resume_a_completer["organisations"]}) or organisation_ids,
         "total_membres": total_membres,

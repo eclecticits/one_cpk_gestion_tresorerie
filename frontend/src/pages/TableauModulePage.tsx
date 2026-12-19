@@ -1312,6 +1312,11 @@ export default function TableauModulePage() {
     setSelectionReleves(new Map())
   }, [exerciceBase, baseNational])
   const selectionPossible = (canNotify || canDecide) && !baseNational
+  // « En exercice (403) » : l'effectif de chaque choix, les autres filtres appliqués.
+  const avecEffectif = (valeur: string, libelle: string) => {
+    const effectif = base?.effectifs_situation?.[valeur]
+    return effectif === undefined ? libelle : `${libelle} (${effectif})`
+  }
   const filtresBaseActifs = [
     baseSearch, baseCategorie, basePersonne, baseProvince, baseSexe, baseAnciennete, baseActif,
     baseSituation !== 'en_exercice' ? baseSituation : '',
@@ -1357,7 +1362,7 @@ export default function TableauModulePage() {
     province: baseProvince || undefined,
     sexe: baseSexe || undefined,
     anciennete: baseAnciennete || undefined,
-    actif: baseActif === '' ? undefined : baseActif === 'true',
+    actif: baseActif === '' ? undefined : baseActif === 'inconnu' ? 'inconnu' as const : baseActif === 'true',
     situation: baseSituation,
     ...Object.fromEntries(Object.entries(baseRegles).filter(([, valeur]) => valeur)),
   }
@@ -2028,6 +2033,7 @@ export default function TableauModulePage() {
                       setBaseSexe('')
                       if (baseCategorie !== 'Société') setBaseCategorie('')
                       if (SITUATIONS_PHYSIQUES.includes(baseSituation)) setBaseSituation('sortis')
+                      if (baseActif === 'inconnu') setBaseActif('')
                     } else if (personne === 'physique') {
                       if (baseCategorie === 'Société') setBaseCategorie('')
                       if (baseSituation === 'CESSE') setBaseSituation('sortis')
@@ -2065,29 +2071,39 @@ export default function TableauModulePage() {
                 </select>
               </label>
               <label style={{ display: 'grid', gap: '4px', fontSize: '12px' }}>
-                En exercice
-                <select value={baseActif} onChange={event => setBaseActif(event.target.value)} style={{ padding: '7px 9px', border: '1px solid #c9ccd2', borderRadius: '5px' }}>
-                  <option value="">Tous</option>
-                  <option value="true">Oui</option>
-                  <option value="false">Non</option>
-                </select>
-              </label>
-              <label style={{ display: 'grid', gap: '4px', fontSize: '12px' }}>
                 Situation au Tableau
-                <select value={baseSituation} onChange={event => setBaseSituation(event.target.value)} style={{ padding: '7px 9px', border: '1px solid #c9ccd2', borderRadius: '5px' }}>
-                  <option value="en_exercice">{basePersonne === 'morale' ? 'En activité' : basePersonne === 'physique' ? 'En exercice' : 'En exercice / en activité'}</option>
-                  <option value="sortis">Sortis du Tableau</option>
-                  {basePersonne !== 'morale' && (
-                    <>
-                      <option value="DECEDE">Décédés</option>
-                      <option value="DEMISSIONNAIRE">Démissionnaires</option>
-                      <option value="RADIE">Radiés</option>
-                      <option value="OMIS">Omis</option>
-                    </>
-                  )}
-                  {basePersonne !== 'physique' && <option value="CESSE">Sociétés ayant cessé d'exister</option>}
-                  <option value="TRANSFERE">Transférés vers un autre conseil</option>
-                  <option value="tous">Tous</option>
+                {/* Le statut « Actif » ne se dit que d'un inscrit : il précise les inscrits,
+                    et « sorti + actif » ne peut plus se choisir. */}
+                <select
+                  value={baseSituation === 'en_exercice' && baseActif ? `en_exercice:${baseActif}` : baseSituation}
+                  onChange={event => {
+                    const [situation, actif = ''] = event.target.value.split(':')
+                    setBaseSituation(situation)
+                    setBaseActif(actif)
+                  }}
+                  style={{ padding: '7px 9px', border: '1px solid #c9ccd2', borderRadius: '5px' }}
+                >
+                  <optgroup label={basePersonne === 'morale' ? 'Sociétés inscrites' : 'Inscrits au Tableau'}>
+                    <option value="en_exercice">{avecEffectif('en_exercice', basePersonne === 'morale' ? 'Toutes les sociétés inscrites' : 'Tous les inscrits')}</option>
+                    <option value="en_exercice:true">{avecEffectif('en_exercice:true', basePersonne === 'morale' ? 'En activité' : basePersonne === 'physique' ? 'En exercice' : 'En exercice / en activité')}</option>
+                    <option value="en_exercice:false">{avecEffectif('en_exercice:false', basePersonne === 'morale' ? 'Inactives' : 'Inactifs')}</option>
+                    {/* Une société sans statut déclaré compte parmi les actives : rien à isoler. */}
+                    {basePersonne !== 'morale' && <option value="en_exercice:inconnu">{avecEffectif('en_exercice:inconnu', 'Statut non renseigné')}</option>}
+                  </optgroup>
+                  <optgroup label="Sortis du Tableau">
+                    <option value="sortis">{avecEffectif('sortis', 'Tous les sortis')}</option>
+                    {basePersonne !== 'morale' && (
+                      <>
+                        <option value="DECEDE">{avecEffectif('DECEDE', 'Décédés')}</option>
+                        <option value="DEMISSIONNAIRE">{avecEffectif('DEMISSIONNAIRE', 'Démissionnaires')}</option>
+                        <option value="RADIE">{avecEffectif('RADIE', 'Radiés')}</option>
+                        <option value="OMIS">{avecEffectif('OMIS', 'Omis')}</option>
+                      </>
+                    )}
+                    {basePersonne !== 'physique' && <option value="CESSE">{avecEffectif('CESSE', 'Sociétés ayant cessé d\'exister')}</option>}
+                    <option value="TRANSFERE">{avecEffectif('TRANSFERE', 'Transférés vers un autre conseil')}</option>
+                  </optgroup>
+                  <option value="tous">{avecEffectif('tous', 'Tous (inscrits et sortis)')}</option>
                 </select>
               </label>
               <label style={{ display: 'grid', gap: '4px', fontSize: '12px' }}>
