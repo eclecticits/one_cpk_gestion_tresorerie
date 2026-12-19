@@ -46,6 +46,7 @@ from app.api.v1.endpoints import (
     requisitions,
     retours_caisse,
     remboursements_transport,
+    financement_reunions,
     reports,
     envoi_rapports,
     reconciliation,
@@ -178,6 +179,7 @@ api_router.include_router(clotures.router, prefix="/clotures", tags=["clotures"]
 api_router.include_router(lignes_requisition.router, prefix="/lignes-requisition", tags=["lignes-requisition"])
 api_router.include_router(requisition_approvers.router, prefix="/requisition-approvers", tags=["requisition-approvers"])
 api_router.include_router(remboursements_transport.router, prefix="/remboursements-transport", tags=["remboursements-transport"], dependencies=[Depends(has_any_permission(["remboursement_transport", "services"]))])
+api_router.include_router(financement_reunions.router, prefix="/financement-reunions", tags=["financement-reunions"])
 api_router.include_router(participants_transport.router, prefix="/participants-transport", tags=["participants-transport"], dependencies=[Depends(has_any_permission(["remboursement_transport", "services"]))])
 api_router.include_router(reports.router, prefix="/reports", tags=["reports"], dependencies=[Depends(has_permission("rapports"))])
 api_router.include_router(envoi_rapports.router, prefix="/rapports-envoi", tags=["reports"], dependencies=[Depends(has_permission("rapports"))])

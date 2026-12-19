@@ -10,14 +10,17 @@ import {
   deleteRemboursementTransportBrouillon,
   deposerPieceRemboursement,
   deposerPieceReunion,
+  etatImputation,
   listPiecesRemboursement,
   listRemboursementTransportBrouillons,
   loadDossierRemboursementsTransport,
   pieceReunionPath,
   pieceRemboursementPath,
+  retirerImputation,
   retirerPieceReunion,
   saveRemboursementTransportBrouillon,
   uploadRemboursementTransportPdf,
+  type ImputationReunion,
   type PieceReunion,
   type PieceReunionKind,
   type PiecesRemboursement,
@@ -25,6 +28,7 @@ import {
 } from '../api/remboursementsTransport'
 import ConvocationReunionModal from '../components/ConvocationReunionModal'
 import ReunionPieces from '../components/ReunionPieces'
+import { ProposerImputationModal, SelecteurRequisitionFinancante } from '../components/ReunionsImputees'
 import { getServiceMembers, getServices } from '../api/services'
 import { getPrintSettings, type PrintSettings } from '../api/settings'
 import { toNumber } from '../utils/amount'
@@ -53,7 +57,7 @@ import { getTenantSlug } from '../utils/tenant'
 import { useConfirm } from '../contexts/ConfirmContext'
 import { downloadAuthenticatedFile, openAuthenticatedFile } from '../utils/download'
 import { isAssistantMember, resolveMemberFunctionLabel, trierParHierarchie } from '../utils/serviceMemberFunctions'
-import { ArrowDown, ArrowUp, CheckCircle2, Mail, Paperclip, Plus, Printer, RotateCcw, Search, SearchX, Send, Trash2, Users } from 'lucide-react'
+import { ArrowDown, ArrowUp, CheckCircle2, Landmark, Mail, Paperclip, Plus, Printer, RotateCcw, Search, SearchX, Send, Trash2, Undo2, Users } from 'lucide-react'
 import BackButton from '../components/BackButton'
 import BudgetPosteSelect from '../components/BudgetPosteSelect'
 import RowActionsMenu from '../components/RowActionsMenu'
@@ -102,6 +106,12 @@ interface RemboursementTransport {
   service_libelle?: string | null
   created_at: string
   created_by: string
+  // Réunion financée sur le reliquat d'une réquisition existante : pas de
+  // réquisition propre, l'imputation en cours (ou la dernière) en tient lieu.
+  mode_financement?: 'REQUISITION_PROPRE' | 'IMPUTATION'
+  budget_poste_id?: number | null
+  devise?: string
+  imputation?: ImputationReunion | null
 }
 
 type DraftDossier = {
@@ -134,6 +144,25 @@ function deplacer<T>(liste: T[], index: number, delta: number): T[] {
   const copie = [...liste]
   ;[copie[index], copie[cible]] = [copie[cible], copie[index]]
   return copie
+}
+
+/** Statut d'une réunion imputée : celui de son imputation, tranche comprise. */
+function BadgeImputationLigne({ imp }: { imp?: ImputationReunion | null }) {
+  if (!imp) {
+    return <span className={styles.detailBadge} style={{ background: '#f3f4f6', color: '#374151' }}>Sans réquisition</span>
+  }
+  const etat = etatImputation(imp)
+  const detail = [
+    imp.numero_requisition ? `Réquisition ${imp.numero_requisition}` : '',
+    imp.statut === 'PROPOSEE' && imp.demandeur_nom ? `à autoriser par ${imp.demandeur_nom}` : '',
+    imp.motif ? `Motif : ${imp.motif}` : '',
+  ].filter(Boolean).join(' — ')
+  return (
+    <span className={styles.detailBadge} style={{ background: etat.bg, color: etat.color }} title={detail || undefined}>
+      {etat.libelle}
+      {imp.numero_requisition ? ` · ${imp.numero_requisition}` : ''}
+    </span>
+  )
 }
 
 interface ExpertComptable {
@@ -231,6 +260,13 @@ export default function RemboursementTransport() {
   const [showAssistants, setShowAssistants] = useState(false)
   // Brouillon repris ou enregistré : la création finale le supprime.
   const [draftId, setDraftId] = useState<string | null>(null)
+  // « Financer par » : une nouvelle réquisition (circuit habituel) ou le
+  // reliquat d'une réquisition approuvée du même poste.
+  const [financement, setFinancement] = useState<{ mode: 'REQUISITION_PROPRE' | 'IMPUTATION'; requisitionId: string }>({
+    mode: 'REQUISITION_PROPRE',
+    requisitionId: '',
+  })
+  const [reimputation, setReimputation] = useState<RemboursementTransport | null>(null)
   const [savingDraft, setSavingDraft] = useState(false)
   const [brouillons, setBrouillons] = useState<RemboursementTransportBrouillon[]>([])
   // Ce que le serveur ajoute au brouillon (convocation, pièces déposées) :
@@ -565,6 +601,16 @@ export default function RemboursementTransport() {
         setSubmitting(false)
         return
       }
+      const imputee = financement.mode === 'IMPUTATION'
+      if (imputee && !financement.requisitionId) {
+        setNotification({
+          show: true,
+          type: 'error',
+          message: 'Choisissez la réquisition qui finance la réunion.'
+        })
+        setSubmitting(false)
+        return
+      }
       if (!participants.some((p) => p.nom.trim() !== '' && isPresent(p))) {
         setNotification({
           show: true,
@@ -602,8 +648,11 @@ export default function RemboursementTransport() {
       const total = calculateTotal()
 
       // Réquisition et ligne dans le même appel : si la ligne est refusée, rien
-      // n'est enregistré (pas de réquisition vide à rejeter ensuite).
-      const requisitionData: any = await apiRequest('POST', '/requisitions', {
+      // n'est enregistré (pas de réquisition vide à rejeter ensuite). Une
+      // réunion imputée n'a pas de réquisition propre : le serveur crée la
+      // réunion et la propose au demandeur de la réquisition choisie, dans une
+      // seule transaction.
+      const requisitionData: any = imputee ? null : await apiRequest('POST', '/requisitions', {
         objet: objetRequisition,
         type_requisition: 'remboursement_transport',
         mode_paiement: 'cash',
@@ -634,8 +683,17 @@ export default function RemboursementTransport() {
         heure_debut: formData.heure_debut || null,
         heure_fin: formData.heure_fin || null,
         montant_total: calculateTotal(),
-        requisition_id: requisitionData.id,
-        created_by: user?.id
+        requisition_id: requisitionData ? requisitionData.id : null,
+        created_by: user?.id,
+        ...(imputee
+          ? {
+              mode_financement: 'IMPUTATION',
+              financement_requisition_id: financement.requisitionId,
+              service_id: Number(formData.service_id),
+              budget_poste_id: Number(formData.budget_poste_id),
+              devise: 'USD',
+            }
+          : {}),
       }
 
       const remboursementData: any = await apiRequest('POST', '/remboursements-transport', remboursementInsert)
@@ -664,7 +722,11 @@ export default function RemboursementTransport() {
       let piecesJointes = true
       if (draftId && Object.keys(draftServeur?.pieces || {}).length) {
         try {
-          await annexerPiecesReunion(draftId, requisitionData.id)
+          await annexerPiecesReunion(
+            draftId,
+            imputee ? financement.requisitionId : requisitionData.id,
+            imputee ? remboursementData.id : null,
+          )
         } catch (annexeError) {
           console.error('Pièces de réunion non annexées', annexeError)
           piecesJointes = false
@@ -715,7 +777,9 @@ export default function RemboursementTransport() {
           ? {
               show: true,
               type: 'success',
-              message: `Remboursement ${remboursementData.numero_remboursement} créé avec succès. Il doit être signé puis soumis à l'examen.`,
+              message: imputee
+                ? `Remboursement ${remboursementData.numero_remboursement} créé et proposé sur la réquisition ${remboursementData.imputation?.numero_requisition || ''}. Son demandeur doit autoriser l'imputation.`
+                : `Remboursement ${remboursementData.numero_remboursement} créé avec succès. Il doit être signé puis soumis à l'examen.`,
             }
           : {
               show: true,
@@ -757,6 +821,7 @@ export default function RemboursementTransport() {
     setShowAssistants(false)
     setDraftId(null)
     setDraftServeur({})
+    setFinancement({ mode: 'REQUISITION_PROPRE', requisitionId: '' })
   }
 
   // --- Brouillons -------------------------------------------------------
@@ -1247,7 +1312,7 @@ export default function RemboursementTransport() {
     setSelectedPieces(null)
     const peutJoindrePieces =
       (hasPermission('remboursement_transport') || hasPermission('menu_services')) &&
-      Boolean(remboursement.requisition?.id || remboursement.requisition_id)
+      Boolean(remboursement.requisition?.id || remboursement.requisition_id || remboursement.imputation?.requisition_id)
     if (peutJoindrePieces) {
       listPiecesRemboursement(remboursement.id)
         .then((pieces) => {
@@ -1382,7 +1447,7 @@ export default function RemboursementTransport() {
   }
 
   const getRemboursementServiceId = (remboursement: RemboursementTransport) => {
-    const serviceId = remboursement.requisition?.service_id
+    const serviceId = remboursement.requisition?.service_id ?? remboursement.service_id
     return serviceId === undefined || serviceId === null ? '' : String(serviceId)
   }
 
@@ -1548,6 +1613,25 @@ export default function RemboursementTransport() {
         type: 'error',
         message: error?.message || "Impossible de générer l'état récapitulatif."
       })
+    }
+  }
+
+  const handleRetirerImputation = async (remboursement: RemboursementTransport) => {
+    const imp = remboursement.imputation
+    if (!imp) return
+    const ok = await confirm({
+      title: "Retirer la proposition d'imputation",
+      description: `La réunion ${remboursement.numero_remboursement} ne sera plus proposée sur la réquisition ${imp.numero_requisition || ''}. Vous pourrez l'imputer de nouveau ensuite.`,
+      confirmText: 'Retirer',
+      cancelText: 'Garder',
+    })
+    if (!ok) return
+    try {
+      await retirerImputation(imp.id)
+      setNotification({ show: true, type: 'success', message: `Proposition retirée pour ${remboursement.numero_remboursement}.` })
+      loadData()
+    } catch (error: any) {
+      setNotification({ show: true, type: 'error', message: error?.message || 'Le retrait a échoué.' })
     }
   }
 
@@ -1745,7 +1829,10 @@ export default function RemboursementTransport() {
                       ) : (
                         <select
                           value={formData.service_id}
-                          onChange={(e) => setFormData({ ...formData, service_id: e.target.value, budget_poste_id: '' })}
+                          onChange={(e) => {
+                            setFormData({ ...formData, service_id: e.target.value, budget_poste_id: '' })
+                            setFinancement((f) => ({ ...f, requisitionId: '' }))
+                          }}
                           required
                         >
                           <option value="">Sélectionner un service...</option>
@@ -1764,9 +1851,10 @@ export default function RemboursementTransport() {
                         id="rt-poste-budgetaire"
                         postes={rubriques}
                         value={formData.budget_poste_id}
-                        onChange={(posteId) =>
+                        onChange={(posteId) => {
                           setFormData({ ...formData, budget_poste_id: posteId == null ? '' : String(posteId) })
-                        }
+                          setFinancement((f) => ({ ...f, requisitionId: '' }))
+                        }}
                         required
                         disabled={rubriques.length === 0}
                         placeholder={
@@ -1777,6 +1865,42 @@ export default function RemboursementTransport() {
                         emptyHint="Aucun poste budgétaire autorisé pour cette commission."
                         ariaLabel="Poste budgétaire d\u2019imputation"
                       />
+                    </div>
+
+                    <div className={`${styles.formGroup} ${styles.financementBloc}`}>
+                      <div className={styles.financementLigne}>
+                        <span className={styles.financementLabel} id="rt-financement">Financer par *</span>
+                        <div className={styles.financementChoix} role="radiogroup" aria-labelledby="rt-financement">
+                          <label>
+                            <input
+                              type="radio"
+                              name="rt-financement"
+                              checked={financement.mode === 'REQUISITION_PROPRE'}
+                              onChange={() => setFinancement({ mode: 'REQUISITION_PROPRE', requisitionId: '' })}
+                            />
+                            Une nouvelle réquisition
+                          </label>
+                          <label>
+                            <input
+                              type="radio"
+                              name="rt-financement"
+                              checked={financement.mode === 'IMPUTATION'}
+                              onChange={() => setFinancement({ mode: 'IMPUTATION', requisitionId: '' })}
+                            />
+                            Le reliquat d'une réquisition existante
+                          </label>
+                        </div>
+                      </div>
+                      {financement.mode === 'IMPUTATION' && (
+                        <SelecteurRequisitionFinancante
+                          id="rt-requisition-financante"
+                          budgetPosteId={formData.budget_poste_id || null}
+                          devise="USD"
+                          montantReunion={calculateTotal()}
+                          value={financement.requisitionId}
+                          onChange={(requisitionId) => setFinancement((f) => ({ ...f, requisitionId }))}
+                        />
+                      )}
                     </div>
 
                     <div className={styles.formGroup}>
@@ -2672,7 +2796,11 @@ export default function RemboursementTransport() {
                     <td>{r.nature_reunion}</td>
                     <td>{r.lieu}</td>
                     <td><strong>{formatCurrency(r.montant_total)}</strong></td>
-                    <td>{requisition ? getStatutBadge(getRemboursementStatus(r)) : getStatutBadge('EN_ATTENTE_COMMISSION')}</td>
+                    <td>
+                      {r.mode_financement === 'IMPUTATION'
+                        ? <BadgeImputationLigne imp={r.imputation} />
+                        : requisition ? getStatutBadge(getRemboursementStatus(r)) : getStatutBadge('EN_ATTENTE_COMMISSION')}
+                    </td>
                     <td>
                       <div className={styles.rowActions}>
                         <button
@@ -2712,7 +2840,24 @@ export default function RemboursementTransport() {
                                   onSelect: () => { void handleSignRequisition(r) },
                                 }]
                               : []),
-                            {
+                            ...(r.mode_financement === 'IMPUTATION' && r.imputation?.statut === 'PROPOSEE'
+                              ? [{
+                                  cle: 'retirer-imputation',
+                                  libelle: "Retirer la proposition d'imputation",
+                                  icone: <Undo2 size={15} />,
+                                  onSelect: () => { void handleRetirerImputation(r) },
+                                }]
+                              : []),
+                            ...(r.mode_financement === 'IMPUTATION' &&
+                            (!r.imputation || ['REFUSEE', 'RETIREE', 'ANNULEE'].includes(r.imputation.statut))
+                              ? [{
+                                  cle: 'reimputer',
+                                  libelle: 'Imputer sur une réquisition',
+                                  icone: <Landmark size={15} />,
+                                  onSelect: () => setReimputation(r),
+                                }]
+                              : []),
+                            ...(r.mode_financement === 'IMPUTATION' ? [] : [{
                               cle: 'examen',
                               libelle: submittingExamenId === String(requisition?.id || r.requisition_id)
                                 ? 'Envoi en cours…'
@@ -2723,7 +2868,7 @@ export default function RemboursementTransport() {
                                 submittingExamenId === String(requisition?.id || r.requisition_id),
                               description: !canSubmitToExamen(r) ? getSubmitExamenLabel(r) : undefined,
                               onSelect: () => { void handleSubmitExamen(r) },
-                            },
+                            }]),
                             ...(canDeleteRemboursement(r)
                               ? [{
                                   cle: 'supprimer',
@@ -2762,6 +2907,22 @@ export default function RemboursementTransport() {
             ×
           </button>
         </div>
+      )}
+
+      {reimputation && (
+        <ProposerImputationModal
+          remboursement={reimputation}
+          onClose={() => setReimputation(null)}
+          onDone={(imp) => {
+            setReimputation(null)
+            setNotification({
+              show: true,
+              type: 'success',
+              message: `Réunion ${reimputation.numero_remboursement} proposée sur la réquisition ${imp.numero_requisition || ''}. Son demandeur doit l'autoriser.`,
+            })
+            loadData()
+          }}
+        />
       )}
 
       {convocationBrouillon && (
@@ -2906,6 +3067,17 @@ export default function RemboursementTransport() {
                     <label>Montant total</label>
                     <p><strong className={styles.detailAmount}>{formatCurrency(selectedRemboursementDetails.montant_total)}</strong></p>
                   </div>
+                  {selectedRemboursementDetails.mode_financement === 'IMPUTATION' && (
+                    <div className={styles.detailItem}>
+                      <label>Financement</label>
+                      <p>
+                        {selectedRemboursementDetails.imputation
+                          ? <>Reliquat de la réquisition {selectedRemboursementDetails.imputation.numero_requisition}{' '}
+                              <BadgeImputationLigne imp={selectedRemboursementDetails.imputation} /></>
+                          : 'Aucune réquisition ne finance encore cette réunion.'}
+                      </p>
+                    </div>
+                  )}
                   {selectedRemboursementDetails.pdf_path && (
                     <div className={styles.detailItem}>
                       <label>Document officiel</label>

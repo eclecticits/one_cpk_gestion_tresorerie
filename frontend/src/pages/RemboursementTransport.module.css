@@ -168,6 +168,54 @@
   z-index: 5;
 }
 
+.financementBloc {
+  grid-column: 1 / -1;
+  gap: 6px;
+}
+
+.financementLigne {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+}
+
+.financementLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.financementChoix {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+  font-size: 13px;
+}
+
+.financementChoix label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: #1f2937;
+  cursor: pointer;
+}
+
+/* Les champs du formulaire font 36px de haut avec bordure : pas les radios. */
+.formGroup .financementChoix input[type='radio'] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  accent-color: var(--color-primary, #2563eb);
+}
+
 .workspacePreviewCard {
   background: white;
   border-radius: 10px;

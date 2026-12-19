@@ -19,6 +19,15 @@ from app.schemas.budget import BudgetPosteImportRequest
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture(autouse=True)
+def _sauvegardes_dans_un_dossier_jetable(tmp_path, monkeypatch):
+    """L'import « remplacer l'exercice » écrit sa sauvegarde dans `backups/`,
+    relatif au dossier courant. Lancée depuis `tests/` (monté en lecture seule
+    dans le conteneur de test), la suite échouait sur cette écriture ; ailleurs,
+    elle laissait des fichiers derrière elle. Chaque test écrit dans le sien."""
+    monkeypatch.chdir(tmp_path)
+
+
 async def _org(db, slug: str) -> Organisation:
     org = Organisation(nom=f"Org {slug}", slug=slug, is_active=True)
     db.add(org)

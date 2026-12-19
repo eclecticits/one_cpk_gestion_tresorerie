@@ -9,9 +9,9 @@ from datetime import date, datetime, time, timezone
 from decimal import Decimal
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, Response
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_tenant_id, get_current_tenant_uuid, get_current_user, has_any_permission
@@ -22,6 +22,7 @@ from app.models.organisation import Organisation
 from app.models.requisition import Requisition
 from app.models.requisition_annexe import RequisitionAnnexe
 from app.models.remboursement_transport import (
+    ImputationReunion,
     ParticipantTransport,
     RemboursementTransport,
     RemboursementTransportBrouillon,
@@ -29,6 +30,10 @@ from app.models.remboursement_transport import (
 from app.models.service import Service
 from app.models.user import User
 from app.schemas.remboursement_transport import (
+    ImputationMotif,
+    ImputationProposer,
+    ImputationReunionOut,
+    RequisitionFinancable,
     ConvocationDestinataire,
     ConvocationEchec,
     ConvocationEnvoi,
@@ -44,7 +49,8 @@ from app.schemas.remboursement_transport import (
 )
 from app.schemas.requisition import RequisitionAnnexeOut
 from app.services.convocation_reunion import envoyer_convocations, reunion_depuis_brouillon
-from app.services.audit_service import log_action
+from app.services.audit_service import get_request_ip, log_action
+from app.services import financement_reunions as fin
 from app.services.document_sequences import generate_document_number
 from app.services.email_config import resolve_smtp_config
 from app.services.mailer import send_in_thread
@@ -214,13 +220,27 @@ async def list_remboursements_transport(
     tenant_id: int = Depends(get_current_tenant_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[RemboursementTransportResponse]:
+    # Jointure externe : une réunion imputée n'a pas de réquisition propre. Son
+    # service est alors le sien.
+    service_reunion = func.coalesce(Requisition.service_id, RemboursementTransport.service_id)
     query = (
         select(RemboursementTransport)
-        .join(Requisition, Requisition.id == RemboursementTransport.requisition_id)
+        .outerjoin(
+            Requisition,
+            and_(
+                Requisition.id == RemboursementTransport.requisition_id,
+                Requisition.organisation_id == tenant_id,
+            ),
+        )
         .where(
             RemboursementTransport.organisation_id == tenant_id,
-            Requisition.organisation_id == tenant_id,
-            Requisition.is_deleted.is_(False),
+            or_(
+                and_(RemboursementTransport.requisition_id.is_not(None), Requisition.is_deleted.is_(False)),
+                and_(
+                    RemboursementTransport.requisition_id.is_(None),
+                    RemboursementTransport.mode_financement == "IMPUTATION",
+                ),
+            ),
         )
         .order_by(RemboursementTransport.created_at.desc(), RemboursementTransport.id.desc())
         .offset(offset)
@@ -233,7 +253,7 @@ async def list_remboursements_transport(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid requisition_id")
         query = query.where(RemboursementTransport.requisition_id == rid)
     if service_id is not None:
-        query = query.where(Requisition.service_id == service_id)
+        query = query.where(service_reunion == service_id)
     if date_debut is not None:
         query = query.where(
             RemboursementTransport.date_reunion
@@ -248,10 +268,17 @@ async def list_remboursements_transport(
         service_ids = await get_user_service_ids(db, user)
         if not service_ids:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Utilisateur sans service assigné.")
-        query = query.where(Requisition.service_id.in_(service_ids))
+        query = query.where(service_reunion.in_(service_ids))
 
     res = await db.execute(query)
     remboursements = res.scalars().all()
+    imputations_map = await fin.derniere_imputation_par_remboursement(
+        db, [r.id for r in remboursements if r.mode_financement == "IMPUTATION"]
+    )
+    imputations_out: dict[uuid.UUID, ImputationReunionOut] = {
+        ImputationReunionOut(**d).remboursement_id: ImputationReunionOut(**d)
+        for d in await fin.decrire_imputations(db, list(imputations_map.values()), user)
+    }
 
     include_parts = {p.strip() for p in include.split(",")} if include else set()
     participants_map: dict[str, list[ParticipantTransportResponse]] = {}
@@ -279,6 +306,10 @@ async def list_remboursements_transport(
     services_map: dict[int, Service] = {}
     users_map: dict[uuid.UUID, User] = {}
     req_ids = [r.requisition_id for r in remboursements if r.requisition_id]
+    services_reunions = {r.service_id for r in remboursements if r.service_id is not None}
+    if services_reunions:
+        services_res = await db.execute(select(Service).where(Service.id.in_(services_reunions)))
+        services_map.update({s.id: s for s in services_res.scalars().all()})
     if req_ids:
         req_res = await db.execute(select(Requisition).where(Requisition.id.in_(req_ids)))
         requisitions = req_res.scalars().all()
@@ -287,7 +318,7 @@ async def list_remboursements_transport(
         service_ids = {r.service_id for r in requisitions if r.service_id is not None}
         if service_ids:
             services_res = await db.execute(select(Service).where(Service.id.in_(service_ids)))
-            services_map = {s.id: s for s in services_res.scalars().all()}
+            services_map.update({s.id: s for s in services_res.scalars().all()})
 
         if "requisition" in include_parts:
             user_ids: set[uuid.UUID] = set()
@@ -319,8 +350,9 @@ async def list_remboursements_transport(
         requisition_payload = None
         service = None
         req = requisitions_map.get(r.requisition_id) if r.requisition_id else None
-        if req and req.service_id is not None:
-            service = services_map.get(req.service_id)
+        service_reunion_id = req.service_id if req and req.service_id is not None else r.service_id
+        if service_reunion_id is not None:
+            service = services_map.get(service_reunion_id)
         if "requisition" in include_parts and r.requisition_id:
             if req:
                 requisition_payload = _requisition_payload(req, users_map, annexes_map.get(req.id))
@@ -340,7 +372,7 @@ async def list_remboursements_transport(
                 heure_fin=r.heure_fin,
                 montant_total=r.montant_total or Decimal(0),
                 requisition_id=str(r.requisition_id) if r.requisition_id else None,
-                service_id=req.service_id if req else None,
+                service_id=service_reunion_id,
                 service_code=service.code if service else None,
                 service_libelle=service.libelle if service else None,
                 created_at=r.created_at,
@@ -356,6 +388,10 @@ async def list_remboursements_transport(
                 signataire_d_nom=r.signataire_d_nom,
                 participants=participants_map.get(str(r.id)),
                 requisition=requisition_payload,
+                mode_financement=r.mode_financement,
+                budget_poste_id=r.budget_poste_id,
+                devise=r.devise,
+                imputation=imputations_out.get(r.id),
             )
         )
 
@@ -365,6 +401,7 @@ async def list_remboursements_transport(
 @router.post("", response_model=RemboursementTransportResponse, status_code=status.HTTP_201_CREATED)
 async def create_remboursement_transport(
     payload: RemboursementTransportCreate,
+    request: Request,
     user: User = Depends(has_any_permission(["remboursement_transport", "menu_services"])),
     db: AsyncSession = Depends(get_db),
     tenant_id: int = Depends(get_current_tenant_id),
@@ -392,6 +429,20 @@ async def create_remboursement_transport(
     service_id = None
     service = None
     requisition = None
+    imputation_mode = payload.mode_financement == "IMPUTATION"
+    if imputation_mode:
+        if requisition_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Une réunion imputée n'a pas de réquisition propre.",
+            )
+        if payload.financement_requisition_id is None or payload.budget_poste_id is None or payload.service_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Service, poste budgétaire et réquisition qui finance sont requis.",
+            )
+        service = await _ensure_service_access(db, user, tenant_id, payload.service_id)
+        service_id = service.id
     if requisition_id:
         req_res = await db.execute(
             select(Requisition).where(
@@ -425,13 +476,31 @@ async def create_remboursement_transport(
         heure_fin=payload.heure_fin,
         montant_total=payload.montant_total or Decimal(0),
         requisition_id=requisition_id,
+        mode_financement=payload.mode_financement,
+        service_id=service_id,
+        budget_poste_id=payload.budget_poste_id,
+        devise=payload.devise,
         created_by=created_by or user.id,
     )
     db.add(r)
     await db.flush()
+    imputation = None
+    if imputation_mode:
+        # Même transaction : si le reliquat ne suffit pas, la réunion n'est pas créée.
+        imputation = await fin.proposer_imputation(
+            db,
+            remboursement=r,
+            requisition_id=payload.financement_requisition_id,
+            user=user,
+            ip_address=get_request_ip(request),
+        )
     await ensure_remboursement_official_pdf(db, r, regenerate=True)
     await db.commit()
     await db.refresh(r)
+    imputation_out = None
+    if imputation is not None:
+        await db.refresh(imputation)
+        imputation_out = await _imputation_out(db, user, imputation)
 
     return RemboursementTransportResponse(
         id=str(r.id),
@@ -463,6 +532,10 @@ async def create_remboursement_transport(
         signataire_d_label=r.signataire_d_label,
         signataire_d_nom=r.signataire_d_nom,
         participants=None,
+        mode_financement=r.mode_financement,
+        budget_poste_id=r.budget_poste_id,
+        devise=r.devise,
+        imputation=imputation_out,
     )
 
 
@@ -1275,13 +1348,36 @@ async def annexer_pieces_reunion(
     ).scalar_one_or_none()
     if req is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Réquisition introuvable")
-    if req.service_id != brouillon.service_id:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La réquisition n'est pas celle de ce service.")
-    if req.type_requisition != "remboursement_transport":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Les pièces de réunion ne peuvent être jointes qu'à une réquisition de remboursement de transport.",
-        )
+    impute: uuid.UUID | None = None
+    if payload.remboursement_id is not None:
+        # Réunion imputée : la réquisition qui la finance peut être celle d'un
+        # autre service ; ce qui compte est que la réunion y soit imputée.
+        imputation = (
+            await db.execute(
+                select(ImputationReunion)
+                .join(RemboursementTransport, RemboursementTransport.id == ImputationReunion.remboursement_id)
+                .where(
+                    ImputationReunion.remboursement_id == payload.remboursement_id,
+                    ImputationReunion.requisition_id == req.id,
+                    ImputationReunion.statut.in_(("PROPOSEE", "AUTORISEE")),
+                    RemboursementTransport.service_id == brouillon.service_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if imputation is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cette réunion n'est pas imputée sur cette réquisition.",
+            )
+        impute = payload.remboursement_id
+    else:
+        if req.service_id != brouillon.service_id:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La réquisition n'est pas celle de ce service.")
+        if req.type_requisition != "remboursement_transport":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Les pièces de réunion ne peuvent être jointes qu'à une réquisition de remboursement de transport.",
+            )
 
     contenu = dict(brouillon.contenu or {})
     pieces_brutes = contenu.get("pieces") or {}
@@ -1315,7 +1411,7 @@ async def annexer_pieces_reunion(
         existantes = set(result.scalars().all())
     # Même verrou que le dépôt direct : les versions se numérotent sans collision.
     await db.execute(select(Requisition.id).where(Requisition.id == req.id).with_for_update())
-    courantes = await _pieces_remboursement(db, req.id)
+    courantes = await _pieces_remboursement(db, req.id, impute)
     creees: list[RequisitionAnnexe] = []
     for kind in PIECES_REUNION:
         piece = pieces.get(kind)
@@ -1344,6 +1440,7 @@ async def annexer_pieces_reunion(
             uploaded_by=uploaded_by,
             document_source="BROUILLON_REUNION",
             content_sha256=piece.get("content_sha256"),
+            remboursement_id=impute,
         )
         db.add(annexe)
         creees.append(annexe)
@@ -1385,6 +1482,27 @@ async def _get_remboursement_requisition(
     db: AsyncSession, user: User, tenant_id: int, remboursement_id: str
 ) -> tuple[RemboursementTransport, Requisition]:
     rid = _coerce_uuid(remboursement_id, "remboursement_id")
+    imputee = (
+        await db.execute(
+            select(RemboursementTransport).where(
+                RemboursementTransport.id == rid,
+                RemboursementTransport.organisation_id == tenant_id,
+                RemboursementTransport.mode_financement == "IMPUTATION",
+            )
+        )
+    ).scalar_one_or_none()
+    if imputee is not None:
+        # Réunion imputée : ses pièces vont à la réquisition qui la finance
+        # (l'imputation active, sinon la dernière), rattachées à elle seule.
+        imputation = (await fin.derniere_imputation_par_remboursement(db, [imputee.id])).get(imputee.id)
+        if imputation is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Réunion sans réquisition qui la finance")
+        requisition = await db.get(Requisition, imputation.requisition_id)
+        if imputee.service_id is not None:
+            await _ensure_service_access(db, user, tenant_id, imputee.service_id)
+        elif not await can_view_all_services(db, user):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Accès interdit")
+        return imputee, requisition
     row = (
         await db.execute(
             select(RemboursementTransport, Requisition)
@@ -1417,11 +1535,26 @@ def _kind_annexe(annexe: RequisitionAnnexe) -> str | None:
     return None
 
 
-async def _pieces_remboursement(db: AsyncSession, requisition_id: uuid.UUID) -> dict[str, dict[str, Any] | None]:
+def _remboursement_impute(remboursement: RemboursementTransport | None) -> uuid.UUID | None:
+    """Identifiant à filtrer sur les annexes : seulement pour une réunion imputée,
+    dont la réquisition porte aussi les pièces d'autres réunions."""
+    if remboursement is not None and remboursement.mode_financement == "IMPUTATION":
+        return remboursement.id
+    return None
+
+
+async def _pieces_remboursement(
+    db: AsyncSession, requisition_id: uuid.UUID, remboursement_id: uuid.UUID | None = None
+) -> dict[str, dict[str, Any] | None]:
+    filtre = (
+        RequisitionAnnexe.remboursement_id == remboursement_id
+        if remboursement_id is not None
+        else RequisitionAnnexe.requisition_id == requisition_id
+    )
     annexes = (
         await db.execute(
             select(RequisitionAnnexe)
-            .where(RequisitionAnnexe.requisition_id == requisition_id)
+            .where(filtre)
             .order_by(
                 RequisitionAnnexe.upload_date.desc(),
                 RequisitionAnnexe.document_version.desc().nullslast(),
@@ -1462,8 +1595,8 @@ async def list_pieces_remboursement(
     tenant_id: int = Depends(get_current_tenant_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, dict[str, Any] | None]:
-    _, requisition = await _get_remboursement_requisition(db, user, tenant_id, remboursement_id)
-    return await _pieces_remboursement(db, requisition.id)
+    remboursement, requisition = await _get_remboursement_requisition(db, user, tenant_id, remboursement_id)
+    return await _pieces_remboursement(db, requisition.id, _remboursement_impute(remboursement))
 
 
 @router.post("/{remboursement_id}/pieces/{kind}")
@@ -1477,13 +1610,14 @@ async def deposer_piece_remboursement(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, dict[str, Any] | None]:
     kind = _piece_kind(kind)
-    _, requisition = await _get_remboursement_requisition(db, user, tenant_id, remboursement_id)
+    remboursement, requisition = await _get_remboursement_requisition(db, user, tenant_id, remboursement_id)
+    impute = _remboursement_impute(remboursement)
     # Sérialise deux remplacements simultanés pour garantir une version unique
     # et une chaîne `supersedes_id` sans embranchement.
     await db.execute(
         select(Requisition.id).where(Requisition.id == requisition.id).with_for_update()
     )
-    precedente = (await _pieces_remboursement(db, requisition.id)).get(kind) or {}
+    precedente = (await _pieces_remboursement(db, requisition.id, impute)).get(kind) or {}
     dest_path, piece = await _enregistrer_fichier_piece(file, kind, tenant_uuid, user)
     annexe = RequisitionAnnexe(
         organisation_id=tenant_id,
@@ -1499,6 +1633,7 @@ async def deposer_piece_remboursement(
         uploaded_by=user.id,
         document_source="REMBOURSEMENT_POSTERIEUR",
         content_sha256=piece["content_sha256"],
+        remboursement_id=impute,
     )
     db.add(annexe)
     try:
@@ -1532,7 +1667,7 @@ async def deposer_piece_remboursement(
         await db.rollback()
         _retirer_fichier_orphelin(dest_path)
         raise
-    return await _pieces_remboursement(db, requisition.id)
+    return await _pieces_remboursement(db, requisition.id, impute)
 
 
 @router.get("/{remboursement_id}/pieces/{kind}")
@@ -1544,9 +1679,123 @@ async def voir_piece_remboursement(
     db: AsyncSession = Depends(get_db),
 ):
     kind = _piece_kind(kind)
-    _, requisition = await _get_remboursement_requisition(db, user, tenant_id, remboursement_id)
-    piece = (await _pieces_remboursement(db, requisition.id)).get(kind)
+    remboursement, requisition = await _get_remboursement_requisition(db, user, tenant_id, remboursement_id)
+    piece = (await _pieces_remboursement(db, requisition.id, _remboursement_impute(remboursement))).get(kind)
     path = _remboursement_pdf_fs_path((piece or {}).get("file_path"))
     if not piece or not path or not os.path.exists(path):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pièce introuvable")
     return FileResponse(path, media_type=piece.get("file_type") or "application/octet-stream")
+
+
+# ----------------------------------------------------------------------
+# Réunion financée sur le reliquat d'une réquisition existante. Côté service :
+# choisir la réquisition, proposer, retirer. Les décisions du demandeur et la
+# clôture vivent dans `financement_reunions.py`.
+# ----------------------------------------------------------------------
+
+
+async def _imputation_out(db: AsyncSession, user: User, imputation: ImputationReunion) -> ImputationReunionOut:
+    (d,) = await fin.decrire_imputations(db, [imputation], user)
+    return ImputationReunionOut(**d)
+
+
+@router.get("/requisitions-financables", response_model=list[RequisitionFinancable])
+async def list_requisitions_financables(
+    budget_poste_id: int,
+    devise: str = Query(default="USD", max_length=3),
+    user: User = Depends(has_any_permission(BROUILLON_PERMISSIONS)),
+    tenant_id: int = Depends(get_current_tenant_id),
+    db: AsyncSession = Depends(get_db),
+) -> list[RequisitionFinancable]:
+    """Réquisitions approuvées du même poste et de la même devise, reliquat > 0."""
+    candidates = await fin.requisitions_financables(
+        db, tenant_id=tenant_id, budget_poste_id=budget_poste_id, devise=devise
+    )
+    service_ids = {req.service_id for req, _ in candidates if req.service_id is not None}
+    services_map: dict[int, Service] = {}
+    if service_ids:
+        services_map = {
+            s.id: s for s in (await db.execute(select(Service).where(Service.id.in_(service_ids)))).scalars().all()
+        }
+    user_ids = {req.created_by for req, _ in candidates if req.created_by}
+    users_map: dict[uuid.UUID, User] = {}
+    if user_ids:
+        users_map = {u.id: u for u in (await db.execute(select(User).where(User.id.in_(user_ids)))).scalars().all()}
+    return [
+        RequisitionFinancable(
+            id=req.id,
+            numero_requisition=req.numero_requisition,
+            objet=req.objet,
+            status=req.status,
+            devise=reliquat.devise,
+            montant_total=reliquat.montant_total,
+            disponible_poste=reliquat.disponible_poste(budget_poste_id),
+            decaissement_progressif=bool(req.decaissement_progressif),
+            service_id=req.service_id,
+            service_libelle=services_map[req.service_id].libelle if req.service_id in services_map else None,
+            demandeur_nom=_user_label(users_map.get(req.created_by)) if req.created_by else None,
+            date_requisition=req.date_requisition or req.created_at,
+        )
+        for req, reliquat in candidates
+    ]
+
+
+async def _get_remboursement_imputable(
+    db: AsyncSession, user: User, tenant_id: int, remboursement_id: str
+) -> RemboursementTransport:
+    rid = _coerce_uuid(remboursement_id, "remboursement_id")
+    r = (
+        await db.execute(
+            select(RemboursementTransport)
+            .where(RemboursementTransport.id == rid, RemboursementTransport.organisation_id == tenant_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if r is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Remboursement introuvable")
+    if r.mode_financement != "IMPUTATION":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cette réunion a sa propre réquisition.")
+    if r.service_id is not None:
+        await _ensure_service_access(db, user, tenant_id, r.service_id)
+    elif not await can_view_all_services(db, user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Accès interdit")
+    return r
+
+
+@router.post("/{remboursement_id}/imputation", response_model=ImputationReunionOut)
+async def proposer_imputation_remboursement(
+    remboursement_id: str,
+    payload: ImputationProposer,
+    request: Request,
+    user: User = Depends(has_any_permission(BROUILLON_PERMISSIONS)),
+    tenant_id: int = Depends(get_current_tenant_id),
+    db: AsyncSession = Depends(get_db),
+) -> ImputationReunionOut:
+    """Propose (de nouveau) la réunion sur une réquisition, après un refus ou une annulation."""
+    r = await _get_remboursement_imputable(db, user, tenant_id, remboursement_id)
+    imputation = await fin.proposer_imputation(
+        db, remboursement=r, requisition_id=payload.requisition_id, user=user, ip_address=get_request_ip(request)
+    )
+    await db.commit()
+    await db.refresh(imputation)
+    return await _imputation_out(db, user, imputation)
+
+
+@router.post("/imputations/{imputation_id}/retirer", response_model=ImputationReunionOut)
+async def retirer_imputation_remboursement(
+    imputation_id: str,
+    payload: ImputationMotif,
+    request: Request,
+    user: User = Depends(has_any_permission(BROUILLON_PERMISSIONS)),
+    tenant_id: int = Depends(get_current_tenant_id),
+    db: AsyncSession = Depends(get_db),
+) -> ImputationReunionOut:
+    """Le service reprend sa proposition avant que le demandeur ait décidé."""
+    imputation = await fin.charger_imputation(db, tenant_id, _coerce_uuid(imputation_id, "imputation_id"))
+    await _get_remboursement_imputable(db, user, tenant_id, str(imputation.remboursement_id))
+    await fin.retirer_imputation(
+        db, imputation=imputation, user=user, motif=payload.motif, ip_address=get_request_ip(request)
+    )
+    await db.commit()
+    await db.refresh(imputation)
+    return await _imputation_out(db, user, imputation)

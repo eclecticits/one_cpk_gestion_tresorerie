@@ -54,6 +54,7 @@ DELETE_TARGETS: tuple[Target, ...] = (
     Target("payment_transactions", "delete", "organisation_id = :organisation_id AND flow = 'TENANT_BUSINESS'", ("encaissements",)),
     Target("payment_logs", "delete", "organisation_id = :organisation_id"),
     Target("encaissement_articles", "delete", "organisation_id = :organisation_id", ("encaissements",)),
+    Target("imputations_reunion", "delete", "organisation_id = :organisation_id", ("ordres_decaissement", "remboursements_transport", "requisitions"), notes="RESTRICT vers l'ordre, la réunion et la réquisition : à supprimer avant les trois."),
     Target("ordres_decaissement", "delete", "organisation_id = :organisation_id", ("requisitions", "sorties_fonds")),
     Target("requisition_status_history", "delete", "organisation_id = :organisation_id", ("requisitions",)),
     Target("requisition_annexes", "delete", "organisation_id = :organisation_id", ("requisitions",)),

@@ -49,4 +49,12 @@ class RequisitionAnnexe(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     document_source: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    #: Réunion dont c'est la pièce, quand la réquisition en finance plusieurs
+    #: (réunions imputées) : chacune garde sa liste de présence et son PV.
+    remboursement_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("remboursements_transport.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     content_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)

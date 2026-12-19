@@ -19,6 +19,7 @@ import RattachementActivite from '../components/RattachementActivite'
 import RowActionsMenu, { type ActionLigne as ActionEnTete } from '../components/RowActionsMenu'
 import ChangementCanalPaiement from '../components/ChangementCanalPaiement'
 import ChangementCompteVolet from '../components/ChangementCompteVolet'
+import ReunionsImputees, { ReunionsADecider } from '../components/ReunionsImputees'
 import { peutModifierRequisition } from '../utils/requisitionLock'
 import { compareBudgetCodes } from '../utils/budgetCode'
 import { sousTotalGroupeUsd, trouverGroupeEnDepassement } from '../utils/budgetGroups'
@@ -2791,6 +2792,7 @@ export default function Requisitions() {
       />
 
       {!isCreatePage && (<>
+      <ReunionsADecider onChange={() => void refetchRequisitions()} />
 
       {filterServiceId && (
         <div className={styles.serviceContextBanner}>
@@ -4146,6 +4148,14 @@ export default function Requisitions() {
             </div>
 
             <div className={styles.detailContent}>
+              <ReunionsImputees
+                key={String(selectedRequisition.id)}
+                requisitionId={String(selectedRequisition.id)}
+                onChange={() => {
+                  void viewDetails(selectedRequisition)
+                  void refetchRequisitions()
+                }}
+              />
               <div className={`${styles.detailSection} ${styles.detailSectionSuccess}`}>
                 <h3>Traçabilité et Responsabilité</h3>
                 <div className={styles.detailGrid}>

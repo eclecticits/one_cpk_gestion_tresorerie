@@ -40,6 +40,7 @@ from app.services.audit_service import get_request_ip, log_action
 from app.services.caisses import charger_caisse
 from app.services.budget_execution import bornes_periode
 from app.services.document_sequences import generate_document_number
+from app.services.financement_reunions import liberer_imputation_de_l_ordre, montant_reserve
 from app.services.projets_activites import resoudre_projet_activite
 from app.services.reglement import (
     CANAL_BANQUE,
@@ -691,6 +692,283 @@ async def _enveloppe_par_poste(
     return {int(pid): Decimal(total or 0) for pid, total in res.all()}
 
 
+async def creer_tranche_progressive(
+    db: AsyncSession,
+    *,
+    payload: OrdreDecaissementCreate,
+    user: User,
+    tenant_id: int,
+    ip_address: str | None = None,
+    beneficiaire_impose: str | None = None,
+    imputation_exclue_id: uuid.UUID | None = None,
+) -> tuple[OrdreDecaissement, Requisition]:
+    """Autorise une tranche sur une réquisition à décaissement progressif.
+
+    Contrôles (permission, demandeur, plafonds global, par poste et par volet),
+    création de l'ordre et journal d'audit — sans valider la transaction :
+    l'appelant committe, ce qui permet de lier l'ordre à autre chose (une
+    réunion imputée, par exemple) dans la même transaction.
+    """
+    if not await _user_has_permission(db, user, "can_authorize_disbursement"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Privilèges insuffisants (can_authorize_disbursement)",
+        )
+    # Verrou sur la réquisition : garantit l'invariant de plafond en cas de
+    # créations concurrentes.
+    res = await db.execute(
+        select(Requisition)
+        .where(
+            Requisition.id == payload.requisition_id,
+            Requisition.organisation_id == tenant_id,
+            Requisition.is_deleted.is_(False),
+        )
+        .with_for_update()
+    )
+    req = res.scalar_one_or_none()
+    if req is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Réquisition introuvable")
+
+    if not bool(req.decaissement_progressif):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cette réquisition n'est pas en mode décaissement progressif",
+        )
+    if (req.status or "").upper() not in REQ_STATUTS_OD:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La réquisition doit être approuvée avant d'autoriser un décaissement",
+        )
+    # Séparation des pouvoirs : seul le demandeur (ou un admin) autorise les tranches
+    if not _is_admin(user) and (req.created_by is None or req.created_by != user.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Seul le demandeur de la réquisition peut autoriser un décaissement",
+        )
+
+    if req.reliquat_cloture_le is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Le reliquat de cette réquisition a été clôturé : aucune nouvelle tranche.",
+        )
+    total_paye, total_autorise = await _montants_engages(db, req.id)
+    # Réunions proposées en attente de décision : leur montant est réservé, une
+    # tranche saisie à la main ne peut pas le consommer.
+    total_reserve = await montant_reserve(db, req.id, exclure_imputation_id=imputation_exclue_id)
+    plafond = Decimal(req.montant_total or 0)
+    engage = total_paye + total_autorise + total_reserve
+    if engage + Decimal(payload.montant) > plafond:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Plafond de la réquisition dépassé : montant total {plafond}, "
+                f"déjà payé {total_paye}, autorisé en attente {total_autorise}, "
+                + (f"réservé pour des réunions {total_reserve}, " if total_reserve else "")
+                + f"reliquat disponible {plafond - engage}"
+            ),
+        )
+
+    # Répartition de la tranche par poste budgétaire (imputation multi-postes).
+    enveloppes = await _enveloppe_par_poste(db, req.id)
+    if payload.lignes:
+        repartition = [
+            (
+                int(ligne["budget_poste_id"]),
+                Decimal(str(ligne.get("montant", ligne.get("montant_total")) or 0)),
+                ligne.get("libelle"),
+            )
+            for ligne in payload.lignes
+        ]
+    elif len(enveloppes) == 1:
+        (seul_poste,) = tuple(enveloppes)
+        repartition = [(seul_poste, Decimal(payload.montant), None)]
+    elif len(enveloppes) == 0:
+        repartition = []  # réquisition sans poste : pas d'imputation budgétaire
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Cette réquisition a plusieurs postes budgétaires : précisez le "
+                "montant par poste (champ 'lignes')."
+            ),
+        )
+
+    lignes_json: list[dict[str, Any]] | None = None
+    if repartition:
+        somme = sum((m for _, m, _ in repartition), Decimal("0"))
+        if abs(somme - Decimal(payload.montant)) > Decimal("0.01"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"La somme des montants par poste ({somme}) doit égaler le "
+                    f"montant de la tranche ({Decimal(payload.montant)})."
+                ),
+            )
+        engage_poste = await _montants_engages_par_poste(db, req.id)
+        for pid, montant_ligne, _lib in repartition:
+            if pid not in enveloppes:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Le poste budgétaire {pid} n'appartient pas à cette réquisition.",
+                )
+            deja = engage_poste.get(pid, Decimal("0")) + await montant_reserve(
+                db, req.id, budget_poste_id=pid, exclure_imputation_id=imputation_exclue_id
+            )
+            if deja + montant_ligne > enveloppes[pid] and not _is_admin(user):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=(
+                        f"Enveloppe du poste dépassée (poste {pid}) : enveloppe "
+                        f"{enveloppes[pid]}, déjà engagé {deja}, demandé {montant_ligne}."
+                    ),
+                )
+        lignes_json = [
+            {"budget_poste_id": pid, "montant": float(montant_ligne), "libelle": lib}
+            for pid, montant_ligne, lib in repartition
+        ]
+
+    # --- Volet de règlement de la tranche.
+    # L'autorisateur peut redéfinir le mode saisi par le demandeur ; à défaut,
+    # la tranche hérite du règlement de la réquisition. Une réquisition mixte
+    # n'a rien d'héritable : le volet doit être désigné explicitement.
+    volets = await _volets_requisition(db, req)
+    mode_ordre = normaliser_mode(payload.mode_paiement)
+    if not mode_ordre:
+        if normaliser_mode(req.mode_paiement) == MODE_PAIEMENT_MIXTE:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "Réquisition à règlement mixte : précisez le mode de paiement "
+                    "du volet que cette tranche règle."
+                ),
+            )
+        mode_ordre = normaliser_mode(req.mode_paiement) or "cash"
+    compte_ordre = payload.compte_bancaire_id
+    if compte_ordre is None and len(volets) == 1:
+        compte_ordre = volets[0].compte_bancaire_id
+    compte_ordre = await resoudre_compte_bancaire(
+        compte_ordre,
+        mode_paiement=mode_ordre,
+        tenant_id=tenant_id,
+        db=db,
+    )
+    canal_ordre = canal_pour_mode(mode_ordre)
+    if canal_ordre == CANAL_BANQUE and compte_ordre is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="compte_bancaire_id requis pour un volet bancaire",
+        )
+
+    # Plafond par volet : chaque volet est une enveloppe autonome. Le plafond
+    # global vérifié plus haut ne suffit pas — sans ce contrôle, une tranche
+    # caisse pourrait consommer l'enveloppe destinée à la banque.
+    if volets:
+        volet_cible = next(
+            (
+                v
+                for v in volets
+                if v.mode_paiement == mode_ordre and v.compte_bancaire_id == compte_ordre
+            ),
+            None,
+        )
+        if volet_cible is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Ce mode de paiement ne correspond à aucun volet de la réquisition.",
+            )
+        engages = await _montants_engages_par_volet(db, req.id)
+        engage_volet = engages.get((mode_ordre, compte_ordre), Decimal("0"))
+        # Tranches réglées par un canal que la réquisition a quitté depuis
+        # (changement de canal en cours de décaissement) : elles ont consommé
+        # l'enveloppe des lignes passées sur le volet actuel, pas une autre.
+        cles_volets = {(v.mode_paiement, v.compte_bancaire_id) for v in volets}
+        engage_ancien_canal = sum(
+            (montant for cle, montant in engages.items() if cle not in cles_volets),
+            Decimal("0"),
+        )
+        if engage_volet + engage_ancien_canal + Decimal(payload.montant) > volet_cible.montant_total:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    f"Plafond du volet dépassé : enveloppe {volet_cible.montant_total}, "
+                    f"déjà engagé {engage_volet + engage_ancien_canal}, demandé {Decimal(payload.montant)}."
+                ),
+            )
+
+    # Numéro d'OD dérivé de la réquisition : chaque réquisition a sa propre suite
+    # d'ordres (REQ…-OD-00001, -OD-00002, …). Le verrou with_for_update sur la
+    # réquisition (plus haut) sérialise les créations concurrentes → pas de doublon.
+    count_res = await db.execute(
+        select(func.count())
+        .select_from(OrdreDecaissement)
+        .where(
+            OrdreDecaissement.requisition_id == req.id,
+            OrdreDecaissement.organisation_id == tenant_id,
+        )
+    )
+    seq_od = (count_res.scalar_one() or 0) + 1
+    base_num = (req.numero_requisition or f"REQ-{req.id}").strip()
+    numero_ordre = f"{base_num}-OD-{seq_od:05d}"
+    # Une réunion imputée paie ses participants, pas le bénéficiaire de la
+    # réquisition qui la finance.
+    beneficiaire_ordre = (beneficiaire_impose or "").strip() or _beneficiaire_requisition(req, payload.beneficiaire)
+    ordre = OrdreDecaissement(
+        organisation_id=tenant_id,
+        requisition_id=req.id,
+        numero_ordre=numero_ordre,
+        beneficiaire=beneficiaire_ordre,
+        # Renseignée même hors plafond (celui-ci ne regarde que les ordres
+        # directs) : la colonne est NOT NULL, et une clé absente ici serait un
+        # trou dès qu'une règle voudra regrouper les ordres liés.
+        beneficiaire_normalise=normaliser_cle_beneficiaire(beneficiaire_ordre),
+        montant=payload.montant,
+        devise=(req.devise or payload.devise or "USD").upper(),
+        motif=payload.motif,
+        service_id=req.service_id,
+        lignes=lignes_json,
+        mode_paiement=mode_ordre,
+        canal=canal_ordre,
+        compte_bancaire_id=compte_ordre,
+        caisse_id=await _caisse_de_l_ordre(db, tenant_id, canal_ordre, payload.caisse_id),
+        statut="AUTORISE",
+        autorise_par=user.id,
+        autorise_le=_utcnow(),
+        created_at=_utcnow(),
+        updated_at=_utcnow(),
+    )
+    # Le bénéficiaire désigné à la réquisition vaut pour ses ordres ; un ordre
+    # qui en nomme un autre l'identifie lui-même.
+    if beneficiaires_service.saisie_presente(payload) and (payload.beneficiaire_type or payload.beneficiaire_email or payload.beneficiaire_telephone):
+        beneficiaires_service.appliquer(
+            ordre,
+            await beneficiaires_service.identifier_payload(
+                db, tenant_id, payload, nom=ordre.beneficiaire, created_by=user.id
+            ),
+        )
+    elif beneficiaires_service.a_identification(req) and (ordre.beneficiaire or "").strip() == (req.beneficiaire or "").strip():
+        beneficiaires_service.copier(req, ordre)
+    db.add(ordre)
+    await db.flush()  # garantit ordre.id pour le journal d'audit
+
+    await log_action(
+        db,
+        user_id=user.id,
+        action="ORDRE_DECAISSEMENT_AUTORISE",
+        target_table="ordres_decaissement",
+        target_id=str(ordre.id),
+        new_value={
+            "numero_ordre": numero_ordre,
+            "requisition_id": str(req.id),
+            "numero_requisition": req.numero_requisition,
+            "beneficiaire": ordre.beneficiaire,
+            "montant": float(ordre.montant or 0),
+            "devise": ordre.devise,
+        },
+        ip_address=ip_address,
+    )
+    return ordre, req
+
+
 @router.post("", response_model=OrdreDecaissementOut, status_code=status.HTTP_201_CREATED)
 async def create_ordre_decaissement(
     payload: OrdreDecaissementCreate,
@@ -795,248 +1073,11 @@ async def create_ordre_decaissement(
         return _ordre_out(ordre, users_map={user.id: user})
 
     # --- Ordre lié à une réquisition à décaissement progressif.
-    if not await _user_has_permission(db, user, "can_authorize_disbursement"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Privilèges insuffisants (can_authorize_disbursement)",
-        )
-    # Verrou sur la réquisition : garantit l'invariant de plafond en cas de
-    # créations concurrentes.
-    res = await db.execute(
-        select(Requisition)
-        .where(
-            Requisition.id == payload.requisition_id,
-            Requisition.organisation_id == tenant_id,
-            Requisition.is_deleted.is_(False),
-        )
-        .with_for_update()
-    )
-    req = res.scalar_one_or_none()
-    if req is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Réquisition introuvable")
-
-    if not bool(req.decaissement_progressif):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cette réquisition n'est pas en mode décaissement progressif",
-        )
-    if (req.status or "").upper() not in REQ_STATUTS_OD:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La réquisition doit être approuvée avant d'autoriser un décaissement",
-        )
-    # Séparation des pouvoirs : seul le demandeur (ou un admin) autorise les tranches
-    if not _is_admin(user) and (req.created_by is None or req.created_by != user.id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Seul le demandeur de la réquisition peut autoriser un décaissement",
-        )
-
-    total_paye, total_autorise = await _montants_engages(db, req.id)
-    plafond = Decimal(req.montant_total or 0)
-    engage = total_paye + total_autorise
-    if engage + Decimal(payload.montant) > plafond:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Plafond de la réquisition dépassé : montant total {plafond}, "
-                f"déjà payé {total_paye}, autorisé en attente {total_autorise}, "
-                f"reliquat disponible {plafond - engage}"
-            ),
-        )
-
-    # Répartition de la tranche par poste budgétaire (imputation multi-postes).
-    enveloppes = await _enveloppe_par_poste(db, req.id)
-    if payload.lignes:
-        repartition = [
-            (
-                int(ligne["budget_poste_id"]),
-                Decimal(str(ligne.get("montant", ligne.get("montant_total")) or 0)),
-                ligne.get("libelle"),
-            )
-            for ligne in payload.lignes
-        ]
-    elif len(enveloppes) == 1:
-        (seul_poste,) = tuple(enveloppes)
-        repartition = [(seul_poste, Decimal(payload.montant), None)]
-    elif len(enveloppes) == 0:
-        repartition = []  # réquisition sans poste : pas d'imputation budgétaire
-    else:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "Cette réquisition a plusieurs postes budgétaires : précisez le "
-                "montant par poste (champ 'lignes')."
-            ),
-        )
-
-    lignes_json: list[dict[str, Any]] | None = None
-    if repartition:
-        somme = sum((m for _, m, _ in repartition), Decimal("0"))
-        if abs(somme - Decimal(payload.montant)) > Decimal("0.01"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    f"La somme des montants par poste ({somme}) doit égaler le "
-                    f"montant de la tranche ({Decimal(payload.montant)})."
-                ),
-            )
-        engage_poste = await _montants_engages_par_poste(db, req.id)
-        for pid, montant_ligne, _lib in repartition:
-            if pid not in enveloppes:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Le poste budgétaire {pid} n'appartient pas à cette réquisition.",
-                )
-            deja = engage_poste.get(pid, Decimal("0"))
-            if deja + montant_ligne > enveloppes[pid] and not _is_admin(user):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"Enveloppe du poste dépassée (poste {pid}) : enveloppe "
-                        f"{enveloppes[pid]}, déjà engagé {deja}, demandé {montant_ligne}."
-                    ),
-                )
-        lignes_json = [
-            {"budget_poste_id": pid, "montant": float(montant_ligne), "libelle": lib}
-            for pid, montant_ligne, lib in repartition
-        ]
-
-    # --- Volet de règlement de la tranche.
-    # L'autorisateur peut redéfinir le mode saisi par le demandeur ; à défaut,
-    # la tranche hérite du règlement de la réquisition. Une réquisition mixte
-    # n'a rien d'héritable : le volet doit être désigné explicitement.
-    volets = await _volets_requisition(db, req)
-    mode_ordre = normaliser_mode(payload.mode_paiement)
-    if not mode_ordre:
-        if normaliser_mode(req.mode_paiement) == MODE_PAIEMENT_MIXTE:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "Réquisition à règlement mixte : précisez le mode de paiement "
-                    "du volet que cette tranche règle."
-                ),
-            )
-        mode_ordre = normaliser_mode(req.mode_paiement) or "cash"
-    compte_ordre = payload.compte_bancaire_id
-    if compte_ordre is None and len(volets) == 1:
-        compte_ordre = volets[0].compte_bancaire_id
-    compte_ordre = await resoudre_compte_bancaire(
-        compte_ordre,
-        mode_paiement=mode_ordre,
-        tenant_id=tenant_id,
-        db=db,
-    )
-    canal_ordre = canal_pour_mode(mode_ordre)
-    if canal_ordre == CANAL_BANQUE and compte_ordre is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="compte_bancaire_id requis pour un volet bancaire",
-        )
-
-    # Plafond par volet : chaque volet est une enveloppe autonome. Le plafond
-    # global vérifié plus haut ne suffit pas — sans ce contrôle, une tranche
-    # caisse pourrait consommer l'enveloppe destinée à la banque.
-    if volets:
-        volet_cible = next(
-            (
-                v
-                for v in volets
-                if v.mode_paiement == mode_ordre and v.compte_bancaire_id == compte_ordre
-            ),
-            None,
-        )
-        if volet_cible is None:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Ce mode de paiement ne correspond à aucun volet de la réquisition.",
-            )
-        engages = await _montants_engages_par_volet(db, req.id)
-        engage_volet = engages.get((mode_ordre, compte_ordre), Decimal("0"))
-        # Tranches réglées par un canal que la réquisition a quitté depuis
-        # (changement de canal en cours de décaissement) : elles ont consommé
-        # l'enveloppe des lignes passées sur le volet actuel, pas une autre.
-        cles_volets = {(v.mode_paiement, v.compte_bancaire_id) for v in volets}
-        engage_ancien_canal = sum(
-            (montant for cle, montant in engages.items() if cle not in cles_volets),
-            Decimal("0"),
-        )
-        if engage_volet + engage_ancien_canal + Decimal(payload.montant) > volet_cible.montant_total:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    f"Plafond du volet dépassé : enveloppe {volet_cible.montant_total}, "
-                    f"déjà engagé {engage_volet + engage_ancien_canal}, demandé {Decimal(payload.montant)}."
-                ),
-            )
-
-    # Numéro d'OD dérivé de la réquisition : chaque réquisition a sa propre suite
-    # d'ordres (REQ…-OD-00001, -OD-00002, …). Le verrou with_for_update sur la
-    # réquisition (plus haut) sérialise les créations concurrentes → pas de doublon.
-    count_res = await db.execute(
-        select(func.count())
-        .select_from(OrdreDecaissement)
-        .where(
-            OrdreDecaissement.requisition_id == req.id,
-            OrdreDecaissement.organisation_id == tenant_id,
-        )
-    )
-    seq_od = (count_res.scalar_one() or 0) + 1
-    base_num = (req.numero_requisition or f"REQ-{req.id}").strip()
-    numero_ordre = f"{base_num}-OD-{seq_od:05d}"
-    beneficiaire_ordre = _beneficiaire_requisition(req, payload.beneficiaire)
-    ordre = OrdreDecaissement(
-        organisation_id=tenant_id,
-        requisition_id=req.id,
-        numero_ordre=numero_ordre,
-        beneficiaire=beneficiaire_ordre,
-        # Renseignée même hors plafond (celui-ci ne regarde que les ordres
-        # directs) : la colonne est NOT NULL, et une clé absente ici serait un
-        # trou dès qu'une règle voudra regrouper les ordres liés.
-        beneficiaire_normalise=normaliser_cle_beneficiaire(beneficiaire_ordre),
-        montant=payload.montant,
-        devise=(req.devise or payload.devise or "USD").upper(),
-        motif=payload.motif,
-        service_id=req.service_id,
-        lignes=lignes_json,
-        mode_paiement=mode_ordre,
-        canal=canal_ordre,
-        compte_bancaire_id=compte_ordre,
-        caisse_id=await _caisse_de_l_ordre(db, tenant_id, canal_ordre, payload.caisse_id),
-        statut="AUTORISE",
-        autorise_par=user.id,
-        autorise_le=_utcnow(),
-        created_at=_utcnow(),
-        updated_at=_utcnow(),
-    )
-    # Le bénéficiaire désigné à la réquisition vaut pour ses ordres ; un ordre
-    # qui en nomme un autre l'identifie lui-même.
-    if beneficiaires_service.saisie_presente(payload) and (payload.beneficiaire_type or payload.beneficiaire_email or payload.beneficiaire_telephone):
-        beneficiaires_service.appliquer(
-            ordre,
-            await beneficiaires_service.identifier_payload(
-                db, tenant_id, payload, nom=ordre.beneficiaire, created_by=user.id
-            ),
-        )
-    elif beneficiaires_service.a_identification(req) and (ordre.beneficiaire or "").strip() == (req.beneficiaire or "").strip():
-        beneficiaires_service.copier(req, ordre)
-    db.add(ordre)
-    await db.flush()  # garantit ordre.id pour le journal d'audit
-
-    await log_action(
+    ordre, req = await creer_tranche_progressive(
         db,
-        user_id=user.id,
-        action="ORDRE_DECAISSEMENT_AUTORISE",
-        target_table="ordres_decaissement",
-        target_id=str(ordre.id),
-        new_value={
-            "numero_ordre": numero_ordre,
-            "requisition_id": str(req.id),
-            "numero_requisition": req.numero_requisition,
-            "beneficiaire": ordre.beneficiaire,
-            "montant": float(ordre.montant or 0),
-            "devise": ordre.devise,
-        },
+        payload=payload,
+        user=user,
+        tenant_id=tenant_id,
         ip_address=get_request_ip(request),
     )
     await db.commit()
@@ -1363,6 +1404,8 @@ async def annuler_ordre_decaissement(
     ordre.annule_le = _utcnow()
     ordre.motif_annulation = payload.motif_annulation
     ordre.updated_at = _utcnow()
+    # Une réunion imputée par cette tranche redevient imputable.
+    await liberer_imputation_de_l_ordre(db, ordre, payload.motif_annulation)
 
     await log_action(
         db,

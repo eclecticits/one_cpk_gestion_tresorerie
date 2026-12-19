@@ -1,0 +1,331 @@
+"""Réunions financées sur le reliquat d'une réquisition existante.
+
+Garanties fixées ici :
+
+- une proposition réserve son montant : deux réunions ne dépassent pas
+  ensemble le reliquat du poste, et une tranche saisie à la main non plus ;
+- seul le demandeur (ou un admin) autorise ou refuse ; l'autorisation crée une
+  tranche et fait basculer la réquisition en décaissement progressif ;
+- même poste, même devise, réquisition approuvée : sinon, refus motivé ;
+- l'imputation n'engage rien de plus sur le poste ;
+- une tranche annulée, un refus ou un retrait rendent la réunion imputable ;
+- la clôture ramène la réquisition au consommé et rend le reste au poste.
+"""
+
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from app.api.v1.endpoints.ordres_decaissement import annuler_ordre_decaissement, create_ordre_decaissement
+from app.models.budget import BudgetExercice, BudgetPoste, StatutBudget
+from app.models.caisse_centrale import CaisseCentrale
+from app.models.ligne_requisition import LigneRequisition
+from app.models.ordre_decaissement import OrdreDecaissement
+from app.models.organisation import Organisation
+from app.models.remboursement_transport import RemboursementTransport
+from app.models.service import Service
+from app.models.service_rubrique import ServiceRubrique
+from app.models.user import User
+from app.schemas.ordre_decaissement import OrdreDecaissementCancel, OrdreDecaissementCreate
+from app.schemas.requisition import LigneRequisitionInline, RequisitionCreate
+from app.services import financement_reunions as fin
+from app.services.budget_engagement import resynchroniser_engagement_requisition
+from app.services.requisition_service import create_requisition_logic
+
+
+async def _setup(db):
+    org = Organisation(nom="Réunions Test", slug=f"reu-{uuid.uuid4().hex[:8]}", is_active=True)
+    db.add(org)
+    await db.flush()
+    exercice = BudgetExercice(organisation_id=org.id, annee=2026, statut=StatutBudget.BROUILLON)
+    db.add(exercice)
+    await db.flush()
+    postes = []
+    for suffix in ("TRANSPORT", "AUTRE"):
+        poste = BudgetPoste(
+            organisation_id=org.id,
+            exercice_id=exercice.id,
+            code=f"{suffix[:3]}-{uuid.uuid4().hex[:4]}",
+            libelle=f"Poste {suffix}",
+            type="DEPENSE",
+            active=True,
+            montant_prevu=Decimal("100000"),
+            montant_engage=0,
+            montant_paye=0,
+            is_deleted=False,
+        )
+        db.add(poste)
+        postes.append(poste)
+    service = Service(organisation_id=org.id, code=f"S{uuid.uuid4().hex[:4]}", libelle="Commission", is_active=True)
+    db.add(service)
+    db.add(CaisseCentrale(organisation_id=org.id, est_ouverte=True, solde_usd=Decimal("5000"), solde_cdf=0))
+    await db.flush()
+    for poste in postes:
+        db.add(ServiceRubrique(service_id=service.id, budget_poste_id=poste.id, active=True))
+    demandeur = User(id=uuid.uuid4(), email=f"dem-{uuid.uuid4().hex[:6]}@example.com", role="admin", organisation_id=org.id)
+    secretaire = User(id=uuid.uuid4(), email=f"sec-{uuid.uuid4().hex[:6]}@example.com", role="user", organisation_id=org.id)
+    db.add_all([demandeur, secretaire])
+    await db.commit()
+    return org, demandeur, secretaire, service, postes, exercice
+
+
+async def _requisition_approuvee(db, org, user, service, poste, montant="1000", devise="USD"):
+    montant = Decimal(montant)
+    req = await create_requisition_logic(
+        db=db,
+        payload=RequisitionCreate(
+            objet="Enveloppe des réunions du trimestre",
+            mode_paiement="cash",
+            type_requisition="classique",
+            montant_total=montant,
+            devise=devise,
+            service_id=service.id,
+            created_by=user.id,
+            beneficiaire="Commission",
+            lignes=[
+                LigneRequisitionInline(
+                    budget_poste_id=poste.id,
+                    rubrique=poste.code,
+                    description="Transport",
+                    quantite=1,
+                    montant_unitaire=montant,
+                    montant_total=montant,
+                    devise=devise,
+                )
+            ],
+        ),
+        user=user,
+        tenant_id=org.id,
+    )
+    req.examen_status = "EXAMINE"
+    req.status = "APPROUVEE"
+    await db.flush()
+    await resynchroniser_engagement_requisition(db, req)
+    await db.commit()
+    return req
+
+
+async def _reunion(db, org, service, poste, montant="300", devise="USD"):
+    r = RemboursementTransport(
+        organisation_id=org.id,
+        numero_remboursement=f"REM-{uuid.uuid4().hex[:6]}",
+        instance="Conseil",
+        type_reunion="commission",
+        nature_reunion="Commission formation",
+        lieu="Siège",
+        date_reunion=datetime(2026, 12, 10, tzinfo=timezone.utc),
+        montant_total=Decimal(montant),
+        mode_financement="IMPUTATION",
+        service_id=service.id,
+        budget_poste_id=poste.id,
+        devise=devise,
+    )
+    db.add(r)
+    await db.flush()
+    return r
+
+
+async def _engage(db, poste) -> Decimal:
+    await db.refresh(poste)
+    return Decimal(poste.montant_engage or 0)
+
+
+@pytest.mark.asyncio
+async def test_proposition_reserve_le_reliquat(db_session):
+    org, demandeur, secretaire, service, postes, _ = await _setup(db_session)
+    req = await _requisition_approuvee(db_session, org, demandeur, service, postes[0])
+
+    r1 = await _reunion(db_session, org, service, postes[0], "600")
+    await fin.proposer_imputation(db_session, remboursement=r1, requisition_id=req.id, user=secretaire)
+    reliquat = await fin.reliquat_requisition(db_session, req)
+    assert reliquat.propose == Decimal("600")
+    assert reliquat.disponible_poste(postes[0].id) == Decimal("400")
+
+    r2 = await _reunion(db_session, org, service, postes[0], "500")
+    with pytest.raises(HTTPException) as exc:
+        await fin.proposer_imputation(db_session, remboursement=r2, requisition_id=req.id, user=secretaire)
+    assert exc.value.status_code == 400
+    assert "Reliquat insuffisant" in exc.value.detail
+
+    # Une tranche saisie à la main ne peut pas consommer la réservation non plus.
+    with pytest.raises(HTTPException) as exc:
+        req.decaissement_progressif = True
+        await create_ordre_decaissement(
+            payload=OrdreDecaissementCreate(
+                requisition_id=req.id, beneficiaire="Fournisseur", montant=Decimal("500"), devise="USD"
+            ),
+            request=None,
+            user=demandeur,
+            tenant_id=org.id,
+            db=db_session,
+        )
+    assert exc.value.status_code == 400
+    assert "réservé pour des réunions" in exc.value.detail
+
+
+@pytest.mark.asyncio
+async def test_autorisation_cree_une_tranche_sans_engager_plus(db_session):
+    org, demandeur, secretaire, service, postes, _ = await _setup(db_session)
+    req = await _requisition_approuvee(db_session, org, demandeur, service, postes[0])
+    engage_avant = await _engage(db_session, postes[0])
+    assert engage_avant == Decimal("1000")
+    assert not req.decaissement_progressif
+
+    r = await _reunion(db_session, org, service, postes[0], "300")
+    imp = await fin.proposer_imputation(db_session, remboursement=r, requisition_id=req.id, user=secretaire)
+
+    with pytest.raises(HTTPException) as exc:
+        await fin.autoriser_imputation(db_session, imputation=imp, user=secretaire)
+    assert exc.value.status_code == 403
+
+    ordre = await fin.autoriser_imputation(db_session, imputation=imp, user=demandeur)
+    await db_session.commit()
+
+    assert imp.statut == "AUTORISEE"
+    assert imp.bascule_progressif is True
+    assert imp.ordre_decaissement_id == ordre.id
+    await db_session.refresh(req)
+    assert req.decaissement_progressif is True
+    assert ordre.statut == "AUTORISE"
+    assert Decimal(ordre.montant) == Decimal("300")
+    assert ordre.lignes[0]["budget_poste_id"] == postes[0].id
+    assert ordre.beneficiaire.startswith("Participants")
+    assert r.numero_remboursement in (ordre.motif or "")
+    # L'engagement du poste ne bouge pas : la réunion consomme celui de la réquisition.
+    assert await _engage(db_session, postes[0]) == engage_avant
+    reliquat = await fin.reliquat_requisition(db_session, req)
+    assert reliquat.autorise == Decimal("300")
+    assert reliquat.disponible == Decimal("700")
+
+
+@pytest.mark.asyncio
+async def test_poste_devise_et_statut_doivent_concorder(db_session):
+    org, demandeur, secretaire, service, postes, _ = await _setup(db_session)
+    req = await _requisition_approuvee(db_session, org, demandeur, service, postes[0])
+
+    autre_poste = await _reunion(db_session, org, service, postes[1], "100")
+    with pytest.raises(HTTPException) as exc:
+        await fin.proposer_imputation(db_session, remboursement=autre_poste, requisition_id=req.id, user=secretaire)
+    assert "poste budgétaire" in exc.value.detail
+
+    autre_devise = await _reunion(db_session, org, service, postes[0], "100", devise="CDF")
+    with pytest.raises(HTTPException) as exc:
+        await fin.proposer_imputation(db_session, remboursement=autre_devise, requisition_id=req.id, user=secretaire)
+    assert "devise" in exc.value.detail
+
+    req.status = "EN_ATTENTE"
+    await db_session.flush()
+    r = await _reunion(db_session, org, service, postes[0], "100")
+    with pytest.raises(HTTPException) as exc:
+        await fin.proposer_imputation(db_session, remboursement=r, requisition_id=req.id, user=secretaire)
+    assert "approuvée" in exc.value.detail
+
+    req.status = "APPROUVEE"
+    await db_session.flush()
+    eligibles = await fin.requisitions_financables(
+        db_session, tenant_id=org.id, budget_poste_id=postes[0].id, devise="USD"
+    )
+    assert [e.id for e, _ in eligibles] == [req.id]
+    assert not await fin.requisitions_financables(
+        db_session, tenant_id=org.id, budget_poste_id=postes[1].id, devise="USD"
+    )
+
+
+@pytest.mark.asyncio
+async def test_annulation_refus_et_retrait_rendent_la_reunion_imputable(db_session):
+    org, demandeur, secretaire, service, postes, _ = await _setup(db_session)
+    req = await _requisition_approuvee(db_session, org, demandeur, service, postes[0])
+    r = await _reunion(db_session, org, service, postes[0], "300")
+
+    imp = await fin.proposer_imputation(db_session, remboursement=r, requisition_id=req.id, user=secretaire)
+    with pytest.raises(HTTPException) as exc:
+        await fin.proposer_imputation(db_session, remboursement=r, requisition_id=req.id, user=secretaire)
+    assert exc.value.status_code == 409
+
+    await fin.refuser_imputation(db_session, imputation=imp, user=demandeur, motif="Hors objet")
+    assert imp.statut == "REFUSEE"
+
+    imp2 = await fin.proposer_imputation(db_session, remboursement=r, requisition_id=req.id, user=secretaire)
+    await fin.retirer_imputation(db_session, imputation=imp2, user=secretaire, motif=None)
+    assert imp2.statut == "RETIREE"
+
+    imp3 = await fin.proposer_imputation(db_session, remboursement=r, requisition_id=req.id, user=secretaire)
+    ordre = await fin.autoriser_imputation(db_session, imputation=imp3, user=demandeur)
+    await db_session.commit()
+
+    await annuler_ordre_decaissement(
+        ordre_id=str(ordre.id),
+        payload=OrdreDecaissementCancel(motif_annulation="Réunion reportée"),
+        request=None,
+        user=demandeur,
+        tenant_id=org.id,
+        db=db_session,
+    )
+    await db_session.refresh(imp3)
+    assert imp3.statut == "ANNULEE"
+    reliquat = await fin.reliquat_requisition(db_session, req)
+    assert reliquat.disponible == Decimal("1000")
+
+    imp4 = await fin.proposer_imputation(db_session, remboursement=r, requisition_id=req.id, user=secretaire)
+    assert imp4.statut == "PROPOSEE"
+
+
+@pytest.mark.asyncio
+async def test_cloture_rend_le_reliquat_au_poste(db_session):
+    org, demandeur, secretaire, service, postes, exercice = await _setup(db_session)
+    req = await _requisition_approuvee(db_session, org, demandeur, service, postes[0])
+    r1 = await _reunion(db_session, org, service, postes[0], "300")
+    imp = await fin.proposer_imputation(db_session, remboursement=r1, requisition_id=req.id, user=secretaire)
+    await fin.autoriser_imputation(db_session, imputation=imp, user=demandeur)
+
+    # Une réunion encore en attente bloque la clôture.
+    r2 = await _reunion(db_session, org, service, postes[0], "100")
+    attente = await fin.proposer_imputation(db_session, remboursement=r2, requisition_id=req.id, user=secretaire)
+    await db_session.commit()
+    with pytest.raises(HTTPException) as exc:
+        await fin.cloturer_reliquat(db_session, tenant_id=org.id, requisition_id=req.id, user=demandeur)
+    assert exc.value.status_code == 409
+    await fin.retirer_imputation(db_session, imputation=attente, user=secretaire, motif="Plus tard")
+    await db_session.commit()
+
+    a_clore = await fin.requisitions_a_cloturer(db_session, tenant_id=org.id, exercice_id=exercice.id)
+    assert [x.id for x in a_clore] == [req.id]
+
+    req, rendu = await fin.cloturer_reliquat(db_session, tenant_id=org.id, requisition_id=req.id, user=demandeur)
+    await db_session.commit()
+    assert rendu == Decimal("700")
+    assert Decimal(req.montant_total) == Decimal("300")
+    assert Decimal(req.montant_avant_cloture) == Decimal("1000")
+    assert req.reliquat_cloture_le is not None
+    ligne = (
+        await db_session.execute(select(LigneRequisition).where(LigneRequisition.requisition_id == req.id))
+    ).scalar_one()
+    assert Decimal(ligne.montant_total) == Decimal("300")
+    assert Decimal(ligne.montant_avant_cloture) == Decimal("1000")
+    assert await _engage(db_session, postes[0]) == Decimal("300")
+
+    # Plus de tranche ni de réunion sur une réquisition clôturée.
+    r3 = await _reunion(db_session, org, service, postes[0], "10")
+    with pytest.raises(HTTPException) as exc:
+        await fin.proposer_imputation(db_session, remboursement=r3, requisition_id=req.id, user=secretaire)
+    assert "clôturé" in exc.value.detail
+    with pytest.raises(HTTPException) as exc:
+        await create_ordre_decaissement(
+            payload=OrdreDecaissementCreate(
+                requisition_id=req.id, beneficiaire="Fournisseur", montant=Decimal("1"), devise="USD"
+            ),
+            request=None,
+            user=demandeur,
+            tenant_id=org.id,
+            db=db_session,
+        )
+    assert "clôturé" in exc.value.detail
+    assert not await fin.requisitions_a_cloturer(db_session, tenant_id=org.id, exercice_id=exercice.id)
+    ordres = (
+        await db_session.execute(select(OrdreDecaissement).where(OrdreDecaissement.requisition_id == req.id))
+    ).scalars().all()
+    assert len(ordres) == 1

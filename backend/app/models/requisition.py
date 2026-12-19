@@ -147,6 +147,11 @@ class Requisition(BeneficiaireIdentifieMixin, Base):
         index=True,
     )
     notes_a_valoir: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: Clôture du reliquat (fin d'exercice) : la réquisition est ramenée au
+    #: montant consommé ; `montant_avant_cloture` garde le montant approuvé.
+    reliquat_cloture_le: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reliquat_cloture_par: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    montant_avant_cloture: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     pdf_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     import_source: Mapped[str | None] = mapped_column(String(50), nullable=True)
 

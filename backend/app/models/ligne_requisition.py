@@ -55,3 +55,5 @@ class LigneRequisition(Base):
     budget_poste_libelle_snapshot: Mapped[str | None] = mapped_column(String(255), nullable=True)
     montant_alloue_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)
     montant_disponible_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)
+    #: Montant approuvé de la ligne avant la clôture du reliquat.
+    montant_avant_cloture: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)

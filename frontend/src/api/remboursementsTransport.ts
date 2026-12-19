@@ -123,10 +123,150 @@ export function deposerPieceRemboursement(remboursementId: string, kind: PieceRe
   return apiRequest<PiecesRemboursement>('POST', pieceRemboursementPath(remboursementId, kind), form)
 }
 
-export function annexerPiecesReunion(brouillonId: string, requisitionId: string) {
+export function annexerPiecesReunion(brouillonId: string, requisitionId: string, remboursementId?: string | null) {
   return apiRequest<unknown[]>('POST', `/remboursements-transport/brouillons/${brouillonId}/annexer`, {
+    body: { requisition_id: requisitionId, remboursement_id: remboursementId || null },
+  })
+}
+
+// ----------------------------------------------------------------------
+// Réunion financée sur le reliquat d'une réquisition existante : le service
+// propose, le demandeur de la réquisition autorise (la réunion devient une
+// tranche) ou refuse. En fin d'exercice, le reliquat se clôture.
+// ----------------------------------------------------------------------
+
+export type ImputationReunionStatut = 'PROPOSEE' | 'AUTORISEE' | 'REFUSEE' | 'RETIREE' | 'ANNULEE'
+
+export type ImputationReunion = {
+  id: string
+  remboursement_id: string
+  numero_remboursement?: string | null
+  date_reunion?: string | null
+  nature_reunion?: string | null
+  requisition_id: string
+  numero_requisition?: string | null
+  objet_requisition?: string | null
+  demandeur_id?: string | null
+  demandeur_nom?: string | null
+  budget_poste_id: number
+  budget_poste_code?: string | null
+  budget_poste_libelle?: string | null
+  montant: string | number
+  devise: string
+  statut: ImputationReunionStatut
+  ordre_decaissement_id?: string | null
+  numero_ordre?: string | null
+  ordre_statut?: 'AUTORISE' | 'PAYE' | 'ANNULE' | null
+  bascule_progressif: boolean
+  proposee_par_nom?: string | null
+  proposee_le: string
+  decidee_par_nom?: string | null
+  decidee_le?: string | null
+  motif?: string | null
+  peut_decider: boolean
+}
+
+export type RequisitionFinancable = {
+  id: string
+  numero_requisition: string
+  objet: string
+  status: string
+  devise: string
+  montant_total: string | number
+  disponible_poste: string | number
+  decaissement_progressif: boolean
+  service_id?: number | null
+  service_libelle?: string | null
+  demandeur_nom?: string | null
+  date_requisition?: string | null
+}
+
+export type ReliquatPoste = {
+  budget_poste_id: number | null
+  budget_poste_code?: string | null
+  budget_poste_libelle?: string | null
+  enveloppe: string | number
+  paye: string | number
+  autorise: string | number
+  propose: string | number
+  disponible: string | number
+}
+
+export type ReliquatRequisition = {
+  requisition_id: string
+  numero_requisition?: string | null
+  devise: string
+  montant_total: string | number
+  montant_avant_cloture?: string | number | null
+  paye: string | number
+  autorise: string | number
+  propose: string | number
+  disponible: string | number
+  decaissement_progressif: boolean
+  reliquat_cloture_le?: string | null
+  peut_cloturer: boolean
+  postes: ReliquatPoste[]
+  imputations: ImputationReunion[]
+}
+
+/** Libellé et couleurs d'une imputation, statut de la tranche compris. */
+export function etatImputation(imp: Pick<ImputationReunion, 'statut' | 'ordre_statut'>): {
+  libelle: string
+  bg: string
+  color: string
+} {
+  if (imp.statut === 'AUTORISEE' && imp.ordre_statut === 'PAYE') return { libelle: 'Payée', bg: '#dcfce7', color: '#15803d' }
+  if (imp.statut === 'AUTORISEE') return { libelle: 'Autorisée', bg: '#dbeafe', color: '#1d4ed8' }
+  if (imp.statut === 'PROPOSEE') return { libelle: 'En attente du demandeur', bg: '#fef3c7', color: '#b45309' }
+  if (imp.statut === 'REFUSEE') return { libelle: 'Refusée', bg: '#fee2e2', color: '#b91c1c' }
+  if (imp.statut === 'ANNULEE') return { libelle: 'Tranche annulée', bg: '#fee2e2', color: '#b91c1c' }
+  return { libelle: 'Retirée', bg: '#f3f4f6', color: '#374151' }
+}
+
+export function listRequisitionsFinancables(budgetPosteId: number | string, devise = 'USD') {
+  return apiRequest<RequisitionFinancable[]>('GET', '/remboursements-transport/requisitions-financables', {
+    params: { budget_poste_id: budgetPosteId, devise },
+  })
+}
+
+export function proposerImputation(remboursementId: string, requisitionId: string) {
+  return apiRequest<ImputationReunion>('POST', `/remboursements-transport/${remboursementId}/imputation`, {
     body: { requisition_id: requisitionId },
   })
+}
+
+export function retirerImputation(imputationId: string, motif?: string) {
+  return apiRequest<ImputationReunion>('POST', `/remboursements-transport/imputations/${imputationId}/retirer`, {
+    body: { motif: motif || null },
+  })
+}
+
+export function listImputationsADecider() {
+  return apiRequest<ImputationReunion[]>('GET', '/financement-reunions/imputations', { params: { a_decider: true } })
+}
+
+export function autoriserImputation(imputationId: string) {
+  return apiRequest<ImputationReunion>('POST', `/financement-reunions/imputations/${imputationId}/autoriser`, {
+    body: {},
+  })
+}
+
+export function refuserImputation(imputationId: string, motif: string) {
+  return apiRequest<ImputationReunion>('POST', `/financement-reunions/imputations/${imputationId}/refuser`, {
+    body: { motif },
+  })
+}
+
+export function getReliquatRequisition(requisitionId: string) {
+  return apiRequest<ReliquatRequisition>('GET', `/financement-reunions/requisitions/${requisitionId}/reliquat`)
+}
+
+export function cloturerReliquat(requisitionId: string) {
+  return apiRequest<{ montant_rendu: string | number; montant_apres: string | number; status: string }>(
+    'POST',
+    `/financement-reunions/requisitions/${requisitionId}/cloturer-reliquat`,
+    { body: {} },
+  )
 }
 
 // Remboursements de transport d'un dossier, avec leurs participants : de quoi

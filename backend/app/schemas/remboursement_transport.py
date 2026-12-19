@@ -52,6 +52,121 @@ class RemboursementTransportBase(DecimalBaseModel):
 
 class RemboursementTransportCreate(RemboursementTransportBase):
     created_by: UUID | None = None
+    #: REQUISITION_PROPRE : `requisition_id` est la réquisition créée pour la
+    #: réunion (circuit historique). IMPUTATION : la réunion est proposée sur le
+    #: reliquat de `financement_requisition_id`, sans réquisition propre.
+    mode_financement: Literal["REQUISITION_PROPRE", "IMPUTATION"] = "REQUISITION_PROPRE"
+    financement_requisition_id: UUID | None = None
+    service_id: int | None = None
+    budget_poste_id: int | None = None
+    devise: Literal["USD", "CDF"] = "USD"
+
+
+class ImputationReunionOut(DecimalBaseModel):
+    id: UUID
+    remboursement_id: UUID
+    numero_remboursement: str | None = None
+    date_reunion: datetime | None = None
+    nature_reunion: str | None = None
+    requisition_id: UUID
+    numero_requisition: str | None = None
+    objet_requisition: str | None = None
+    demandeur_id: UUID | None = None
+    demandeur_nom: str | None = None
+    budget_poste_id: int
+    budget_poste_code: str | None = None
+    budget_poste_libelle: str | None = None
+    montant: Decimal
+    devise: str
+    #: PROPOSEE, AUTORISEE, REFUSEE, RETIREE, ANNULEE.
+    statut: str
+    #: Statut de la tranche une fois autorisée : AUTORISE, PAYE, ANNULE.
+    ordre_decaissement_id: UUID | None = None
+    numero_ordre: str | None = None
+    ordre_statut: str | None = None
+    bascule_progressif: bool = False
+    proposee_par_nom: str | None = None
+    proposee_le: datetime
+    decidee_par_nom: str | None = None
+    decidee_le: datetime | None = None
+    motif: str | None = None
+    #: L'utilisateur courant peut-il autoriser ou refuser (demandeur ou admin) ?
+    peut_decider: bool = False
+
+
+class ImputationProposer(DecimalBaseModel):
+    requisition_id: UUID
+
+
+class ImputationAutoriser(DecimalBaseModel):
+    mode_paiement: str | None = None
+    compte_bancaire_id: int | None = None
+    caisse_id: int | None = None
+
+
+class ImputationMotif(DecimalBaseModel):
+    motif: str | None = Field(default=None, max_length=2000)
+
+
+class ImputationRefuser(DecimalBaseModel):
+    motif: str = Field(min_length=3, max_length=2000)
+
+
+class RequisitionFinancable(DecimalBaseModel):
+    id: UUID
+    numero_requisition: str
+    objet: str
+    status: str
+    devise: str
+    montant_total: Decimal
+    disponible_poste: Decimal
+    decaissement_progressif: bool
+    service_id: int | None = None
+    service_libelle: str | None = None
+    demandeur_nom: str | None = None
+    date_requisition: datetime | None = None
+
+
+class ReliquatPosteOut(DecimalBaseModel):
+    budget_poste_id: int | None = None
+    budget_poste_code: str | None = None
+    budget_poste_libelle: str | None = None
+    enveloppe: Decimal
+    paye: Decimal
+    autorise: Decimal
+    propose: Decimal
+    disponible: Decimal
+
+
+class ReliquatRequisitionOut(DecimalBaseModel):
+    requisition_id: UUID
+    numero_requisition: str | None = None
+    devise: str
+    montant_total: Decimal
+    montant_avant_cloture: Decimal | None = None
+    paye: Decimal
+    autorise: Decimal
+    propose: Decimal
+    disponible: Decimal
+    decaissement_progressif: bool
+    reliquat_cloture_le: datetime | None = None
+    peut_cloturer: bool = False
+    postes: list[ReliquatPosteOut]
+    imputations: list[ImputationReunionOut]
+
+
+class ClotureReliquatOut(DecimalBaseModel):
+    requisition_id: UUID
+    numero_requisition: str | None = None
+    montant_avant: Decimal
+    montant_apres: Decimal
+    montant_rendu: Decimal
+    status: str
+
+
+class ClotureExerciceOut(DecimalBaseModel):
+    cloturees: list[ClotureReliquatOut]
+    ignorees: list[dict]
 
 
 class RemboursementTransportResponse(RemboursementTransportBase):
@@ -75,6 +190,11 @@ class RemboursementTransportResponse(RemboursementTransportBase):
     signataire_d_nom: str | None = None
     participants: list[ParticipantTransportResponse] | None = None
     requisition: RequisitionWithUserOut | None = None
+    mode_financement: str = "REQUISITION_PROPRE"
+    budget_poste_id: int | None = None
+    devise: str = "USD"
+    #: Imputation en cours (ou la dernière) d'une réunion financée sur une autre réquisition.
+    imputation: ImputationReunionOut | None = None
 
     model_config = ConfigDict(from_attributes=True, json_encoders={Decimal: str})
 
@@ -131,3 +251,6 @@ class ConvocationResultat(DecimalBaseModel):
 
 class PiecesReunionAnnexer(DecimalBaseModel):
     requisition_id: UUID
+    #: Réunion imputée : ses pièces vont à la réquisition qui la finance,
+    #: rattachées à elle seule.
+    remboursement_id: UUID | None = None
