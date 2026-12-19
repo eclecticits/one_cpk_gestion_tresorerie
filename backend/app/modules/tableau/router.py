@@ -87,8 +87,8 @@ FiltreSexe = Literal["M", "F"]
 FiltreAnciennete = Literal["Ancien", "Nouveau"]
 FiltreSituation = Literal["en_exercice", "sortis", "tous", "DECEDE", "DEMISSIONNAIRE", "RADIE", "OMIS", "CESSE", "TRANSFERE"]
 #: Statut « Actif » d'un membre inscrit : « inconnu » garde ceux dont le statut n'est pas renseigné.
-FiltreActif = bool | Literal["inconnu"]
-_ACTIF_PARAMETRE = {"true": True, "false": False, "inconnu": "inconnu"}
+FiltreActif = bool | Literal["inconnu", "retour"]
+_ACTIF_PARAMETRE = {"true": True, "false": False, "inconnu": "inconnu", "retour": "retour"}
 FiltreConclusion = Literal["INSCRIT", "NON INSCRIT", "À DÉLIBÉRER", "SANS"]
 FiltreCotisation = Literal["payee", "partielle", "non_payee", "inconnue"]
 FiltreOuiNon = Literal["oui", "non", "inconnu"]
@@ -237,8 +237,10 @@ async def get_base(
     province: str | None = Query(default=None, max_length=100),
     sexe: FiltreSexe | None = Query(default=None),
     anciennete: FiltreAnciennete | None = Query(default=None),
-    actif: Literal["true", "false", "inconnu"] | None = Query(
-        default=None, description="Statut « Actif » : true, false, ou inconnu (non renseigné)",
+    actif: Literal["true", "false", "inconnu", "retour"] | None = Query(
+        default=None,
+        description="Statut « Actif » : true (membres de retour compris), false, inconnu (non renseigné), "
+        "ou retour (de retour au Tableau cette année)",
     ),
     situation: FiltreSituation = Query(
         default="en_exercice", description="Par défaut, les membres sortis du Tableau sont écartés",
@@ -617,7 +619,11 @@ async def export_rapport_complet_tableau(
         default="heures", description="Colonne formation : NHV chiffré (heures) ou OUI/NON (oui_non).",
     ),
     personne: Literal["toutes", "physique", "morale"] = Query(default="toutes"),
-    actif: Literal["tous", "oui", "non", "inconnu"] = Query(default="tous"),
+    actif: Literal["tous", "oui_retour", "oui", "retour", "non", "inconnu"] = Query(
+        default="tous",
+        description="oui_retour : en exercice et de retour cette année ; retour : de retour seulement ; "
+        "non : inactifs non revenus.",
+    ),
     definitif: bool = Query(
         default=False, description="Rapport définitif, signé ; absent : projet (filigrane, sans signature).",
     ),

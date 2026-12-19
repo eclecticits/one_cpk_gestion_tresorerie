@@ -225,13 +225,15 @@ def test_annees_d_arrieres():
 
 
 def test_est_retour_reconnu():
-    assert est_retour_reconnu(False, SOLDE_AVEC_ARRIERES, 1)
-    assert est_retour_reconnu(False, SOLDE_AVEC_ARRIERES, 2)
-    assert not est_retour_reconnu(False, SOLDE_AVEC_ARRIERES, 3)          # arriérés de 2 ans seulement
-    assert not est_retour_reconnu(True, SOLDE_AVEC_ARRIERES, 1)           # il était actif
-    assert not est_retour_reconnu(False, {**SOLDE_AVEC_ARRIERES, "etat": "partielle"}, 1)
-    assert not est_retour_reconnu(False, {"etat": "payee", "du_n": "600.00", "du_anterieur": "0.00"}, 1)  # pas d'arriérés
-    assert not est_retour_reconnu(False, None, 1)
+    # Deux conditions : inactif, cotisation soldée. Aucun minimum d'arriérés.
+    assert est_retour_reconnu(False, SOLDE_AVEC_ARRIERES)
+    assert est_retour_reconnu(False, {"etat": "payee", "du_n": "600.00", "du_anterieur": "0.00"})  # sans arriérés
+    # Attestation comptable, sans note de débit : soldé aussi.
+    assert est_retour_reconnu(False, {"etat": "payee", "du_n": "0.00", "du_anterieur": "0.00", "nb_notes": 0, "attestee": True})
+    assert not est_retour_reconnu(True, SOLDE_AVEC_ARRIERES)           # il était actif
+    assert not est_retour_reconnu(None, SOLDE_AVEC_ARRIERES)           # statut non renseigné
+    assert not est_retour_reconnu(False, {**SOLDE_AVEC_ARRIERES, "etat": "partielle"})
+    assert not est_retour_reconnu(False, None)
 
 
 async def test_un_inactif_qui_solde_cotisation_et_arrieres_est_reconnu_de_retour(db_session, admin_isole, monkeypatch):
@@ -244,12 +246,65 @@ async def test_un_inactif_qui_solde_cotisation_et_arrieres_est_reconnu_de_retour
 
     async def notes(_db, _org, exercice):
         assert exercice == "2026"
-        # Le premier a tout soldé, arriérés compris ; le second n'a payé que l'année.
-        return {"EC1298801": SOLDE_AVEC_ARRIERES, "EC1298802": {"etat": "payee", "du_n": "600.00", "du_anterieur": "0.00"}}
+        # Le premier a tout soldé, arriérés compris ; le second n'a soldé que partiellement.
+        return {"EC1298801": SOLDE_AVEC_ARRIERES, "EC1298802": {**SOLDE_AVEC_ARRIERES, "etat": "partielle"}}
 
     monkeypatch.setattr(tableau_service, "_cotisations_notes", notes)
-    assert await retours_reconnus(db_session, org, 1) == {ANCIEN: 2026}
+    assert await retours_reconnus(db_session, org) == {ANCIEN: 2026}
     reglages = await tableau_service.reglages_conseil(db_session, org)
     assert reglages.annee_retour(ANCIEN, 2026) == 2026
     assert reglages.palier_formation(ANCIEN, 2027) is reglages.formation_retour
     assert reglages.annee_retour("EC/12.98802", 2026) is None
+
+
+async def test_un_membre_de_retour_compte_en_exercice_et_se_filtre_a_part(db_session, admin_isole, monkeypatch):
+    """Le fichier le dit inactif ; revenu en soldant, il compte en exercice, jamais parmi
+    les inactifs, et le filtre « retour » ne garde que lui."""
+    org = admin_isole.organisation_id
+    await import_source_snapshot(
+        db_session, admin_isole, org, "pp-retour-filtre-2026.xlsx",
+        _xlsx(["N° Ordre", "Nom", "Statut", "Actif"], [
+            [ANCIEN, "LUBAMBA Marc", "salarié", "Non"],
+            ["EC/12.98802", "TSHIBANGU Eric", "salarié", "Non"],
+            ["EC/12.98803", "KASONGO Paul", "salarié", "Oui"],
+        ]),
+        "personnes_physiques", "2026", date(2026, 10, 31),
+    )
+
+    async def notes(_db, _org, exercice):
+        return {"EC1298801": SOLDE_AVEC_ARRIERES}
+
+    monkeypatch.setattr(tableau_service, "_cotisations_notes", notes)
+
+    async def numeros(actif):
+        base = await tableau_service.get_base_tableau(db_session, [org], exercice="2026", actif=actif, avec_effectifs=True)
+        return {m["numero_ordre"] for m in base["membres_a_completer"]}, base["effectifs_situation"]
+
+    en_exercice, effectifs = await numeros(True)
+    assert en_exercice == {ANCIEN, "EC/12.98803"}
+    assert (await numeros(False))[0] == {"EC/12.98802"}
+    assert (await numeros("retour"))[0] == {ANCIEN}
+    assert (effectifs["en_exercice:true"], effectifs["en_exercice:false"], effectifs["en_exercice:retour"]) == (2, 1, 1)
+
+
+def test_le_rapport_compte_les_retours_en_exercice_et_les_liste_a_part():
+    from app.modules.tableau import rapport_complet
+
+    revenu = {"categorie": "EC Salarié", "actif": False, "de_retour": True, "numero_ordre": ANCIEN, "nom": "LUBAMBA Marc",
+              "conclusion": "INSCRIT", "annees_arrieres": 2}
+    inactif = {"categorie": "EC Salarié", "actif": False, "numero_ordre": "EC/12.98802", "nom": "TSHIBANGU Eric"}
+    actif = {"categorie": "EC Salarié", "actif": True, "numero_ordre": "EC/12.98803", "nom": "KASONGO Paul"}
+    garde = lambda filtre: [d["nom"] for d in (revenu, inactif, actif) if rapport_complet.dans_le_filtre(d, "toutes", filtre)]
+    assert garde("oui_retour") == ["LUBAMBA Marc", "KASONGO Paul"]
+    assert garde("oui") == ["KASONGO Paul"]
+    assert garde("retour") == ["LUBAMBA Marc"]
+    assert garde("non") == ["TSHIBANGU Eric"]
+
+    section = rapport_complet._section_retours([revenu, actif], rapport_complet.ContexteRapport(
+        exercice="2026", date_situation=None, source="", organisation="", contact="", logo=None,
+        reglages=None, exercice_annee=2026, genere_le=date(2026, 12, 19),
+    ))
+    assert section["titre"] == "MEMBRES DE RETOUR AU TABLEAU EN 2026" and section["total"] == 1
+    assert section["lignes"][0][5] == "Cotisation et arriérés soldés (2 ans)"
+    donnees = {"sections": [{"titre": "SECTION A3"}], "retours": section, "retours_seuls": True}
+    assert rapport_complet.sections_a_lister(donnees) == [section]

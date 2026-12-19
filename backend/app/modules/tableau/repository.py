@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from dataclasses import dataclass
 from typing import Literal
 
 from sqlalchemy import (
@@ -13,6 +14,7 @@ from sqlalchemy import (
     and_,
     case,
     cast,
+    false,
     func,
     literal,
     literal_column,
@@ -216,13 +218,36 @@ def _situation_sortie_sql(organisation, numero, exercice: str):
     )
 
 
-#: Filtre du statut « Actif » : vrai, faux, ou « inconnu » pour un statut non renseigné.
-FiltreActifValeur = bool | Literal["inconnu"] | None
+@dataclass(frozen=True)
+class ActifAvecRetours:
+    """Le filtre « Actif », avec les membres de retour au Tableau cette année-là.
+
+    Un membre revenu (inactif, puis cotisation soldée) reste « inactif »
+    dans le fichier : il compte pourtant parmi les membres en exercice, et non parmi
+    les inactifs. « retour » ne garde que lui. `retours` : N° d'ordre normalisés.
+    """
+    valeur: bool | Literal["inconnu", "retour"]
+    retours: tuple[str, ...]
 
 
-def condition_actif(colonne, actif: FiltreActifValeur):
-    """`colonne IS vrai/faux`, ou `IS NULL` pour un statut non renseigné."""
-    return colonne.is_(None if actif == "inconnu" else actif)
+#: Filtre du statut « Actif » : vrai, faux, « inconnu » pour un statut non renseigné,
+#: ou le même avec les membres de retour (voir `ActifAvecRetours`).
+FiltreActifValeur = bool | Literal["inconnu"] | ActifAvecRetours | None
+
+
+def condition_actif(colonne, actif: FiltreActifValeur, numero=None):
+    """`colonne IS vrai/faux`, ou `IS NULL` pour un statut non renseigné.
+
+    Avec les retours : « vrai » les inclut, « faux » et « inconnu » les écartent,
+    « retour » ne garde qu'eux."""
+    if not isinstance(actif, ActifAvecRetours):
+        return colonne.is_(None if actif == "inconnu" else actif)
+    revenu = cle_numero_sql(numero).in_(actif.retours) if actif.retours else false()
+    if actif.valeur == "retour":
+        return revenu
+    if actif.valeur is True:
+        return or_(colonne.is_(True), revenu)
+    return and_(colonne.is_(None if actif.valeur == "inconnu" else False), ~revenu)
 
 
 def filtre_situation(organisation, numero, exercice: str, situation: str | None):
@@ -502,7 +527,7 @@ def _base_filtrage(
             ),
         ))
     if actif is not None:
-        q = q.where(condition_actif(_actif_dossier_sql(organisation_ids, exercice), actif))
+        q = q.where(condition_actif(_actif_dossier_sql(organisation_ids, exercice), actif, TableauDossier.numero_ordre))
     if province:
         provinces = _provinces_membres(organisation_ids, exercice)
         q = q.where(
@@ -866,7 +891,7 @@ def _membres_a_completer(
     if anciennete:
         filtres.append(_filtre_anciennete(union.c.numero_ordre, exercice, anciennete))
     if actif is not None:
-        filtres.append(condition_actif(union.c.actif, actif))
+        filtres.append(condition_actif(union.c.actif, actif, union.c.numero_ordre))
     condition = filtre_situation(union.c.organisation_id, union.c.numero_ordre, exercice, situation)
     if condition is not None:
         filtres.append(condition)
@@ -1067,8 +1092,12 @@ async def effectifs_situation(
     province: str | None = None,
     sexe: str | None = None,
     anciennete: str | None = None,
+    retours: tuple[str, ...] = (),
 ) -> dict[str, int]:
     """Effectif de chaque choix du filtre « Situation au Tableau », les autres filtres appliqués.
+
+    `retours` : N° d'ordre normalisés des membres de retour cette année-là ; comptés
+    en exercice (« en_exercice:true ») et à part (« en_exercice:retour »), jamais inactifs.
 
     Clés : les valeurs du filtre (« en_exercice », « en_exercice:true »,
     « en_exercice:false », « en_exercice:inconnu », « sortis », un code de sortie,
@@ -1079,11 +1108,16 @@ async def effectifs_situation(
         recherche=recherche, categorie=categorie, organisation_id=organisation_id,
         personne=personne, province=province, sexe=sexe, anciennete=anciennete,
     )
+
+    def revenu(numero):
+        return (cle_numero_sql(numero).in_(retours) if retours else false()).label("revenu")
+
     classee = _base_classee(organisation_ids, exercice)
     dossiers = _base_filtrage(
         select(
             _situation_sortie_sql(TableauDossier.organisation_id, TableauDossier.numero_ordre, exercice).label("situation"),
             _actif_dossier_sql(organisation_ids, exercice).label("actif"),
+            revenu(TableauDossier.numero_ordre),
         )
         .join(classee, classee.c.dossier_id == TableauDossier.id)
         .where(classee.c.rang == 1),
@@ -1097,29 +1131,33 @@ async def effectifs_situation(
             select(
                 _situation_sortie_sql(union.c.organisation_id, union.c.numero_ordre, exercice).label("situation"),
                 union.c.actif.label("actif"),
+                revenu(union.c.numero_ordre),
             ).where(*filtres).subquery()
         )
-    compte: dict[tuple[str | None, bool | None], int] = {}
+    compte: dict[tuple[str | None, bool | None, bool], int] = {}
     for groupe in groupes:
         lignes = await db.execute(
-            select(groupe.c.situation, groupe.c.actif, func.count()).group_by(groupe.c.situation, groupe.c.actif)
+            select(groupe.c.situation, groupe.c.actif, groupe.c.revenu, func.count())
+            .group_by(groupe.c.situation, groupe.c.actif, groupe.c.revenu)
         )
-        for situation, actif, nombre in lignes.all():
-            compte[(situation, actif)] = compte.get((situation, actif), 0) + nombre
+        for situation, actif, est_revenu, nombre in lignes.all():
+            cle = (situation, actif, bool(est_revenu))
+            compte[cle] = compte.get(cle, 0) + nombre
 
     def somme(condition) -> int:
         return sum(nombre for cle, nombre in compte.items() if condition(*cle))
 
     effectifs = {
-        "en_exercice": somme(lambda s, a: s is None),
-        "en_exercice:true": somme(lambda s, a: s is None and a is True),
-        "en_exercice:false": somme(lambda s, a: s is None and a is False),
-        "en_exercice:inconnu": somme(lambda s, a: s is None and a is None),
-        "sortis": somme(lambda s, a: s is not None),
-        "tous": somme(lambda s, a: True),
+        "en_exercice": somme(lambda s, a, r: s is None),
+        "en_exercice:true": somme(lambda s, a, r: s is None and (a is True or r)),
+        "en_exercice:false": somme(lambda s, a, r: s is None and a is False and not r),
+        "en_exercice:inconnu": somme(lambda s, a, r: s is None and a is None and not r),
+        "en_exercice:retour": somme(lambda s, a, r: s is None and r),
+        "sortis": somme(lambda s, a, r: s is not None),
+        "tous": somme(lambda s, a, r: True),
     }
     for code in CODES_SORTIE:
-        effectifs[code] = somme(lambda s, a, code=code: s == code)
+        effectifs[code] = somme(lambda s, a, r, code=code: s == code)
     return effectifs
 
 

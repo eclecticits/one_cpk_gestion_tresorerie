@@ -50,6 +50,7 @@ from .report_generator import generate_analyse_report, generate_pv
 from .signature import signature_commission
 from .repository import (
     dernier_exercice,
+    ActifAvecRetours,
     effectifs_situation,
     get_analyse_for_import,
     get_base_summary,
@@ -1882,6 +1883,14 @@ async def get_base_tableau(
     if organisation_id is not None and organisation_id not in organisation_ids:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Conseil hors du périmètre autorisé.")
 
+    # Les membres de retour cette année : comptés en exercice même si le fichier
+    # les dit inactifs, et filtrables à part (« retour »).
+    retours: tuple[str, ...] = ()
+    if actif is not None or avec_effectifs:
+        retours = await retours_de_l_annee(db, organisation_ids, _exercice_annee(exercice))
+    if actif is not None and not isinstance(actif, ActifAvecRetours) and (retours or actif == "retour"):
+        actif = ActifAvecRetours(actif, retours)
+
     analyse_import_res = await db.execute(
         select(TableauImport.id)
         .where(
@@ -2207,7 +2216,7 @@ async def get_base_tableau(
         effectifs = await effectifs_situation(
             db, organisation_ids, exercice, anomalie_only=anomalie_only, recherche=recherche,
             categorie=categorie, organisation_id=organisation_id, personne=personne,
-            province=province, sexe=sexe, anciennete=anciennete,
+            province=province, sexe=sexe, anciennete=anciennete, retours=retours,
         )
     return {
         "exercice": exercice,
@@ -2974,6 +2983,22 @@ async def invalider_tous_exercices(db: AsyncSession, organisation_id: int) -> No
         await _invalider_analyses(db, organisation_id, exercice)
 
 
+async def retours_de_l_annee(db: AsyncSession, organisation_ids: list[int], annee: int | None) -> tuple[str, ...]:
+    """N° d'ordre normalisés des membres revenus au Tableau l'année de l'exercice,
+    dans les conseils donnés : inactifs, puis cotisation soldée, ou
+    retour déclaré (sortie levée, remise en exercice)."""
+    from .retours import retours_du_conseil
+
+    if annee is None:
+        return ()
+    numeros: set[str] = set()
+    for org_id in organisation_ids:
+        ligne = await _ligne_reglages(db, org_id)
+        annees_min = verdict_engine.TableauReglages.from_dict(ligne.reglages if ligne else None).retour_annees_min
+        numeros.update(n for n, a in (await retours_du_conseil(db, org_id, annees_min)).items() if a == annee)
+    return tuple(sorted(numeros))
+
+
 async def reglages_conseil(db: AsyncSession, organisation_id: int) -> verdict_engine.TableauReglages:
     """Les réglages du conseil, les mêmes pour tous les exercices et quel que soit l'import."""
     from .retours import retours_du_conseil
@@ -3367,8 +3392,24 @@ async def export_rapport_complet(
     dossiers = [d for d in dossiers if _norm_numero_ordre(d.get("numero_ordre")) not in numeros_ecartes]
     if not dossiers:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Aucun membre pour l'exercice {imp.exercice}.")
+    # De retour au Tableau cette année : inactif dans le fichier, mais revenu en soldant
+    # leur cotisation. Le rapport le compte en exercice et le présente à part.
+    from app.services.notes_debit_import import cle_numero_ordre
+
+    from .retours import annees_d_arrieres
+
+    annee_rapport = _exercice_annee(imp.exercice)
+    for d in dossiers:
+        retour = reglages_rapport.annee_retour(d.get("numero_ordre"), annee_rapport)
+        d["de_retour"] = retour is not None and retour == annee_rapport
+        if d["de_retour"]:
+            notes = cotisations.get(cle_numero_ordre(d.get("numero_ordre"))) or {}
+            d["annees_arrieres"] = annees_d_arrieres(notes) if notes else None
+            d["attestee"] = bool(notes.get("attestee")) and not notes.get("nb_notes")
     dossiers_filtres = [d for d in dossiers if rapport_complet.dans_le_filtre(d, personne, actif)]
     if not dossiers_filtres:
+        if actif == "retour":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Aucun membre de retour au Tableau en {imp.exercice}.")
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Aucun membre ne correspond aux filtres Personne et Statut pour l'exercice {imp.exercice}.")
     if categorie and not any(rapport_complet.norm_categorie(d.get("categorie")) == categorie for d in dossiers_filtres):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Aucun membre de la catégorie {categorie} pour l'exercice {imp.exercice}.")

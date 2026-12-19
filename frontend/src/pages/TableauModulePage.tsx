@@ -41,6 +41,7 @@ import {
   runTableauAnalyseBase,
   getTableauStats,
   FILTRE_STATS_DEFAUT,
+  type RapportActif,
   type StatsActif,
   type StatsPersonne,
   listTableauAnomalies,
@@ -1012,7 +1013,10 @@ export default function TableauModulePage() {
   const [rapportDefinitif, setRapportDefinitif] = useState(false)
   // Mêmes filtres que le tableau de bord, et même défaut : personnes physiques actives.
   const [rapportPersonne, setRapportPersonne] = useState<StatsPersonne>(FILTRE_STATS_DEFAUT.personne)
-  const [rapportActif, setRapportActif] = useState<StatsActif>(FILTRE_STATS_DEFAUT.actif)
+  // Par défaut, la liste du Tableau à imprimer : en exercice, et les membres revenus cette année.
+  const [rapportActif, setRapportActif] = useState<RapportActif>('oui_retour')
+  // Effectifs du filtre Statut du rapport, lus sur la Base (mêmes règles de retour).
+  const [rapportEffectifs, setRapportEffectifs] = useState<Record<string, number> | null>(null)
   // La base est le périmètre qui fait foi dès que l'exercice s'étale sur plusieurs fichiers.
   const [rapportPerimetre, setRapportPerimetre] = useState<'import' | 'base'>('base')
   // L'onglet Rapports a son propre périmètre (la base par défaut) : il ne dépend pas
@@ -1267,6 +1271,18 @@ export default function TableauModulePage() {
   useEffect(() => {
     if (activeTab !== 'rapports' || !selectedImport) return
     let annule = false
+    getTableauBase({
+      exercice: selectedImport.exercice, personne: rapportPersonne === 'toutes' ? undefined : rapportPersonne,
+      categorie: rapportCategorie || undefined, limit: 1,
+    })
+      .then(valeur => { if (!annule) setRapportEffectifs(valeur.effectifs_situation ?? null) })
+      .catch(() => { if (!annule) setRapportEffectifs(null) })
+    return () => { annule = true }
+  }, [activeTab, selectedImport?.id, selectedImport?.exercice, rapportPersonne, rapportCategorie])
+
+  useEffect(() => {
+    if (activeTab !== 'rapports' || !selectedImport) return
+    let annule = false
     getTableauAnalyse(selectedImport.id, rapportPerimetre)
       .then(valeur => { if (!annule) setAnalyseRapports(valeur) })
       .catch(() => { if (!annule) setAnalyseRapports(null) })
@@ -1414,7 +1430,9 @@ export default function TableauModulePage() {
     province: baseProvince || undefined,
     sexe: baseSexe || undefined,
     anciennete: baseAnciennete || undefined,
-    actif: baseActif === '' ? undefined : baseActif === 'inconnu' ? 'inconnu' as const : baseActif === 'true',
+    actif: baseActif === '' ? undefined
+      : baseActif === 'inconnu' || baseActif === 'retour' ? baseActif as 'inconnu' | 'retour'
+      : baseActif === 'true',
     situation: baseSituation,
     ...Object.fromEntries(Object.entries(baseRegles).filter(([, valeur]) => valeur)),
   }
@@ -1832,7 +1850,10 @@ export default function TableauModulePage() {
       sexe: <td style={baseTdStyle}>{ligne.sexe || '—'}{corrige('sexe')}</td>,
       actif: (
         <td style={baseTdStyle} title={ligne.statut_actif?.libelle}>
-          {booleanStatus(ligne.actif)}
+          {/* Revenu cette année : inactif dans le fichier, mais compté en exercice. */}
+          {ligne.actif === false && ligne.annee_retour != null && String(ligne.annee_retour) === base?.exercice
+            ? <span style={{ color: '#1d4ed8', fontWeight: 600 }} title={`Inactif, revenu au Tableau en ${ligne.annee_retour} : cotisation soldée`}>De retour</span>
+            : booleanStatus(ligne.actif)}
           {ligne.statut_actif && <span style={{ display: 'block', fontSize: '11px', color: '#6b7280' }}>déclaré</span>}
         </td>
       ),
@@ -2133,7 +2154,7 @@ export default function TableauModulePage() {
                       setBaseSexe('')
                       if (baseCategorie !== 'Société') setBaseCategorie('')
                       if (SITUATIONS_PHYSIQUES.includes(baseSituation)) setBaseSituation('sortis')
-                      if (baseActif === 'inconnu') setBaseActif('')
+                      if (baseActif === 'inconnu' || baseActif === 'retour') setBaseActif('')
                     } else if (personne === 'physique') {
                       if (baseCategorie === 'Société') setBaseCategorie('')
                       if (baseSituation === 'CESSE') setBaseSituation('sortis')
@@ -2188,6 +2209,8 @@ export default function TableauModulePage() {
                   <optgroup label={basePersonne === 'morale' ? 'Sociétés inscrites' : 'Inscrits au Tableau'}>
                     <option value="en_exercice">{avecEffectif('en_exercice', basePersonne === 'morale' ? 'Toutes les sociétés inscrites' : 'Tous les inscrits')}</option>
                     <option value="en_exercice:true">{avecEffectif('en_exercice:true', basePersonne === 'morale' ? 'En activité' : basePersonne === 'physique' ? 'En exercice' : 'En exercice / en activité')}</option>
+                    {/* Revenus cette année : inactifs dans le fichier, cotisation soldée. Comptés en exercice. */}
+                    {basePersonne !== 'morale' && <option value="en_exercice:retour">{avecEffectif('en_exercice:retour', `De retour en ${base?.exercice || "l'exercice"}`)}</option>}
                     <option value="en_exercice:false">{avecEffectif('en_exercice:false', basePersonne === 'morale' ? 'Inactives' : 'Inactifs')}</option>
                     {/* Une société sans statut déclaré compte parmi les actives : rien à isoler. */}
                     {basePersonne !== 'morale' && <option value="en_exercice:inconnu">{avecEffectif('en_exercice:inconnu', 'Statut non renseigné')}</option>}
@@ -2970,14 +2993,28 @@ export default function TableauModulePage() {
                       Statut
                       <select
                         value={rapportActif}
-                        onChange={e => setRapportActif(e.target.value as StatsActif)}
+                        onChange={e => setRapportActif(e.target.value as RapportActif)}
                         disabled={Boolean(actionLoading?.startsWith('rapport-'))}
                         style={{ border: '1px solid #d1d5db', borderRadius: '5px', padding: '7px 10px', fontSize: '13px', width: '100%', marginTop: '4px' }}
                       >
-                        <option value="tous">Tous</option>
-                        <option value="oui">En exercice</option>
-                        <option value="non">Inactifs</option>
-                        <option value="inconnu">Non renseigné</option>
+                        {(() => {
+                          // Effectifs de la Base (membres inscrits, sorties écartées) : un repère, le rapport compte les siens.
+                          const n = (cle: string) => rapportEffectifs?.[cle]
+                          const avec = (libelle: string, nombre: number | undefined) => (nombre == null ? libelle : `${libelle} (${nombre})`)
+                          const annee = selectedImport.exercice
+                          const retours = n('en_exercice:retour')
+                          const enExercice = n('en_exercice:true')
+                          return (
+                            <>
+                              <option value="tous">Tous</option>
+                              <option value="oui_retour">{avec('En exercice et de retour', enExercice)}</option>
+                              <option value="oui">{avec('En exercice', enExercice != null && retours != null ? enExercice - retours : undefined)}</option>
+                              <option value="retour">{avec(`De retour en ${annee}`, retours)}</option>
+                              <option value="non">{avec('Inactifs', n('en_exercice:false'))}</option>
+                              <option value="inconnu">{avec('Non renseigné', n('en_exercice:inconnu'))}</option>
+                            </>
+                          )
+                        })()}
                       </select>
                     </label>
                   </div>

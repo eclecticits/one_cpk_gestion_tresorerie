@@ -240,7 +240,8 @@ def _section(categorie: str, titre: str, feuille: str, groupe: list[dict[str, An
         ]
     else:
         colonnes.append(("Sexe", lambda d: _txt(d.get("sexe")), True))
-        colonnes.append(("En exercice", lambda d: _oui_non(d.get("actif")), True))
+        # Revenu cette année : ni « OUI » (le fichier le dit inactif) ni « NON » (il a soldé pour revenir).
+        colonnes.append(("En exercice", lambda d: "DE RETOUR" if d.get("de_retour") else _oui_non(d.get("actif")), True))
     colonnes += [("N° téléphone", lambda d: _txt(d.get("telephone")), True), ("E-mail", lambda d: _txt(d.get("email")), True)]
     if categorie in {"EC Cabinet", "EC Salarié"}:
         colonnes.append(("Cabinet d'attache" if categorie == "EC Cabinet" else "Employeur", lambda d: _txt(d.get("cabinet")), True))
@@ -294,10 +295,16 @@ def dans_le_filtre(dossier: dict[str, Any], personne: str, actif: str) -> bool:
         return False
     if actif == "tous":
         return True
+    # Revenu cette année (inactif, cotisation soldée) : en exercice, jamais inactif.
+    if dossier.get("de_retour"):
+        return actif in ("retour", "oui_retour")
+    if actif == "retour":
+        return False
     valeur = dossier.get("actif")
     if valeur is None and morale:
         valeur = True
-    return ("inconnu" if valeur is None else ("oui" if valeur else "non")) == actif
+    etat = "inconnu" if valeur is None else ("oui" if valeur else "non")
+    return etat == actif or (actif == "oui_retour" and etat == "oui")
 
 
 def libelle_filtre(ctx: ContexteRapport) -> str:
@@ -308,9 +315,14 @@ def libelle_filtre(ctx: ContexteRapport) -> str:
     elif ctx.personne == "morale":
         morceaux.append("Personnes morales")
     if ctx.actif != "tous":
-        statut = {"oui": "en exercice", "non": "inactives", "inconnu": "exercice non renseigné"}[ctx.actif]
+        retour = f"de retour en {ctx.exercice_annee}" if ctx.exercice_annee else "de retour"
+        statut = {
+            "oui": "en exercice", "oui_retour": f"en exercice et {retour}", "retour": retour,
+            "non": "inactives", "inconnu": "exercice non renseigné",
+        }[ctx.actif]
         morceaux.append(statut if ctx.personne in ("physique", "morale") else {
-            "oui": "membres en exercice", "non": "membres inactifs", "inconnu": "exercice non renseigné",
+            "oui": "membres en exercice", "oui_retour": f"membres en exercice et {retour}", "retour": f"membres {retour}",
+            "non": "membres inactifs", "inconnu": "exercice non renseigné",
         }[ctx.actif])
     return " · ".join(morceaux)
 
@@ -351,7 +363,7 @@ def construire_donnees(dossiers: list[dict[str, Any]], ctx: ContexteRapport) -> 
     profil = [
         ("Sexe", "personnes physiques", _parts(Counter(_maj(d.get("sexe"))[:1] for d in physiques), [("M", "Hommes"), ("F", "Femmes")], len(physiques))),
         ("Ancienneté", "selon le N° d'ordre", _parts(anciennete, [("Ancien", "Anciens"), ("Nouveau", "Nouveaux")], len(membres))),
-        ("En exercice", "personnes physiques", _parts(Counter(d.get("actif") for d in physiques), [(True, "En exercice"), (False, "Inactifs")], len(physiques))),
+        ("En exercice", "personnes physiques", _parts(Counter(True if d.get("de_retour") else d.get("actif") for d in physiques), [(True, "En exercice"), (False, "Inactifs")], len(physiques))),
     ]
 
     sections = [
@@ -371,6 +383,57 @@ def construire_donnees(dossiers: list[dict[str, Any]], ctx: ContexteRapport) -> 
             if any(norm_categorie(d.get("categorie")) == categorie for d in membres)
         ],
         "stagiaires": stagiaires,
+        "retours": _section_retours(membres, ctx),
+        # Filtre « De retour » : la section des retours seule, sans répéter les mêmes
+        # membres dans les listes par catégorie.
+        "retours_seuls": ctx.actif == "retour",
+    }
+
+
+TITRE_RETOURS = "MEMBRES DE RETOUR AU TABLEAU"
+
+
+def sections_a_lister(d: dict[str, Any]) -> list[dict[str, Any]]:
+    """Les listes du rapport : une par catégorie, puis les membres de retour.
+    Filtre « De retour » : leur section seule."""
+    sections = [] if d.get("retours_seuls") else list(d["sections"])
+    if d.get("retours"):
+        sections.append(d["retours"])
+    return sections
+
+
+def _section_retours(membres: list[dict[str, Any]], ctx: ContexteRapport) -> dict[str, Any] | None:
+    """Les membres revenus cette année : inactifs, puis cotisation soldée (arriérés
+    compris s'il en a, ou attestation comptable). None quand il n'y en a pas."""
+    groupe = sorted((d for d in membres if d.get("de_retour")), key=lambda d: nom_complet(d).casefold())
+    if not groupe:
+        return None
+    annee = ctx.exercice_annee or ""
+
+    def arrieres(d: dict[str, Any]) -> str:
+        if d.get("attestee"):
+            return "Attestation comptable"
+        n = d.get("annees_arrieres")
+        if n:
+            return f"Cotisation et arriérés soldés ({n} an{'s' if n > 1 else ''})"
+        return "Cotisation soldée"
+
+    entetes = ["N°", "N° d'ordre", "Nom, post-noms et prénoms", "Catégorie", "Année du retour", "Régularisation", "Conclusion"]
+    lignes = [
+        [
+            index, _txt(d.get("numero_ordre")), nom_complet(d), norm_categorie(d.get("categorie")), annee, arrieres(d),
+            verdict_engine.libelle_conclusion(classe_conclusion(d.get("conclusion"))),
+        ]
+        for index, d in enumerate(groupe, 1)
+    ]
+    return {
+        "categorie": "retours",
+        "titre": f"{TITRE_RETOURS} EN {annee}".strip() if annee else TITRE_RETOURS,
+        "feuille": "DE RETOUR",
+        "aide": "Inactifs, revenus en soldant leur cotisation (arriérés compris) : comptés en exercice.",
+        "total": len(groupe),
+        "entetes": entetes,
+        "lignes": lignes,
     }
 
 
@@ -406,7 +469,10 @@ def nom_fichier(ctx: ContexteRapport, extension: str, perimetre: str) -> str:
     else:
         # La catégorie dit déjà la personne : le filtre ne s'écrit que pour le rapport complet.
         morceaux.append({"physique": "Personnes_physiques", "morale": "Personnes_morales"}.get(ctx.personne, "Complet"))
-    morceaux.append({"oui": "En_exercice", "non": "Inactifs", "inconnu": "Exercice_non_renseigne"}.get(ctx.actif, ""))
+    morceaux.append({
+        "oui": "En_exercice", "oui_retour": "En_exercice_et_retours", "retour": "De_retour",
+        "non": "Inactifs", "inconnu": "Exercice_non_renseigne",
+    }.get(ctx.actif, ""))
     morceaux.append(perimetre)
     brut = "_".join(m for m in morceaux if m)
     ascii_ = unicodedata.normalize("NFKD", brut).encode("ascii", "ignore").decode()
@@ -649,7 +715,8 @@ def build_excel(d: dict[str, Any]) -> bytes:
     # Ensuite, la liste : une feuille par section, comme le Tableau publié.
     tailles = {"N°": 6, "N° d'ordre": 15, "E-mail": 30, "N° téléphone": 18, "Sexe": 6, "En exercice": 12, "NHV": 8}
     larges = {"Nom, post-noms et prénoms", "Dénomination", "Raison sociale", "Cabinet d'attache", "Employeur", "Associé gérant"}
-    for section in d["sections"]:
+    tailles |= {"Catégorie": 16, "Année du retour": 14, "Régularisation": 38, "Conclusion": 16}
+    for section in sections_a_lister(d):
         ws = feuille(section["feuille"], section["titre"], f"{ctx.organisation} · {section['total']} membres")
         matrice(ws, 4, section["entetes"], section["lignes"], tableau=True)
         for colonne, entete in enumerate(section["entetes"], 1):
@@ -1117,11 +1184,14 @@ def build_pdf(d: dict[str, Any]) -> bytes:
         S.append(Paragraph("Aucun membre dans ce périmètre.", corps))
 
     # Ensuite la liste : chaque section ouvre sa page.
-    tailles = {"N°": 7, "N° d'ordre": 20, "En exercice": 17, "Cotisation": 15, "Assurance valide": 15, "Chiffre d'affaires": 14, "Conclusion": 21, "NHV": 12, "NIF": 18}
-    for section in d["sections"]:
+    tailles = {
+        "N°": 7, "N° d'ordre": 20, "En exercice": 17, "Cotisation": 15, "Assurance valide": 15, "Chiffre d'affaires": 14,
+        "Conclusion": 21, "NHV": 12, "NIF": 18, "Catégorie": 24, "Année du retour": 16, "Régularisation": 44,
+    }
+    for section in sections_a_lister(d):
         S.append(PageBreak())
         S.append(Paragraph(escape(section["titre"]), h1))
-        S.append(Paragraph(f"{section['total']} membres", petit))
+        S.append(Paragraph(f"{section['total']} membres" + (f" · {section['aide']}" if section.get("aide") else ""), petit))
         # L'ancienneté reste dans l'Excel et dans la synthèse graphique, pas dans la liste du PDF.
         masque = {"N° téléphone", "E-mail", "Sexe", "Ancienneté", "Raison sociale", "Associé gérant", "Cabinet d'attache", "Employeur"} | ({"NIF"} if section["categorie"] != "EC Indépendant" else set())
         gardees = [

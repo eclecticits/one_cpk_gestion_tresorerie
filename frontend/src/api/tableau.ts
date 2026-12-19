@@ -379,6 +379,12 @@ export interface TableauStats {
 
 export type StatsPersonne = 'toutes' | 'physique' | 'morale'
 export type StatsActif = 'tous' | 'oui' | 'non' | 'inconnu'
+/**
+ * Statut du rapport complet : celui du tableau de bord, plus les membres de retour
+ * au Tableau cette année (inactifs revenus en soldant cotisation et arriérés).
+ * oui_retour : en exercice et de retour ; retour : de retour seulement ; non : inactifs non revenus.
+ */
+export type RapportActif = StatsActif | 'oui_retour' | 'retour'
 /** Par défaut, le tableau de bord porte sur les personnes physiques actives. */
 export const FILTRE_STATS_DEFAUT: { personne: StatsPersonne; actif: StatsActif } = { personne: 'physique', actif: 'oui' }
 
@@ -867,7 +873,7 @@ export interface FiltresBaseReleve {
   sexe?: string
   anciennete?: string
   /** Statut « Actif » d'un inscrit ; « inconnu » : non renseigné. */
-  actif?: boolean | 'inconnu'
+  actif?: boolean | 'inconnu' | 'retour'
   situation?: string
   conclusion?: string
   cotisation?: string
@@ -1140,7 +1146,7 @@ export const downloadTableauExport = async (import_id: number, scope: 'import' |
 
 /** Même nom que le serveur (`rapport_complet.nom_fichier`), si son en-tête n'est pas lisible. */
 const nomRapportComplet = (
-  options: { format: 'pdf' | 'xlsx'; scope: 'import' | 'base'; exercice: string; categorie?: string; personne?: StatsPersonne; actif?: StatsActif; definitif?: boolean },
+  options: { format: 'pdf' | 'xlsx'; scope: 'import' | 'base'; exercice: string; categorie?: string; personne?: StatsPersonne; actif?: RapportActif; definitif?: boolean },
   import_id: number,
 ): string => {
   const annee = options.exercice.match(/(?:19|20)\d{2}/)?.[0]
@@ -1164,7 +1170,7 @@ const nomRapportComplet = (
 /** Télécharge le rapport complet (PDF ou Excel), pour toutes les catégories ou pour une seule. */
 export const downloadTableauRapportComplet = async (
   import_id: number,
-  options: { format: 'pdf' | 'xlsx'; scope: 'import' | 'base'; exercice: string; categorie?: string; formation?: 'heures' | 'oui_non'; personne?: StatsPersonne; actif?: StatsActif; definitif?: boolean },
+  options: { format: 'pdf' | 'xlsx'; scope: 'import' | 'base'; exercice: string; categorie?: string; formation?: 'heures' | 'oui_non'; personne?: StatsPersonne; actif?: RapportActif; definitif?: boolean },
 ): Promise<void> => {
   const qs = new URLSearchParams({ format: options.format, scope: options.scope })
   if (options.definitif) qs.set('definitif', 'true')
