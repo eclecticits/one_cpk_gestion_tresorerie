@@ -1703,21 +1703,22 @@ async def _imputation_out(db: AsyncSession, user: User, imputation: ImputationRe
 async def list_requisitions_financables(
     budget_poste_id: int,
     devise: str = Query(default="USD", max_length=3),
+    service_id: int | None = Query(default=None, description="Unité de la réunion : fait apparaître sa dotation"),
     user: User = Depends(has_any_permission(BROUILLON_PERMISSIONS)),
     tenant_id: int = Depends(get_current_tenant_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[RequisitionFinancable]:
     """Réquisitions approuvées du même poste et de la même devise, reliquat > 0."""
     candidates = await fin.requisitions_financables(
-        db, tenant_id=tenant_id, budget_poste_id=budget_poste_id, devise=devise
+        db, tenant_id=tenant_id, budget_poste_id=budget_poste_id, devise=devise, service_id=service_id
     )
-    service_ids = {req.service_id for req, _ in candidates if req.service_id is not None}
+    service_ids = {req.service_id for req, _, _ in candidates if req.service_id is not None}
     services_map: dict[int, Service] = {}
     if service_ids:
         services_map = {
             s.id: s for s in (await db.execute(select(Service).where(Service.id.in_(service_ids)))).scalars().all()
         }
-    user_ids = {req.created_by for req, _ in candidates if req.created_by}
+    user_ids = {req.created_by for req, _, _ in candidates if req.created_by}
     users_map: dict[uuid.UUID, User] = {}
     if user_ids:
         users_map = {u.id: u for u in (await db.execute(select(User).where(User.id.in_(user_ids)))).scalars().all()}
@@ -1735,8 +1736,9 @@ async def list_requisitions_financables(
             service_libelle=services_map[req.service_id].libelle if req.service_id in services_map else None,
             demandeur_nom=_user_label(users_map.get(req.created_by)) if req.created_by else None,
             date_requisition=req.date_requisition or req.created_at,
+            dotation_restante=dotation.restant if dotation is not None else None,
         )
-        for req, reliquat in candidates
+        for req, reliquat, dotation in candidates
     ]
 
 

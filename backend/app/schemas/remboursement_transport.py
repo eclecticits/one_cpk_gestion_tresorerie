@@ -91,6 +91,7 @@ class ImputationReunionOut(DecimalBaseModel):
     decidee_le: datetime | None = None
     motif: str | None = None
     #: L'utilisateur courant peut-il autoriser ou refuser (demandeur ou admin) ?
+    par_dotation: bool = False
     peut_decider: bool = False
 
 
@@ -125,6 +126,9 @@ class RequisitionFinancable(DecimalBaseModel):
     service_libelle: str | None = None
     demandeur_nom: str | None = None
     date_requisition: datetime | None = None
+    #: Restant de la dotation de l'unité sur ce poste ; une réunion qui y tient
+    #: est autorisée d'office. None : l'unité n'est pas dotée ici.
+    dotation_restante: Decimal | None = None
 
 
 class ReliquatPosteOut(DecimalBaseModel):
@@ -135,7 +139,37 @@ class ReliquatPosteOut(DecimalBaseModel):
     paye: Decimal
     autorise: Decimal
     propose: Decimal
+    reserve_dotations: Decimal = Decimal("0")
     disponible: Decimal
+
+
+class DotationReunionOut(DecimalBaseModel):
+    id: UUID
+    service_id: int
+    service_code: str | None = None
+    service_libelle: str | None = None
+    budget_poste_id: int
+    budget_poste_code: str | None = None
+    budget_poste_libelle: str | None = None
+    montant: Decimal
+    devise: str
+    consomme: Decimal
+    paye: Decimal
+    restant: Decimal
+    statut: str
+    creee_par_nom: str | None = None
+    creee_le: datetime
+    motif: str | None = None
+
+
+class DotationCreer(DecimalBaseModel):
+    service_id: int
+    budget_poste_id: int
+    montant: Decimal = Field(gt=0)
+
+
+class DotationModifier(DecimalBaseModel):
+    montant: Decimal = Field(gt=0)
 
 
 class ReliquatRequisitionOut(DecimalBaseModel):
@@ -147,12 +181,15 @@ class ReliquatRequisitionOut(DecimalBaseModel):
     paye: Decimal
     autorise: Decimal
     propose: Decimal
+    reserve_dotations: Decimal = Decimal("0")
     disponible: Decimal
     decaissement_progressif: bool
     reliquat_cloture_le: datetime | None = None
     peut_cloturer: bool = False
+    peut_doter: bool = False
     postes: list[ReliquatPosteOut]
     imputations: list[ImputationReunionOut]
+    dotations: list[DotationReunionOut] = []
 
 
 class ClotureReliquatOut(DecimalBaseModel):

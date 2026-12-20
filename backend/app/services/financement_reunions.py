@@ -16,6 +16,14 @@ Circuit :
 * **Refuser** (demandeur), **retirer** (service, avant décision) ou annuler la
   tranche avant paiement rendent le montant au reliquat.
 
+Dotations : le demandeur peut réserver, par unité opérationnelle et par
+poste, un plafond aux réunions de cette unité. Une réunion qui tient dans le
+restant de la dotation de son unité devient une tranche **autorisée d'office**,
+au nom du demandeur — la réquisition est déjà approuvée, il n'y a pas d'examen.
+Au-delà du restant, ou si l'autorisation d'office échoue, la réunion est
+proposée au demandeur comme ci-dessus. Le restant d'une dotation est réservé :
+il ne compte pas dans le disponible offert aux autres.
+
 Budget : la réquisition hôte a engagé son montant à sa soumission. Une réunion
 imputée **n'engage rien de plus** : elle consomme cet engagement. Le paiement
 de la tranche produit l'imputation budgétaire comme toute autre tranche.
@@ -42,9 +50,11 @@ from app.models.ligne_requisition import LigneRequisition
 from app.models.ordre_decaissement import OrdreDecaissement
 from app.models.remboursement_transport import (
     IMPUTATION_STATUTS_ACTIFS,
+    DotationReunion,
     ImputationReunion,
     RemboursementTransport,
 )
+from app.models.service import Service
 from app.models.requisition import Requisition
 from app.models.sortie_fonds import SortieFonds
 from app.models.user import User
@@ -81,10 +91,12 @@ class ReliquatPoste:
     paye: Decimal = ZERO
     autorise: Decimal = ZERO
     propose: Decimal = ZERO
+    #: Restant des dotations actives sur ce poste : réservé aux unités dotées.
+    reserve_dotations: Decimal = ZERO
 
     @property
     def disponible(self) -> Decimal:
-        return self.enveloppe - self.paye - self.autorise - self.propose
+        return self.enveloppe - self.paye - self.autorise - self.propose - self.reserve_dotations
 
 
 @dataclass
@@ -107,8 +119,12 @@ class ReliquatRequisition:
         return sum((p.propose for p in self.postes.values()), ZERO)
 
     @property
+    def reserve_dotations(self) -> Decimal:
+        return sum((p.reserve_dotations for p in self.postes.values()), ZERO)
+
+    @property
     def disponible(self) -> Decimal:
-        return self.montant_total - self.paye - self.autorise - self.propose
+        return self.montant_total - self.paye - self.autorise - self.propose - self.reserve_dotations
 
     def disponible_poste(self, budget_poste_id: int) -> Decimal:
         poste = self.postes.get(budget_poste_id)
@@ -118,14 +134,65 @@ class ReliquatRequisition:
         return max(ZERO, min(poste.disponible, self.disponible))
 
 
+@dataclass
+class EtatDotation:
+    dotation: DotationReunion
+    consomme: Decimal = ZERO
+    paye: Decimal = ZERO
+
+    @property
+    def restant(self) -> Decimal:
+        if self.dotation.statut != "ACTIVE":
+            return ZERO
+        return max(ZERO, _d(self.dotation.montant) - self.consomme)
+
+
+async def etats_dotations(
+    db: AsyncSession,
+    requisition_id: uuid.UUID,
+    *,
+    actives_seulement: bool = False,
+    budget_poste_id: int | None = None,
+) -> list[EtatDotation]:
+    """Dotations de la réquisition avec ce que les réunions autorisées en ont consommé."""
+    query = select(DotationReunion).where(DotationReunion.requisition_id == requisition_id)
+    if actives_seulement:
+        query = query.where(DotationReunion.statut == "ACTIVE")
+    if budget_poste_id is not None:
+        query = query.where(DotationReunion.budget_poste_id == budget_poste_id)
+    dotations = (await db.execute(query.order_by(DotationReunion.creee_le.asc()))).scalars().all()
+    if not dotations:
+        return []
+    etats = {d.id: EtatDotation(dotation=d) for d in dotations}
+    consommations = (
+        await db.execute(
+            select(ImputationReunion.dotation_id, ImputationReunion.montant, OrdreDecaissement.statut)
+            .outerjoin(OrdreDecaissement, OrdreDecaissement.id == ImputationReunion.ordre_decaissement_id)
+            .where(
+                ImputationReunion.dotation_id.in_(list(etats)),
+                ImputationReunion.statut == "AUTORISEE",
+            )
+        )
+    ).all()
+    for dotation_id, montant, statut_ordre in consommations:
+        etat = etats[dotation_id]
+        etat.consomme += _d(montant)
+        if statut_ordre == "PAYE":
+            etat.paye += _d(montant)
+    return list(etats.values())
+
+
 async def montant_reserve(
     db: AsyncSession,
     requisition_id: uuid.UUID,
     *,
     budget_poste_id: int | None = None,
     exclure_imputation_id: uuid.UUID | None = None,
+    exclure_dotation_id: uuid.UUID | None = None,
+    avec_dotations: bool = True,
 ) -> Decimal:
-    """Montant des propositions en attente : réservé, pas encore une tranche."""
+    """Réservé, pas encore une tranche : propositions en attente et restant des
+    dotations actives (sauf `avec_dotations=False`)."""
     query = select(func.coalesce(func.sum(ImputationReunion.montant), 0)).where(
         ImputationReunion.requisition_id == requisition_id,
         ImputationReunion.statut == "PROPOSEE",
@@ -134,7 +201,14 @@ async def montant_reserve(
         query = query.where(ImputationReunion.budget_poste_id == budget_poste_id)
     if exclure_imputation_id is not None:
         query = query.where(ImputationReunion.id != exclure_imputation_id)
-    return _d((await db.execute(query)).scalar_one())
+    total = _d((await db.execute(query)).scalar_one())
+    if avec_dotations:
+        for etat in await etats_dotations(
+            db, requisition_id, actives_seulement=True, budget_poste_id=budget_poste_id
+        ):
+            if etat.dotation.id != exclure_dotation_id:
+                total += etat.restant
+    return total
 
 
 async def reliquat_requisition(db: AsyncSession, req: Requisition) -> ReliquatRequisition:
@@ -191,6 +265,12 @@ async def reliquat_requisition(db: AsyncSession, req: Requisition) -> ReliquatRe
     for poste_id, montant in proposees:
         poste = reliquat.postes.setdefault(poste_id, ReliquatPoste(budget_poste_id=poste_id))
         poste.propose += _d(montant)
+
+    for etat in await etats_dotations(db, req.id, actives_seulement=True):
+        poste = reliquat.postes.setdefault(
+            etat.dotation.budget_poste_id, ReliquatPoste(budget_poste_id=etat.dotation.budget_poste_id)
+        )
+        poste.reserve_dotations += etat.restant
     return reliquat
 
 
@@ -250,8 +330,10 @@ async def requisitions_financables(
     tenant_id: int,
     budget_poste_id: int,
     devise: str,
-) -> list[tuple[Requisition, ReliquatRequisition]]:
-    """Réquisitions qui peuvent financer une réunion de ce poste, reliquat > 0."""
+    service_id: int | None = None,
+) -> list[tuple[Requisition, ReliquatRequisition, EtatDotation | None]]:
+    """Réquisitions qui peuvent financer une réunion de ce poste : disponible
+    libre > 0, ou restant > 0 sur la dotation de l'unité `service_id`."""
     candidates = (
         await db.execute(
             select(Requisition)
@@ -268,14 +350,45 @@ async def requisitions_financables(
             .order_by(Requisition.created_at.desc())
         )
     ).scalars().all()
-    resultat: list[tuple[Requisition, ReliquatRequisition]] = []
+    resultat: list[tuple[Requisition, ReliquatRequisition, EtatDotation | None]] = []
     for req in candidates:
         if await motif_ineligibilite(db, req, budget_poste_id=budget_poste_id, devise=devise):
             continue
         reliquat = await reliquat_requisition(db, req)
-        if reliquat.disponible_poste(budget_poste_id) > ZERO:
-            resultat.append((req, reliquat))
+        dotation = (
+            await etat_dotation_unite(db, req.id, service_id=service_id, budget_poste_id=budget_poste_id)
+            if service_id is not None
+            else None
+        )
+        if reliquat.disponible_poste(budget_poste_id) > ZERO or (dotation and dotation.restant > ZERO):
+            resultat.append((req, reliquat, dotation))
+    # Les réquisitions où l'unité est dotée d'abord : elles s'autorisent d'office.
+    resultat.sort(key=lambda r: 0 if r[2] and r[2].restant > ZERO else 1)
     return resultat
+
+
+async def etat_dotation_unite(
+    db: AsyncSession,
+    requisition_id: uuid.UUID,
+    *,
+    service_id: int,
+    budget_poste_id: int,
+    verrouiller: bool = False,
+) -> EtatDotation | None:
+    """La dotation active de cette unité sur ce poste, avec sa consommation."""
+    query = select(DotationReunion).where(
+        DotationReunion.requisition_id == requisition_id,
+        DotationReunion.service_id == service_id,
+        DotationReunion.budget_poste_id == budget_poste_id,
+        DotationReunion.statut == "ACTIVE",
+    )
+    if verrouiller:
+        query = query.with_for_update()
+    dotation = (await db.execute(query)).scalar_one_or_none()
+    if dotation is None:
+        return None
+    (etat,) = [e for e in await etats_dotations(db, requisition_id, actives_seulement=True) if e.dotation.id == dotation.id]
+    return etat
 
 
 # ----------------------------------------------------------------------
@@ -318,7 +431,14 @@ async def proposer_imputation(
     user: User,
     ip_address: str | None = None,
 ) -> ImputationReunion:
-    """Réserve le montant de la réunion sur le reliquat ; le demandeur décidera."""
+    """Impute la réunion sur la réquisition.
+
+    Si l'unité de la réunion a sur cette réquisition une dotation pour ce poste
+    et que la réunion tient dans son restant, la réunion devient aussitôt une
+    tranche, autorisée au nom du demandeur qui a fixé la dotation. Sinon — ou
+    si cette autorisation d'office échoue —, le montant est réservé sur le
+    disponible libre et le demandeur décidera.
+    """
     if remboursement.requisition_id is not None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -348,12 +468,30 @@ async def proposer_imputation(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=motif)
     reliquat = await reliquat_requisition(db, req)
     disponible = reliquat.disponible_poste(remboursement.budget_poste_id)
-    if montant > disponible:
+    dotation = (
+        await etat_dotation_unite(
+            db,
+            req.id,
+            service_id=remboursement.service_id,
+            budget_poste_id=remboursement.budget_poste_id,
+            verrouiller=True,
+        )
+        if remboursement.service_id is not None
+        else None
+    )
+    couverte = dotation is not None and montant <= dotation.restant
+    if not couverte and montant > disponible:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 f"Reliquat insuffisant sur la réquisition {req.numero_requisition} : "
                 f"disponible {disponible} {devise}, réunion {montant} {devise}."
+                + (
+                    f" La dotation de votre unité sur ce poste n'a plus que {dotation.restant} {devise} :"
+                    " demandez au demandeur de la réquisition de l'augmenter."
+                    if dotation is not None
+                    else ""
+                )
             ),
         )
 
@@ -379,6 +517,50 @@ async def proposer_imputation(
         new_value=_imputation_audit(imp, remboursement, req),
         ip_address=ip_address,
     )
+    if not couverte:
+        return imp
+
+    # Autorisation d'office, dans un point de sauvegarde : si elle échoue (le
+    # demandeur a perdu ses droits, réquisition mixte sans volet désigné…), la
+    # réunion reste proposée au demandeur — à condition que le disponible
+    # libre la couvre.
+    autorisant = await db.get(User, dotation.dotation.creee_par) if dotation.dotation.creee_par else None
+    try:
+        if autorisant is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="L'auteur de la dotation est introuvable : la réunion doit être autorisée par le demandeur.",
+            )
+        async with db.begin_nested():
+            imp.dotation_id = dotation.dotation.id
+            await db.flush()
+            await _autoriser(
+                db,
+                imputation=imp,
+                req=req,
+                remboursement=remboursement,
+                acteur=user,
+                autorisant=autorisant,
+                ip_address=ip_address,
+            )
+    except HTTPException as exc:
+        await db.refresh(imp)
+        await db.refresh(req)
+        if montant > disponible:
+            raise
+        await log_action(
+            db,
+            user_id=user.id,
+            action="REUNION_DOTATION_NON_APPLIQUEE",
+            target_table="imputations_reunion",
+            target_id=str(imp.id),
+            new_value={
+                **_imputation_audit(imp, remboursement, req),
+                "dotation_id": str(dotation.dotation.id),
+                "cause": exc.detail,
+            },
+            ip_address=ip_address,
+        )
     return imp
 
 
@@ -399,7 +581,7 @@ def _exiger_demandeur(req: Requisition, user: User, action: str) -> None:
     if not _est_admin(user) and (req.created_by is None or req.created_by != user.id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Seul le demandeur de la réquisition {req.numero_requisition} peut {action} cette imputation.",
+            detail=f"Seul le demandeur de la réquisition {req.numero_requisition} peut {action}.",
         )
 
 
@@ -426,16 +608,47 @@ async def autoriser_imputation(
     caisse_id: int | None = None,
 ) -> OrdreDecaissement:
     """Le demandeur accepte : la réunion devient une tranche de sa réquisition."""
+    _exiger_proposee(imputation)
+    req = await _verrouiller_requisition(db, imputation.organisation_id, imputation.requisition_id)
+    _exiger_demandeur(req, user, "autoriser cette imputation")
+    remboursement = await db.get(RemboursementTransport, imputation.remboursement_id)
+    return await _autoriser(
+        db,
+        imputation=imputation,
+        req=req,
+        remboursement=remboursement,
+        acteur=user,
+        autorisant=user,
+        ip_address=ip_address,
+        mode_paiement=mode_paiement,
+        compte_bancaire_id=compte_bancaire_id,
+        caisse_id=caisse_id,
+    )
+
+
+async def _autoriser(
+    db: AsyncSession,
+    *,
+    imputation: ImputationReunion,
+    req: Requisition,
+    remboursement: RemboursementTransport | None,
+    acteur: User,
+    autorisant: User,
+    ip_address: str | None = None,
+    mode_paiement: str | None = None,
+    compte_bancaire_id: int | None = None,
+    caisse_id: int | None = None,
+) -> OrdreDecaissement:
+    """Transforme la proposition en tranche. `autorisant` : le demandeur (ou
+    l'admin) au nom de qui la tranche est autorisée — lui-même, ou l'auteur de
+    la dotation pour une autorisation d'office ; `acteur` : qui agit."""
     from app.api.v1.endpoints.ordres_decaissement import creer_tranche_progressive
     from app.schemas.ordre_decaissement import OrdreDecaissementCreate
 
-    _exiger_proposee(imputation)
-    req = await _verrouiller_requisition(db, imputation.organisation_id, imputation.requisition_id)
-    _exiger_demandeur(req, user, "autoriser")
+    _exiger_demandeur(req, autorisant, "autoriser cette imputation")
     motif = await motif_ineligibilite(db, req, budget_poste_id=imputation.budget_poste_id, devise=imputation.devise)
     if motif:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=motif)
-    remboursement = await db.get(RemboursementTransport, imputation.remboursement_id)
 
     if not req.decaissement_progressif:
         req.decaissement_progressif = True
@@ -443,7 +656,7 @@ async def autoriser_imputation(
         imputation.bascule_progressif = True
         await log_action(
             db,
-            user_id=user.id,
+            user_id=acteur.id,
             action="REQUISITION_BASCULE_PROGRESSIF",
             target_table="requisitions",
             target_id=str(req.id),
@@ -463,6 +676,9 @@ async def autoriser_imputation(
     motif_ordre = " — ".join(
         p for p in (f"Remboursement transport {numero}", f"réunion du {date_reunion}" if date_reunion else "", nature) if p
     )
+    unite = await db.get(Service, remboursement.service_id) if remboursement and remboursement.service_id else None
+    if unite is not None:
+        motif_ordre = f"{motif_ordre} — {unite.libelle}"
     beneficiaire = f"Participants — {nature or numero}".strip()[:200]
     payload = OrdreDecaissementCreate(
         requisition_id=req.id,
@@ -484,21 +700,23 @@ async def autoriser_imputation(
     ordre, _ = await creer_tranche_progressive(
         db,
         payload=payload,
-        user=user,
+        user=acteur,
         tenant_id=imputation.organisation_id,
         ip_address=ip_address,
         beneficiaire_impose=payload.beneficiaire,
         imputation_exclue_id=imputation.id,
+        dotation_exclue_id=imputation.dotation_id,
+        autorisateur=autorisant,
     )
     imputation.statut = "AUTORISEE"
     imputation.ordre_decaissement_id = ordre.id
-    imputation.decidee_par = user.id
+    imputation.decidee_par = autorisant.id
     imputation.decidee_le = _maintenant()
     await db.flush()
     await log_action(
         db,
-        user_id=user.id,
-        action="REUNION_IMPUTATION_AUTORISEE",
+        user_id=acteur.id,
+        action="REUNION_IMPUTATION_AUTORISEE_DOTATION" if imputation.dotation_id else "REUNION_IMPUTATION_AUTORISEE",
         target_table="imputations_reunion",
         target_id=str(imputation.id),
         new_value={
@@ -506,6 +724,8 @@ async def autoriser_imputation(
             "ordre_decaissement_id": str(ordre.id),
             "numero_ordre": ordre.numero_ordre,
             "bascule_progressif": imputation.bascule_progressif,
+            "dotation_id": str(imputation.dotation_id) if imputation.dotation_id else None,
+            "autorise_au_nom_de": str(autorisant.id),
         },
         ip_address=ip_address,
     )
@@ -522,7 +742,7 @@ async def refuser_imputation(
 ) -> ImputationReunion:
     _exiger_proposee(imputation)
     req = await _verrouiller_requisition(db, imputation.organisation_id, imputation.requisition_id)
-    _exiger_demandeur(req, user, "refuser")
+    _exiger_demandeur(req, user, "refuser cette imputation")
     return await _clore_proposition(db, imputation, req, user, "REFUSEE", motif, ip_address)
 
 
@@ -586,6 +806,223 @@ async def liberer_imputation_de_l_ordre(db: AsyncSession, ordre: OrdreDecaisseme
 
 
 # ----------------------------------------------------------------------
+# Dotations par unité opérationnelle
+# ----------------------------------------------------------------------
+
+
+def _dotation_audit(d: DotationReunion, req: Requisition, etat: EtatDotation | None = None) -> dict:
+    return {
+        "dotation_id": str(d.id),
+        "requisition_id": str(req.id),
+        "numero_requisition": req.numero_requisition,
+        "service_id": d.service_id,
+        "budget_poste_id": d.budget_poste_id,
+        "montant": float(d.montant),
+        "devise": d.devise,
+        "statut": d.statut,
+        "consomme": float(etat.consomme) if etat else None,
+    }
+
+
+async def creer_dotation(
+    db: AsyncSession,
+    *,
+    tenant_id: int,
+    requisition_id: uuid.UUID,
+    service_id: int,
+    budget_poste_id: int,
+    montant: Decimal,
+    user: User,
+    ip_address: str | None = None,
+) -> DotationReunion:
+    """Le demandeur réserve un plafond aux réunions d'une unité, sur un poste."""
+    montant = _d(montant)
+    if montant <= ZERO:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Le montant de la dotation doit être positif.")
+    req = await _verrouiller_requisition(db, tenant_id, requisition_id)
+    _exiger_demandeur(req, user, "doter une unité sur cette réquisition")
+    devise = (req.devise or "USD").upper()
+    motif = await motif_ineligibilite(db, req, budget_poste_id=budget_poste_id, devise=devise)
+    if motif:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=motif)
+    unite = (
+        await db.execute(select(Service).where(Service.id == service_id, Service.organisation_id == tenant_id))
+    ).scalar_one_or_none()
+    if unite is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unité opérationnelle introuvable")
+    if await etat_dotation_unite(db, req.id, service_id=service_id, budget_poste_id=budget_poste_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{unite.libelle} a déjà une dotation sur ce poste : modifiez-la.",
+        )
+    disponible = (await reliquat_requisition(db, req)).disponible_poste(budget_poste_id)
+    if montant > disponible:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Disponible insuffisant sur ce poste : {disponible} {devise}, dotation demandée {montant} {devise}.",
+        )
+    dotation = DotationReunion(
+        organisation_id=tenant_id,
+        requisition_id=req.id,
+        service_id=service_id,
+        budget_poste_id=budget_poste_id,
+        montant=montant,
+        devise=devise,
+        statut="ACTIVE",
+        creee_par=user.id,
+        creee_le=_maintenant(),
+    )
+    db.add(dotation)
+    await db.flush()
+    await log_action(
+        db,
+        user_id=user.id,
+        action="DOTATION_REUNION_CREEE",
+        target_table="dotations_reunion",
+        target_id=str(dotation.id),
+        new_value=_dotation_audit(dotation, req),
+        ip_address=ip_address,
+    )
+    return dotation
+
+
+async def _charger_dotation(db: AsyncSession, tenant_id: int, dotation_id: uuid.UUID) -> tuple[DotationReunion, Requisition]:
+    dotation = (
+        await db.execute(
+            select(DotationReunion).where(DotationReunion.id == dotation_id, DotationReunion.organisation_id == tenant_id)
+        )
+    ).scalar_one_or_none()
+    if dotation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dotation introuvable")
+    # Même ordre de verrous que la proposition : réquisition, puis dotation.
+    req = await _verrouiller_requisition(db, tenant_id, dotation.requisition_id)
+    dotation = (
+        await db.execute(select(DotationReunion).where(DotationReunion.id == dotation_id).with_for_update())
+    ).scalar_one()
+    if dotation.statut != "ACTIVE":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cette dotation n'est plus active.")
+    return dotation, req
+
+
+async def modifier_dotation(
+    db: AsyncSession,
+    *,
+    tenant_id: int,
+    dotation_id: uuid.UUID,
+    montant: Decimal,
+    user: User,
+    ip_address: str | None = None,
+) -> DotationReunion:
+    """Augmenter ou réduire une dotation, jamais sous ce qui est consommé."""
+    montant = _d(montant)
+    dotation, req = await _charger_dotation(db, tenant_id, dotation_id)
+    _exiger_demandeur(req, user, "modifier cette dotation")
+    (etat,) = [e for e in await etats_dotations(db, req.id, actives_seulement=True) if e.dotation.id == dotation.id]
+    if montant < etat.consomme or montant <= ZERO:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Déjà consommé par des réunions : {etat.consomme} {dotation.devise}. La dotation ne peut pas descendre en dessous.",
+        )
+    hausse = montant - _d(dotation.montant)
+    if hausse > ZERO:
+        disponible = (await reliquat_requisition(db, req)).disponible_poste(dotation.budget_poste_id)
+        if hausse > disponible:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Disponible insuffisant sur ce poste pour augmenter de {hausse} {dotation.devise} : {disponible} {dotation.devise}.",
+            )
+    ancien = _dotation_audit(dotation, req, etat)
+    dotation.montant = montant
+    dotation.modifiee_par = user.id
+    dotation.modifiee_le = _maintenant()
+    await db.flush()
+    await log_action(
+        db,
+        user_id=user.id,
+        action="DOTATION_REUNION_MODIFIEE",
+        target_table="dotations_reunion",
+        target_id=str(dotation.id),
+        old_value=ancien,
+        new_value=_dotation_audit(dotation, req, etat),
+        ip_address=ip_address,
+    )
+    return dotation
+
+
+async def retirer_dotation(
+    db: AsyncSession,
+    *,
+    tenant_id: int,
+    dotation_id: uuid.UUID,
+    motif: str | None,
+    user: User,
+    ip_address: str | None = None,
+) -> DotationReunion:
+    """Le restant revient au disponible ; les réunions déjà autorisées restent."""
+    dotation, req = await _charger_dotation(db, tenant_id, dotation_id)
+    _exiger_demandeur(req, user, "retirer cette dotation")
+    dotation.statut = "RETIREE"
+    dotation.motif = (motif or "").strip() or None
+    dotation.modifiee_par = user.id
+    dotation.modifiee_le = _maintenant()
+    await db.flush()
+    await log_action(
+        db,
+        user_id=user.id,
+        action="DOTATION_REUNION_RETIREE",
+        target_table="dotations_reunion",
+        target_id=str(dotation.id),
+        new_value={**_dotation_audit(dotation, req), "motif": dotation.motif},
+        ip_address=ip_address,
+    )
+    return dotation
+
+
+async def decrire_dotations(db: AsyncSession, requisition_id: uuid.UUID) -> list[dict]:
+    """Dotations prêtes à afficher : unité, poste, consommé, payé, restant."""
+    etats = await etats_dotations(db, requisition_id)
+    if not etats:
+        return []
+    services = {
+        u.id: u
+        for u in (
+            await db.execute(select(Service).where(Service.id.in_({e.dotation.service_id for e in etats})))
+        ).scalars().all()
+    }
+    postes = await postes_libelles(db, {e.dotation.budget_poste_id for e in etats})
+    auteurs_ids = {e.dotation.creee_par for e in etats if e.dotation.creee_par}
+    auteurs: dict[uuid.UUID, User] = {}
+    if auteurs_ids:
+        auteurs = {u.id: u for u in (await db.execute(select(User).where(User.id.in_(auteurs_ids)))).scalars().all()}
+    sortie = []
+    for e in etats:
+        d = e.dotation
+        unite = services.get(d.service_id)
+        poste = postes.get(d.budget_poste_id)
+        sortie.append(
+            {
+                "id": d.id,
+                "service_id": d.service_id,
+                "service_code": unite.code if unite else None,
+                "service_libelle": unite.libelle if unite else None,
+                "budget_poste_id": d.budget_poste_id,
+                "budget_poste_code": poste.code if poste else None,
+                "budget_poste_libelle": poste.libelle if poste else None,
+                "montant": d.montant,
+                "devise": d.devise,
+                "consomme": e.consomme,
+                "paye": e.paye,
+                "restant": e.restant,
+                "statut": d.statut,
+                "creee_par_nom": _nom_utilisateur(auteurs.get(d.creee_par)) if d.creee_par else None,
+                "creee_le": d.creee_le,
+                "motif": d.motif,
+            }
+        )
+    return sortie
+
+
+# ----------------------------------------------------------------------
 # Clôture du reliquat
 # ----------------------------------------------------------------------
 
@@ -614,7 +1051,7 @@ async def cloturer_reliquat(
     from app.services.requisition_service import record_status_history
 
     req = await _verrouiller_requisition(db, tenant_id, requisition_id)
-    _exiger_demandeur(req, user, "clôturer le reliquat de")
+    _exiger_demandeur(req, user, "clôturer son reliquat")
     if req.is_deleted:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="La réquisition a été supprimée.")
     if req.reliquat_cloture_le is not None:
@@ -629,7 +1066,7 @@ async def cloturer_reliquat(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="La réquisition doit être approuvée et pas encore soldée.",
         )
-    if await montant_reserve(db, req.id) > ZERO:
+    if await montant_reserve(db, req.id, avec_dotations=False) > ZERO:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Des réunions attendent encore la décision du demandeur : autorisez-les ou refusez-les d'abord.",
@@ -674,6 +1111,12 @@ async def cloturer_reliquat(
 
     rendu = avant_total - nouveau_total
     maintenant = _maintenant()
+    # Les dotations encore ouvertes se ferment : leur restant fait partie de
+    # ce qui est rendu au poste.
+    for etat in await etats_dotations(db, req.id, actives_seulement=True):
+        etat.dotation.statut = "CLOTUREE"
+        etat.dotation.modifiee_par = user.id
+        etat.dotation.modifiee_le = maintenant
     req.montant_avant_cloture = avant_total
     req.montant_total = nouveau_total
     req.reliquat_cloture_le = maintenant
@@ -821,6 +1264,7 @@ async def decrire_imputations(
                 "decidee_par_nom": _nom_utilisateur(users.get(imp.decidee_par)) if imp.decidee_par else None,
                 "decidee_le": imp.decidee_le,
                 "motif": imp.motif,
+                "par_dotation": imp.dotation_id is not None,
                 "peut_decider": imp.statut == "PROPOSEE" and (_est_admin(user) or (demandeur is not None and demandeur == user.id)),
             }
         )

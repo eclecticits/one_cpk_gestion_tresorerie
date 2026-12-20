@@ -1,4 +1,4 @@
-"""Côté réquisition : reliquat, décisions du demandeur, clôture.
+"""Côté réquisition : reliquat, dotations des unités, décisions du demandeur, clôture.
 
 Le demandeur d'une réquisition n'a pas forcément accès au module Remboursement
 transport : ses décisions passent par ce routeur, ouvert à tout utilisateur
@@ -21,7 +21,11 @@ from app.models.user import User
 from app.schemas.remboursement_transport import (
     ClotureExerciceOut,
     ClotureReliquatOut,
+    DotationCreer,
+    DotationModifier,
+    DotationReunionOut,
     ImputationAutoriser,
+    ImputationMotif,
     ImputationReunionOut,
     ImputationRefuser,
     ReliquatPosteOut,
@@ -75,6 +79,7 @@ async def _reliquat_out(db: AsyncSession, req: Requisition, user: User) -> Reliq
         paye=reliquat.paye,
         autorise=reliquat.autorise,
         propose=reliquat.propose,
+        reserve_dotations=reliquat.reserve_dotations,
         disponible=max(reliquat.disponible, fin.ZERO),
         decaissement_progressif=bool(req.decaissement_progressif),
         reliquat_cloture_le=req.reliquat_cloture_le,
@@ -82,6 +87,13 @@ async def _reliquat_out(db: AsyncSession, req: Requisition, user: User) -> Reliq
             bool(req.decaissement_progressif)
             and req.reliquat_cloture_le is None
             and (req.status or "").upper() in fin.STATUTS_FINANCABLES
+            and (fin._est_admin(user) or req.created_by == user.id)
+        ),
+        peut_doter=(
+            req.reliquat_cloture_le is None
+            and not req.is_deleted
+            and (req.status or "").upper() in fin.STATUTS_FINANCABLES
+            and (req.nature_requisition or "BUDGETAIRE").upper() == "BUDGETAIRE"
             and (fin._est_admin(user) or req.created_by == user.id)
         ),
         postes=[
@@ -93,11 +105,13 @@ async def _reliquat_out(db: AsyncSession, req: Requisition, user: User) -> Reliq
                 paye=p.paye,
                 autorise=p.autorise,
                 propose=p.propose,
+                reserve_dotations=p.reserve_dotations,
                 disponible=max(p.disponible, fin.ZERO),
             )
             for pid, p in reliquat.postes.items()
         ],
         imputations=[ImputationReunionOut(**d) for d in await fin.decrire_imputations(db, list(imputations), user)],
+        dotations=[DotationReunionOut(**d) for d in await fin.decrire_dotations(db, req.id)],
     )
 
 
@@ -110,6 +124,81 @@ async def lire_reliquat(
 ) -> ReliquatRequisitionOut:
     req = await _requisition_visible(db, user, tenant_id, _uuid(requisition_id, "requisition_id"))
     return await _reliquat_out(db, req, user)
+
+
+async def _dotation_out(db: AsyncSession, requisition_id: uuid.UUID, dotation_id: uuid.UUID) -> DotationReunionOut:
+    (d,) = [d for d in await fin.decrire_dotations(db, requisition_id) if d["id"] == dotation_id]
+    return DotationReunionOut(**d)
+
+
+@router.post(
+    "/requisitions/{requisition_id}/dotations",
+    response_model=DotationReunionOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def creer_dotation(
+    requisition_id: str,
+    payload: DotationCreer,
+    request: Request,
+    user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant_id),
+    db: AsyncSession = Depends(get_db),
+) -> DotationReunionOut:
+    """Le demandeur réserve un plafond aux réunions d'une unité, sur un poste."""
+    dotation = await fin.creer_dotation(
+        db,
+        tenant_id=tenant_id,
+        requisition_id=_uuid(requisition_id, "requisition_id"),
+        service_id=payload.service_id,
+        budget_poste_id=payload.budget_poste_id,
+        montant=payload.montant,
+        user=user,
+        ip_address=get_request_ip(request),
+    )
+    await db.commit()
+    return await _dotation_out(db, dotation.requisition_id, dotation.id)
+
+
+@router.patch("/dotations/{dotation_id}", response_model=DotationReunionOut)
+async def modifier_dotation(
+    dotation_id: str,
+    payload: DotationModifier,
+    request: Request,
+    user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant_id),
+    db: AsyncSession = Depends(get_db),
+) -> DotationReunionOut:
+    dotation = await fin.modifier_dotation(
+        db,
+        tenant_id=tenant_id,
+        dotation_id=_uuid(dotation_id, "dotation_id"),
+        montant=payload.montant,
+        user=user,
+        ip_address=get_request_ip(request),
+    )
+    await db.commit()
+    return await _dotation_out(db, dotation.requisition_id, dotation.id)
+
+
+@router.post("/dotations/{dotation_id}/retirer", response_model=DotationReunionOut)
+async def retirer_dotation(
+    dotation_id: str,
+    payload: ImputationMotif,
+    request: Request,
+    user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant_id),
+    db: AsyncSession = Depends(get_db),
+) -> DotationReunionOut:
+    dotation = await fin.retirer_dotation(
+        db,
+        tenant_id=tenant_id,
+        dotation_id=_uuid(dotation_id, "dotation_id"),
+        motif=payload.motif,
+        user=user,
+        ip_address=get_request_ip(request),
+    )
+    await db.commit()
+    return await _dotation_out(db, dotation.requisition_id, dotation.id)
 
 
 @router.get("/imputations", response_model=list[ImputationReunionOut])

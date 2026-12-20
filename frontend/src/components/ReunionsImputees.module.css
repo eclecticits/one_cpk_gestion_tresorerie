@@ -192,3 +192,61 @@
   flex-direction: column;
   gap: 12px;
 }
+
+.sousSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.sousSection h4 {
+  margin: 0;
+  font-size: 14px;
+  color: #1f2937;
+}
+
+.formDotation {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px 12px;
+  align-items: end;
+  padding: 10px;
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.formDotation label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.formDotation .alerte {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.montantInput {
+  width: 100%;
+  max-width: 140px;
+  padding: 5px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 13px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.restant {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.inactive td {
+  color: #94a3b8;
+}

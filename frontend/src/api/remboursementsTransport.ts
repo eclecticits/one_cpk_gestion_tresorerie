@@ -163,6 +163,8 @@ export type ImputationReunion = {
   decidee_par_nom?: string | null
   decidee_le?: string | null
   motif?: string | null
+  // Autorisée d'office par la dotation de l'unité, sans décision du demandeur.
+  par_dotation?: boolean
   peut_decider: boolean
 }
 
@@ -179,6 +181,8 @@ export type RequisitionFinancable = {
   service_libelle?: string | null
   demandeur_nom?: string | null
   date_requisition?: string | null
+  // Restant de la dotation de l'unité sur ce poste ; null : unité non dotée ici.
+  dotation_restante?: string | number | null
 }
 
 export type ReliquatPoste = {
@@ -189,7 +193,29 @@ export type ReliquatPoste = {
   paye: string | number
   autorise: string | number
   propose: string | number
+  reserve_dotations?: string | number
   disponible: string | number
+}
+
+export type DotationStatut = 'ACTIVE' | 'RETIREE' | 'CLOTUREE'
+
+export type DotationReunion = {
+  id: string
+  service_id: number
+  service_code?: string | null
+  service_libelle?: string | null
+  budget_poste_id: number
+  budget_poste_code?: string | null
+  budget_poste_libelle?: string | null
+  montant: string | number
+  devise: string
+  consomme: string | number
+  paye: string | number
+  restant: string | number
+  statut: DotationStatut
+  creee_par_nom?: string | null
+  creee_le: string
+  motif?: string | null
 }
 
 export type ReliquatRequisition = {
@@ -201,21 +227,25 @@ export type ReliquatRequisition = {
   paye: string | number
   autorise: string | number
   propose: string | number
+  reserve_dotations?: string | number
   disponible: string | number
   decaissement_progressif: boolean
   reliquat_cloture_le?: string | null
   peut_cloturer: boolean
+  peut_doter?: boolean
   postes: ReliquatPoste[]
   imputations: ImputationReunion[]
+  dotations?: DotationReunion[]
 }
 
 /** Libellé et couleurs d'une imputation, statut de la tranche compris. */
-export function etatImputation(imp: Pick<ImputationReunion, 'statut' | 'ordre_statut'>): {
+export function etatImputation(imp: Pick<ImputationReunion, 'statut' | 'ordre_statut' | 'par_dotation'>): {
   libelle: string
   bg: string
   color: string
 } {
   if (imp.statut === 'AUTORISEE' && imp.ordre_statut === 'PAYE') return { libelle: 'Payée', bg: '#dcfce7', color: '#15803d' }
+  if (imp.statut === 'AUTORISEE' && imp.par_dotation) return { libelle: "Autorisée d'office", bg: '#dbeafe', color: '#1d4ed8' }
   if (imp.statut === 'AUTORISEE') return { libelle: 'Autorisée', bg: '#dbeafe', color: '#1d4ed8' }
   if (imp.statut === 'PROPOSEE') return { libelle: 'En attente du demandeur', bg: '#fef3c7', color: '#b45309' }
   if (imp.statut === 'REFUSEE') return { libelle: 'Refusée', bg: '#fee2e2', color: '#b91c1c' }
@@ -223,9 +253,9 @@ export function etatImputation(imp: Pick<ImputationReunion, 'statut' | 'ordre_st
   return { libelle: 'Retirée', bg: '#f3f4f6', color: '#374151' }
 }
 
-export function listRequisitionsFinancables(budgetPosteId: number | string, devise = 'USD') {
+export function listRequisitionsFinancables(budgetPosteId: number | string, devise = 'USD', serviceId?: number | string | null) {
   return apiRequest<RequisitionFinancable[]>('GET', '/remboursements-transport/requisitions-financables', {
-    params: { budget_poste_id: budgetPosteId, devise },
+    params: { budget_poste_id: budgetPosteId, devise, service_id: serviceId || undefined },
   })
 }
 
@@ -259,6 +289,20 @@ export function refuserImputation(imputationId: string, motif: string) {
 
 export function getReliquatRequisition(requisitionId: string) {
   return apiRequest<ReliquatRequisition>('GET', `/financement-reunions/requisitions/${requisitionId}/reliquat`)
+}
+
+export function creerDotation(requisitionId: string, body: { service_id: number; budget_poste_id: number; montant: number }) {
+  return apiRequest<DotationReunion>('POST', `/financement-reunions/requisitions/${requisitionId}/dotations`, { body })
+}
+
+export function modifierDotation(dotationId: string, montant: number) {
+  return apiRequest<DotationReunion>('PATCH', `/financement-reunions/dotations/${dotationId}`, { body: { montant } })
+}
+
+export function retirerDotation(dotationId: string, motif?: string) {
+  return apiRequest<DotationReunion>('POST', `/financement-reunions/dotations/${dotationId}/retirer`, {
+    body: { motif: motif || null },
+  })
 }
 
 export function cloturerReliquat(requisitionId: string) {

@@ -777,7 +777,9 @@ export default function RemboursementTransport() {
           ? {
               show: true,
               type: 'success',
-              message: imputee
+              message: imputee && remboursementData.imputation?.statut === 'AUTORISEE'
+                ? `Remboursement ${remboursementData.numero_remboursement} créé et autorisé d'office sur la dotation de votre unité : tranche ${remboursementData.imputation?.numero_ordre || ''} de la réquisition ${remboursementData.imputation?.numero_requisition || ''}, payable à la caisse.`
+                : imputee
                 ? `Remboursement ${remboursementData.numero_remboursement} créé et proposé sur la réquisition ${remboursementData.imputation?.numero_requisition || ''}. Son demandeur doit autoriser l'imputation.`
                 : `Remboursement ${remboursementData.numero_remboursement} créé avec succès. Il doit être signé puis soumis à l'examen.`,
             }
@@ -853,6 +855,7 @@ export default function RemboursementTransport() {
         participants,
         assistants,
         showAssistants,
+        financement,
       })
       setDraftId(saved.id)
       setDraftServeur(saved.contenu || {})
@@ -906,6 +909,14 @@ export default function RemboursementTransport() {
     )
     setAssistants(savedAssistants)
     setShowAssistants(Boolean(contenu.showAssistants) || savedAssistants.length > 0)
+    // Le choix « Financer par » suit le brouillon ; un brouillon d'avant cette
+    // option repart sur une nouvelle réquisition.
+    const savedFinancement = contenu.financement || {}
+    setFinancement(
+      savedFinancement.mode === 'IMPUTATION'
+        ? { mode: 'IMPUTATION', requisitionId: String(savedFinancement.requisitionId || '') }
+        : { mode: 'REQUISITION_PROPRE', requisitionId: '' },
+    )
     setDraftId(brouillon.id)
     setDraftServeur(contenu)
     setShowForm(true)
@@ -1895,6 +1906,7 @@ export default function RemboursementTransport() {
                         <SelecteurRequisitionFinancante
                           id="rt-requisition-financante"
                           budgetPosteId={formData.budget_poste_id || null}
+                          serviceId={formData.service_id || null}
                           devise="USD"
                           montantReunion={calculateTotal()}
                           value={financement.requisitionId}
@@ -2918,7 +2930,9 @@ export default function RemboursementTransport() {
             setNotification({
               show: true,
               type: 'success',
-              message: `Réunion ${reimputation.numero_remboursement} proposée sur la réquisition ${imp.numero_requisition || ''}. Son demandeur doit l'autoriser.`,
+              message: imp.statut === 'AUTORISEE'
+                ? `Réunion ${reimputation.numero_remboursement} autorisée d'office sur la dotation de votre unité : tranche ${imp.numero_ordre || ''} de la réquisition ${imp.numero_requisition || ''}.`
+                : `Réunion ${reimputation.numero_remboursement} proposée sur la réquisition ${imp.numero_requisition || ''}. Son demandeur doit l'autoriser.`,
             })
             loadData()
           }}

@@ -9,7 +9,10 @@ Garanties fixées ici :
 - même poste, même devise, réquisition approuvée : sinon, refus motivé ;
 - l'imputation n'engage rien de plus sur le poste ;
 - une tranche annulée, un refus ou un retrait rendent la réunion imputable ;
-- la clôture ramène la réquisition au consommé et rend le reste au poste.
+- la clôture ramène la réquisition au consommé et rend le reste au poste ;
+- une dotation d'unité autorise d'office, au nom du demandeur, les réunions
+  qui tiennent dans son restant ; au-delà, la réunion est proposée ; son
+  restant est réservé aux réunions de l'unité.
 """
 
 import uuid
@@ -229,7 +232,7 @@ async def test_poste_devise_et_statut_doivent_concorder(db_session):
     eligibles = await fin.requisitions_financables(
         db_session, tenant_id=org.id, budget_poste_id=postes[0].id, devise="USD"
     )
-    assert [e.id for e, _ in eligibles] == [req.id]
+    assert [e.id for e, _, _ in eligibles] == [req.id]
     assert not await fin.requisitions_financables(
         db_session, tenant_id=org.id, budget_poste_id=postes[1].id, devise="USD"
     )
@@ -329,3 +332,186 @@ async def test_cloture_rend_le_reliquat_au_poste(db_session):
         await db_session.execute(select(OrdreDecaissement).where(OrdreDecaissement.requisition_id == req.id))
     ).scalars().all()
     assert len(ordres) == 1
+
+
+async def _autre_unite(db, org, postes):
+    unite = Service(organisation_id=org.id, code=f"U{uuid.uuid4().hex[:4]}", libelle="Autre unité", is_active=True)
+    db.add(unite)
+    await db.flush()
+    for poste in postes:
+        db.add(ServiceRubrique(service_id=unite.id, budget_poste_id=poste.id, active=True))
+    await db.flush()
+    return unite
+
+
+@pytest.mark.asyncio
+async def test_dotation_autorise_d_office_puis_propose_au_dela(db_session):
+    org, demandeur, secretaire, service, postes, _ = await _setup(db_session)
+    req = await _requisition_approuvee(db_session, org, demandeur, service, postes[0])
+    assert not req.decaissement_progressif
+    dotation = await fin.creer_dotation(
+        db_session,
+        tenant_id=org.id,
+        requisition_id=req.id,
+        service_id=service.id,
+        budget_poste_id=postes[0].id,
+        montant=Decimal("500"),
+        user=demandeur,
+    )
+    reliquat = await fin.reliquat_requisition(db_session, req)
+    assert reliquat.reserve_dotations == Decimal("500")
+    assert reliquat.disponible_poste(postes[0].id) == Decimal("500")
+
+    # Dans le restant : tranche aussitôt, au nom du demandeur, sans décision.
+    r1 = await _reunion(db_session, org, service, postes[0], "300")
+    imp1 = await fin.proposer_imputation(db_session, remboursement=r1, requisition_id=req.id, user=secretaire)
+    assert imp1.statut == "AUTORISEE"
+    assert imp1.dotation_id == dotation.id
+    assert imp1.decidee_par == demandeur.id
+    ordre = await db_session.get(OrdreDecaissement, imp1.ordre_decaissement_id)
+    assert ordre.statut == "AUTORISE"
+    assert ordre.autorise_par == demandeur.id
+    assert Decimal(ordre.montant) == Decimal("300")
+    await db_session.refresh(req)
+    assert req.decaissement_progressif
+    (decrite,) = await fin.decrire_imputations(db_session, [imp1], secretaire)
+    assert decrite["par_dotation"] is True
+
+    reliquat = await fin.reliquat_requisition(db_session, req)
+    assert reliquat.autorise == Decimal("300")
+    assert reliquat.reserve_dotations == Decimal("200")
+    assert reliquat.disponible_poste(postes[0].id) == Decimal("500")
+
+    # Au-delà du restant (200) : proposée au demandeur, sur le disponible libre.
+    r2 = await _reunion(db_session, org, service, postes[0], "250")
+    imp2 = await fin.proposer_imputation(db_session, remboursement=r2, requisition_id=req.id, user=secretaire)
+    assert imp2.statut == "PROPOSEE"
+    assert imp2.dotation_id is None
+
+    # Le restant de la dotation est réservé : une autre unité ne peut pas le prendre.
+    autre = await _autre_unite(db_session, org, postes)
+    r3 = await _reunion(db_session, org, autre, postes[0], "300")
+    with pytest.raises(HTTPException) as exc:
+        await fin.proposer_imputation(db_session, remboursement=r3, requisition_id=req.id, user=secretaire)
+    assert "Reliquat insuffisant" in exc.value.detail
+    # Ni une tranche saisie à la main.
+    with pytest.raises(HTTPException) as exc:
+        await create_ordre_decaissement(
+            payload=OrdreDecaissementCreate(
+                requisition_id=req.id, beneficiaire="Fournisseur", montant=Decimal("300"), devise="USD"
+            ),
+            request=None,
+            user=demandeur,
+            tenant_id=org.id,
+            db=db_session,
+        )
+    assert "dotations" in exc.value.detail
+
+
+@pytest.mark.asyncio
+async def test_dotation_bornes_et_droits(db_session):
+    org, demandeur, secretaire, service, postes, _ = await _setup(db_session)
+    req = await _requisition_approuvee(db_session, org, demandeur, service, postes[0])
+    kwargs = dict(tenant_id=org.id, requisition_id=req.id, service_id=service.id, budget_poste_id=postes[0].id)
+
+    with pytest.raises(HTTPException) as exc:
+        await fin.creer_dotation(db_session, **kwargs, montant=Decimal("100"), user=secretaire)
+    assert exc.value.status_code == 403
+    with pytest.raises(HTTPException) as exc:
+        await fin.creer_dotation(db_session, **kwargs, montant=Decimal("1500"), user=demandeur)
+    assert "Disponible insuffisant" in exc.value.detail
+    with pytest.raises(HTTPException) as exc:
+        await fin.creer_dotation(
+            db_session, **{**kwargs, "budget_poste_id": postes[1].id}, montant=Decimal("100"), user=demandeur
+        )
+    assert "aucune ligne" in exc.value.detail
+
+    dotation = await fin.creer_dotation(db_session, **kwargs, montant=Decimal("400"), user=demandeur)
+    with pytest.raises(HTTPException) as exc:
+        await fin.creer_dotation(db_session, **kwargs, montant=Decimal("100"), user=demandeur)
+    assert exc.value.status_code == 409
+
+    r = await _reunion(db_session, org, service, postes[0], "150")
+    imp = await fin.proposer_imputation(db_session, remboursement=r, requisition_id=req.id, user=secretaire)
+    assert imp.statut == "AUTORISEE"
+
+    # Jamais sous le consommé ; une hausse est bornée par le disponible libre (600).
+    with pytest.raises(HTTPException) as exc:
+        await fin.modifier_dotation(db_session, tenant_id=org.id, dotation_id=dotation.id, montant=Decimal("100"), user=demandeur)
+    assert "consommé" in exc.value.detail
+    with pytest.raises(HTTPException) as exc:
+        await fin.modifier_dotation(db_session, tenant_id=org.id, dotation_id=dotation.id, montant=Decimal("1100"), user=demandeur)
+    assert "Disponible insuffisant" in exc.value.detail
+    await fin.modifier_dotation(db_session, tenant_id=org.id, dotation_id=dotation.id, montant=Decimal("1000"), user=demandeur)
+    reliquat = await fin.reliquat_requisition(db_session, req)
+    assert reliquat.disponible_poste(postes[0].id) == Decimal("0")
+
+    # Le retrait libère le restant ; le consommé reste attaché à la dotation.
+    await fin.retirer_dotation(db_session, tenant_id=org.id, dotation_id=dotation.id, motif="Fin du trimestre", user=demandeur)
+    reliquat = await fin.reliquat_requisition(db_session, req)
+    assert reliquat.reserve_dotations == Decimal("0")
+    assert reliquat.disponible_poste(postes[0].id) == Decimal("850")
+    (decrite,) = await fin.decrire_dotations(db_session, req.id)
+    assert decrite["statut"] == "RETIREE"
+    assert decrite["consomme"] == Decimal("150")
+    assert decrite["restant"] == Decimal("0")
+
+
+@pytest.mark.asyncio
+async def test_dotation_non_appliquee_si_le_demandeur_a_perdu_ses_droits(db_session):
+    org, demandeur, secretaire, service, postes, _ = await _setup(db_session)
+    req = await _requisition_approuvee(db_session, org, demandeur, service, postes[0])
+    await fin.creer_dotation(
+        db_session,
+        tenant_id=org.id,
+        requisition_id=req.id,
+        service_id=service.id,
+        budget_poste_id=postes[0].id,
+        montant=Decimal("300"),
+        user=demandeur,
+    )
+    # L'auteur de la dotation n'est plus ni admin ni demandeur de la réquisition.
+    demandeur.role = "user"
+    req.created_by = secretaire.id
+    await db_session.commit()
+
+    r = await _reunion(db_session, org, service, postes[0], "200")
+    imp = await fin.proposer_imputation(db_session, remboursement=r, requisition_id=req.id, user=secretaire)
+    assert imp.statut == "PROPOSEE"
+    assert imp.dotation_id is None
+    assert imp.ordre_decaissement_id is None
+    await db_session.refresh(req)
+    assert not req.decaissement_progressif
+
+
+@pytest.mark.asyncio
+async def test_dotation_listee_meme_sans_disponible_libre_et_fermee_a_la_cloture(db_session):
+    org, demandeur, secretaire, service, postes, _ = await _setup(db_session)
+    req = await _requisition_approuvee(db_session, org, demandeur, service, postes[0])
+    await fin.creer_dotation(
+        db_session,
+        tenant_id=org.id,
+        requisition_id=req.id,
+        service_id=service.id,
+        budget_poste_id=postes[0].id,
+        montant=Decimal("1000"),
+        user=demandeur,
+    )
+    assert not await fin.requisitions_financables(
+        db_session, tenant_id=org.id, budget_poste_id=postes[0].id, devise="USD"
+    )
+    ((trouvee, _, dotation),) = await fin.requisitions_financables(
+        db_session, tenant_id=org.id, budget_poste_id=postes[0].id, devise="USD", service_id=service.id
+    )
+    assert trouvee.id == req.id
+    assert dotation.restant == Decimal("1000")
+
+    r = await _reunion(db_session, org, service, postes[0], "300")
+    await fin.proposer_imputation(db_session, remboursement=r, requisition_id=req.id, user=secretaire)
+    await db_session.commit()
+    req, rendu = await fin.cloturer_reliquat(db_session, tenant_id=org.id, requisition_id=req.id, user=demandeur)
+    await db_session.commit()
+    assert rendu == Decimal("700")
+    (decrite,) = await fin.decrire_dotations(db_session, req.id)
+    assert decrite["statut"] == "CLOTUREE"
+    assert decrite["consomme"] == Decimal("300")

@@ -701,6 +701,8 @@ async def creer_tranche_progressive(
     ip_address: str | None = None,
     beneficiaire_impose: str | None = None,
     imputation_exclue_id: uuid.UUID | None = None,
+    dotation_exclue_id: uuid.UUID | None = None,
+    autorisateur: User | None = None,
 ) -> tuple[OrdreDecaissement, Requisition]:
     """Autorise une tranche sur une réquisition à décaissement progressif.
 
@@ -708,8 +710,14 @@ async def creer_tranche_progressive(
     création de l'ordre et journal d'audit — sans valider la transaction :
     l'appelant committe, ce qui permet de lier l'ordre à autre chose (une
     réunion imputée, par exemple) dans la même transaction.
+
+    `autorisateur` : celui au nom de qui la tranche est autorisée, quand ce
+    n'est pas l'utilisateur qui agit — le demandeur qui a fixé la dotation
+    d'une unité, pour une réunion autorisée d'office. Ses droits sont vérifiés
+    à cet instant ; l'utilisateur reste l'auteur dans le journal.
     """
-    if not await _user_has_permission(db, user, "can_authorize_disbursement"):
+    autorisant = autorisateur or user
+    if not await _user_has_permission(db, autorisant, "can_authorize_disbursement"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Privilèges insuffisants (can_authorize_disbursement)",
@@ -740,7 +748,7 @@ async def creer_tranche_progressive(
             detail="La réquisition doit être approuvée avant d'autoriser un décaissement",
         )
     # Séparation des pouvoirs : seul le demandeur (ou un admin) autorise les tranches
-    if not _is_admin(user) and (req.created_by is None or req.created_by != user.id):
+    if not _is_admin(autorisant) and (req.created_by is None or req.created_by != autorisant.id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Seul le demandeur de la réquisition peut autoriser un décaissement",
@@ -752,9 +760,11 @@ async def creer_tranche_progressive(
             detail="Le reliquat de cette réquisition a été clôturé : aucune nouvelle tranche.",
         )
     total_paye, total_autorise = await _montants_engages(db, req.id)
-    # Réunions proposées en attente de décision : leur montant est réservé, une
-    # tranche saisie à la main ne peut pas le consommer.
-    total_reserve = await montant_reserve(db, req.id, exclure_imputation_id=imputation_exclue_id)
+    # Réunions proposées en attente de décision et restant des dotations des
+    # unités : réservés, une tranche saisie à la main ne peut pas les consommer.
+    total_reserve = await montant_reserve(
+        db, req.id, exclure_imputation_id=imputation_exclue_id, exclure_dotation_id=dotation_exclue_id
+    )
     plafond = Decimal(req.montant_total or 0)
     engage = total_paye + total_autorise + total_reserve
     if engage + Decimal(payload.montant) > plafond:
@@ -763,7 +773,7 @@ async def creer_tranche_progressive(
             detail=(
                 f"Plafond de la réquisition dépassé : montant total {plafond}, "
                 f"déjà payé {total_paye}, autorisé en attente {total_autorise}, "
-                + (f"réservé pour des réunions {total_reserve}, " if total_reserve else "")
+                + (f"réservé pour des réunions et des dotations {total_reserve}, " if total_reserve else "")
                 + f"reliquat disponible {plafond - engage}"
             ),
         )
@@ -812,9 +822,13 @@ async def creer_tranche_progressive(
                     detail=f"Le poste budgétaire {pid} n'appartient pas à cette réquisition.",
                 )
             deja = engage_poste.get(pid, Decimal("0")) + await montant_reserve(
-                db, req.id, budget_poste_id=pid, exclure_imputation_id=imputation_exclue_id
+                db,
+                req.id,
+                budget_poste_id=pid,
+                exclure_imputation_id=imputation_exclue_id,
+                exclure_dotation_id=dotation_exclue_id,
             )
-            if deja + montant_ligne > enveloppes[pid] and not _is_admin(user):
+            if deja + montant_ligne > enveloppes[pid] and not _is_admin(autorisant):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=(
@@ -931,7 +945,7 @@ async def creer_tranche_progressive(
         compte_bancaire_id=compte_ordre,
         caisse_id=await _caisse_de_l_ordre(db, tenant_id, canal_ordre, payload.caisse_id),
         statut="AUTORISE",
-        autorise_par=user.id,
+        autorise_par=autorisant.id,
         autorise_le=_utcnow(),
         created_at=_utcnow(),
         updated_at=_utcnow(),
