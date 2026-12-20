@@ -2340,27 +2340,44 @@ export default function TableauModulePage() {
                           role="group"
                           aria-label="Colonnes affichées"
                           onKeyDown={event => { if (event.key === 'Escape') setMenuColonnesOuvert(false) }}
-                          style={{ position: 'absolute', right: 0, top: 'calc(100% + 4px)', zIndex: 10, minWidth: '220px', maxHeight: '60vh', overflowY: 'auto', padding: '8px 10px', background: '#ffffff', border: '1px solid #c9ccd2', borderRadius: '6px', boxShadow: '0 6px 18px rgba(15, 23, 42, 0.12)', fontSize: '13px' }}
+                          // Ancré à gauche, sous le bouton : le bouton est au bord gauche du
+                          // cadre, un menu ancré à droite en débordait et coupait ses cases.
+                          style={{ position: 'absolute', left: 0, top: 'calc(100% + 6px)', zIndex: 10, width: 'min(440px, calc(100vw - 48px))', maxHeight: '60vh', overflowY: 'auto', padding: '12px 14px', background: '#ffffff', border: '1px solid #c9ccd2', borderRadius: '8px', boxShadow: '0 10px 24px rgba(15, 23, 42, 0.14)', fontSize: '13px' }}
                         >
-                          {colonnesMasquables.map(colonne => (
-                            <label key={colonne} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 2px', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                              <input
-                                type="checkbox"
-                                checked={!colonnesMasquees.includes(colonne)}
-                                onChange={event => choisirColonnesMasquees(
-                                  event.target.checked
-                                    ? colonnesMasquees.filter(c => c !== colonne)
-                                    : [...colonnesMasquees, colonne],
-                                )}
-                              />
-                              {libelleColonneBase(colonne)}
-                            </label>
-                          ))}
-                          <div style={{ display: 'flex', gap: '12px', marginTop: '6px', paddingTop: '8px', borderTop: '1px solid #eef0f3' }}>
-                            <button type="button" onClick={() => choisirColonnesMasquees([])} style={{ background: 'none', border: 'none', padding: 0, color: '#0f7b62', cursor: 'pointer', fontSize: '12px' }}>
+                          <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '12px', marginBottom: '8px' }}>
+                            <strong style={{ fontSize: '13px', color: '#1f2937' }}>Colonnes affichées</strong>
+                            <span style={{ fontSize: '12px', color: '#6b7280' }}>
+                              {colonnesBase.length} sur {colonnesVue.length}
+                            </span>
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))', columnGap: '12px' }}>
+                            {colonnesMasquables.map(colonne => {
+                              const affichee = !colonnesMasquees.includes(colonne)
+                              return (
+                                <label key={colonne} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '5px 4px', borderRadius: '4px', cursor: 'pointer', color: affichee ? '#1f2937' : '#9ca3af' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={affichee}
+                                    onChange={event => choisirColonnesMasquees(
+                                      event.target.checked
+                                        ? colonnesMasquees.filter(c => c !== colonne)
+                                        : [...colonnesMasquees, colonne],
+                                    )}
+                                    style={{ width: '16px', height: '16px', minWidth: '16px', margin: 0, padding: 0, flex: '0 0 auto', accentColor: '#0f7b62', cursor: 'pointer' }}
+                                  />
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{libelleColonneBase(colonne)}</span>
+                                </label>
+                              )
+                            })}
+                          </div>
+                          <p style={{ margin: '8px 0 0', fontSize: '12px', color: '#6b7280' }}>
+                            N° d'ordre, nom et action restent toujours affichés.
+                          </p>
+                          <div style={{ display: 'flex', gap: '8px', marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #eef0f3' }}>
+                            <button type="button" className={styles.secondaryButton} onClick={() => choisirColonnesMasquees([])} disabled={colonnesMasquees.length === 0}>
                               Tout afficher
                             </button>
-                            <button type="button" onClick={() => choisirColonnesMasquees(colonnesMasqueesDefaut(baseCategorie))} style={{ background: 'none', border: 'none', padding: 0, color: '#0f7b62', cursor: 'pointer', fontSize: '12px' }}>
+                            <button type="button" className={styles.secondaryButton} onClick={() => choisirColonnesMasquees(colonnesMasqueesDefaut(baseCategorie))}>
                               Par défaut
                             </button>
                           </div>
