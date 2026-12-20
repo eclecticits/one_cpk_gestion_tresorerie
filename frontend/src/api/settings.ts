@@ -1,4 +1,5 @@
 import { apiRequest } from '../lib/apiClient'
+import { enCacheReferentiel } from '../lib/queryClient'
 
 export interface PrintSettings {
   id: string
@@ -72,4 +73,9 @@ export type PrintSettingsUpdate = Omit<PrintSettings, 'id' | 'updated_by' | 'upd
 // Récupérer les paramètres d'impression
 export async function getPrintSettings(): Promise<PrintSettings> {
   return apiRequest<PrintSettings>('GET', '/print-settings')
+}
+
+/** Les paramètres d'impression (taux de change compris), gardés une minute. */
+export function getPrintSettingsEnCache(): Promise<PrintSettings> {
+  return enCacheReferentiel('impression', null, () => getPrintSettings())
 }

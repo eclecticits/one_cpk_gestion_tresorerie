@@ -1,4 +1,5 @@
 import { apiRequest } from '../lib/apiClient'
+import { enCacheReferentiel } from '../lib/queryClient'
 import type { Banque, CompteBancaire } from '../types/banque'
 
 export async function listBanques(active?: boolean): Promise<Banque[]> {
@@ -78,4 +79,12 @@ export async function updateCompteBancaire(
 
 export async function deleteCompteBancaire(compteId: number): Promise<{ ok: boolean }> {
   return apiRequest<{ ok: boolean }>('DELETE', `/comptes-bancaires/${compteId}`)
+}
+
+/** Les comptes bancaires actifs, gardés un moment (onglets de la trésorerie). */
+export function listComptesBancairesActifsEnCache(): Promise<CompteBancaire[]> {
+  return enCacheReferentiel('comptes', 'actifs', async () => {
+    const res = await apiRequest<CompteBancaire[]>('GET', '/comptes-bancaires', { params: { active: true } })
+    return Array.isArray(res) ? res : []
+  })
 }

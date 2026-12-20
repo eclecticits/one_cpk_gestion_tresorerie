@@ -12,6 +12,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from app.api.router import router
+from app.core import temps_reel
 from app.core.cache import close_redis, init_redis
 from app.core.config import settings
 from app.core.limiter import limiter
@@ -162,4 +163,11 @@ async def audit_context_middleware(request, call_next):
     set_audit_user_id(None)
     set_audit_org_id(None)
     set_current_tenant_id(None)
-    return await call_next(request)
+    response = await call_next(request)
+    # Écriture réussie : les navigateurs de l'organisation en sont prévenus (canal
+    # temps réel), pour qu'une modification d'un autre utilisateur apparaisse d'office.
+    chemin = temps_reel.chemin_a_publier(request.method, request.url.path, response.status_code)
+    organisation_id = getattr(request.state, "tenant_id", None)
+    if chemin and isinstance(organisation_id, int):
+        await temps_reel.publier(organisation_id, request.method, chemin)
+    return response

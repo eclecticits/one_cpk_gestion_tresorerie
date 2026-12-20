@@ -1,4 +1,5 @@
 import { apiRequest } from '../lib/apiClient'
+import { enCacheReferentiel } from '../lib/queryClient'
 
 export interface CaisseStatusItem {
   id: number
@@ -42,10 +43,11 @@ export interface OuvertureResult {
   regularisation_erreurs?: string[]
 }
 
+/** État de la caisse : partagé par le bandeau de session et le verrou, relu après chaque clôture ou ouverture. */
 export async function getCaisseStatus(caisseId?: number | null): Promise<CaisseStatus> {
-  return apiRequest('GET', '/clotures/caisse-status', {
+  return enCacheReferentiel('etatCaisse', caisseId ?? null, () => apiRequest<CaisseStatus>('GET', '/clotures/caisse-status', {
     params: caisseId ? { caisse_id: caisseId } : undefined,
-  })
+  }))
 }
 
 export async function openCaisse(input: OuvertureInput): Promise<OuvertureResult> {

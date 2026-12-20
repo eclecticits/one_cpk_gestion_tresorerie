@@ -1,4 +1,5 @@
 import { apiRequest } from '../lib/apiClient'
+import { enCacheReferentiel } from '../lib/queryClient'
 import type { TreasuryCaisseItem } from '../types/treasury'
 
 export type Caisse = TreasuryCaisseItem
@@ -41,4 +42,9 @@ export interface TransfertInput {
 
 export async function createTransfertInterne(input: TransfertInput, idempotencyKey: string) {
   return apiRequest('POST', '/transferts-internes', { body: input, headers: { 'Idempotency-Key': idempotencyKey } })
+}
+
+/** Les caisses actives ; un appel partagé entre les composants qui la demandent ensemble. */
+export function listCaissesEnCache(): Promise<Caisse[]> {
+  return enCacheReferentiel('caisses', null, () => listCaisses())
 }

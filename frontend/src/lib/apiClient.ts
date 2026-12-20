@@ -18,6 +18,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { getTenantRequestHint } from '../utils/tenant'
+import { invaliderReferentielsTouches } from './queryClient'
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
@@ -397,6 +398,8 @@ async function apiRequestInternal<T = any>(
   }
 
   if (resp.ok) {
+    // Sa propre écriture : oubliée tout de suite, sans attendre l'avis du canal.
+    invaliderReferentielsTouches(method, normalizePath(path))
     const onHeaders = options && typeof options === 'object' ? (options as any).onHeaders : undefined
     if (typeof onHeaders === 'function') onHeaders(resp.headers)
     const data = await parseJsonSafely(resp)

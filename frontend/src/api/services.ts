@@ -1,4 +1,5 @@
 import { apiRequest } from '../lib/apiClient'
+import { enCacheReferentiel } from '../lib/queryClient'
 import type { CommissionMember, Service, ServiceConsumption, ServiceMemberFunction } from '../types'
 
 export function getServices(params?: { active?: boolean | null }) {
@@ -141,4 +142,9 @@ export function multiAssignCommissionMember(input: {
   is_signer?: boolean | null
 }) {
   return apiRequest<CommissionMember[]>('POST', '/services/members/assign', input)
+}
+
+/** Les services actifs, gardés un moment (onglets de la trésorerie). */
+export function getServicesActifsEnCache() {
+  return enCacheReferentiel('services', 'actifs', () => getServices({ active: true }))
 }

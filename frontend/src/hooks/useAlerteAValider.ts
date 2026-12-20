@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiRequest } from '../lib/apiClient'
+import { enCacheReferentiel } from '../lib/queryClient'
 import { jouer } from '../lib/sons'
 
 export interface ResumeAValider {
@@ -38,7 +39,7 @@ export function useAlerteAValider(actif: boolean): ResumeAValider | null {
 
     const verifier = async () => {
       try {
-        const res = await apiRequest<ResumeAValider>('GET', '/alertes/a-valider')
+        const res = await enCacheReferentiel('alertesAValider', null, () => apiRequest<ResumeAValider>('GET', '/alertes/a-valider'))
         if (annule || !res?.peut_valider) return
         setResume(res)
 

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { demarrerTempsReel } from '../lib/tempsReel'
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom'
 import { getCashForecast, type CashForecast } from '../api/ai'
 import { useAuth } from '../contexts/AuthContext'
@@ -376,6 +377,11 @@ const getSubmenuId = (key: string) =>
 
 export default function Layout() {
   const { user, signOut } = useAuth()
+  // Canal temps réel : ouvert tant qu'un utilisateur est connecté (voir lib/tempsReel).
+  useEffect(() => {
+    if (!user?.id) return
+    return demarrerTempsReel()
+  }, [user?.id])
   const { settings: orgSettings } = useOrganisationSettings()
   const location = useLocation()
   const navigate = useNavigate()

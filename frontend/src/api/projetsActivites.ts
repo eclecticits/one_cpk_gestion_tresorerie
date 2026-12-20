@@ -1,4 +1,5 @@
 import { apiRequest } from '../lib/apiClient'
+import { enCacheReferentiel } from '../lib/queryClient'
 
 export type ProjetActiviteType = 'PROJET' | 'ACTIVITE'
 
@@ -88,4 +89,9 @@ export function getSyntheseProjets(periode: PeriodeProjet = {}): Promise<Synthes
 
 export function getMouvementsProjet(id: number, periode: PeriodeProjet = {}): Promise<MouvementsProjet> {
   return apiRequest<MouvementsProjet>('GET', `/projets-activites/${id}/mouvements`, { params: nettoyer(periode) })
+}
+
+/** Les projets et activités, gardés un moment (onglets de la trésorerie). */
+export function listProjetsActivitesEnCache(active?: boolean): Promise<ProjetActivite[]> {
+  return enCacheReferentiel('projets', active ?? null, () => listProjetsActivites(active))
 }

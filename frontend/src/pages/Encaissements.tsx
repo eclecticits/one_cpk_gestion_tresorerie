@@ -6,13 +6,14 @@ import { downloadExcel } from '../utils/download'
 
 import { apiRequest, ApiError } from '../lib/apiClient'
 import { getBudgetPostes } from '../api/budget'
-import { getServices } from '../api/services'
-import { listProjetsActivites, ProjetActivite } from '../api/projetsActivites'
+import { getServicesActifsEnCache } from '../api/services'
+import { listComptesBancairesActifsEnCache } from '../api/banques'
+import { listProjetsActivitesEnCache, ProjetActivite } from '../api/projetsActivites'
 import { useAuth } from '../contexts/AuthContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { Encaissement, Service } from '../types'
 import type { CompteBancaire } from '../types/banque'
-import { getPrintSettings } from '../api/settings'
+import { getPrintSettingsEnCache } from '../api/settings'
 import type { EntreeCaisseLigne } from '../api/clotures'
 import { toNumber } from '../utils/amount'
 import { compareBudgetCodes } from '../utils/budgetCode'
@@ -42,7 +43,7 @@ const generateEncaissementsReportPDF: PdfGeneratorReportsModule['generateEncaiss
 }
 import PageHeader from '../components/PageHeader'
 import CaisseSessionBanner from '../components/CaisseSessionBanner'
-import { listCaisses, type Caisse } from '../api/caisses'
+import { listCaissesEnCache, type Caisse } from '../api/caisses'
 import { useTreasuryLock } from '../hooks/useTreasuryLock'
 import { useConfirmWithInput } from '../contexts/ConfirmContext'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
@@ -129,7 +130,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
   const [caisses, setCaisses] = useState<Caisse[]>([])
   useEffect(() => {
     if (!workspaceCaisseId) return
-    listCaisses().then(setCaisses).catch(() => {})
+    listCaissesEnCache().then(setCaisses).catch(() => {})
   }, [workspaceCaisseId])
   const [comptesBancaires, setComptesBancaires] = useState<CompteBancaire[]>([])
   const [comptesBancairesLoading, setComptesBancairesLoading] = useState(true)
@@ -236,7 +237,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
       // Seul le référentiel de services est nécessaire à la saisie ; les autres
       // dépendances du formulaire se chargent déjà séparément en parallèle.
       if (isCreatePage) {
-        const servicesRes = await getServices({ active: true })
+        const servicesRes = await getServicesActifsEnCache()
         setServices(Array.isArray(servicesRes) ? servicesRes : [])
         return
       }
@@ -299,7 +300,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
       const [encRes, proRes, servicesRes, entreesRes, versementsRes] = await Promise.all([
         apiRequest<any>('GET', encPath),
         apiRequest<any>('GET', proformaPath),
-        getServices({ active: true }),
+        getServicesActifsEnCache(),
         // Cette liste est indicative : son échec ne doit pas vider l'écran.
         apiRequest<any>('GET', entreesPath).catch(() => null),
         // Indicative aussi ; inutile pour une recherche ciblée, qui ignore la période.
@@ -424,10 +425,28 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
     loadData()
   }, [loadData])
 
+  // Canal temps réel : un encaissement enregistré, modifié ou annulé par un autre
+  // utilisateur recharge la liste affichée (pas le formulaire de saisie).
+  useEffect(() => {
+    if (isCreatePage) return
+    let minuteur: number | null = null
+    const surModification = (event: Event) => {
+      const chemin = String((event as CustomEvent<{ chemin?: string }>).detail?.chemin || '')
+      if (!/^\/(encaissements|recettes-a-identifier|fonds-tiers|clotures)(\/|$)/.test(chemin)) return
+      if (minuteur !== null) window.clearTimeout(minuteur)
+      minuteur = window.setTimeout(() => { minuteur = null; void loadData() }, 400)
+    }
+    window.addEventListener('donnees-modifiees', surModification)
+    return () => {
+      window.removeEventListener('donnees-modifiees', surModification)
+      if (minuteur !== null) window.clearTimeout(minuteur)
+    }
+  }, [isCreatePage, loadData])
+
   useEffect(() => {
     const loadComptes = async () => {
       try {
-        const res = await apiRequest<CompteBancaire[]>('GET', '/comptes-bancaires', { params: { active: true } })
+        const res = await listComptesBancairesActifsEnCache()
         setComptesBancaires(Array.isArray(res) ? res : [])
       } catch {
         setComptesBancaires([])
@@ -439,7 +458,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
   }, [])
 
   useEffect(() => {
-    listProjetsActivites(true).then(setProjetsActivites).catch(() => setProjetsActivites([]))
+    listProjetsActivitesEnCache(true).then(setProjetsActivites).catch(() => setProjetsActivites([]))
   }, [])
 
   useEffect(() => {
@@ -448,7 +467,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
 
   const loadPrintSettings = useCallback(async () => {
     try {
-      const settings = await getPrintSettings()
+      const settings = await getPrintSettingsEnCache()
       const rate = Number(settings.exchange_rate_cdf || settings.exchange_rate || 1)
       setTauxChange(rate > 0 ? rate : 1)
       const presetsRaw = String(settings.encaissement_libelle_presets || '')

@@ -1,4 +1,5 @@
 import { API_BASE_URL, getAuthHeaders, apiRequest } from '../lib/apiClient'
+import { enCacheReferentiel } from '../lib/queryClient'
 
 export type BillingSummary = {
   plan_type: string | null
@@ -111,7 +112,8 @@ export async function listBillingPaymentMethods(): Promise<BillingPaymentMethodL
 }
 
 export async function getBillingStatus(): Promise<BillingStatus> {
-  return apiRequest('GET', '/billing/status')
+  // Partagé par l'en-tête et l'alerte : un seul appel, gardé quelques secondes.
+  return enCacheReferentiel('abonnement', null, () => apiRequest<BillingStatus>('GET', '/billing/status'))
 }
 
 export async function initiateBillingPayment(payload: BillingPaymentRequest): Promise<any> {

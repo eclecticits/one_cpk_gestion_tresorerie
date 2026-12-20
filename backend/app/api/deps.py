@@ -172,12 +172,14 @@ async def _fetch_saas_status(tenant_id: int) -> str | None:
     url = _build_saas_status_url(tenant_id)
     if not url:
         return None
+    # Délai court : ce statut est lu à chaque écriture (encaisser, payer, clôturer).
+    timeout = min(float(settings.saas_console_timeout or 20), float(settings.saas_status_timeout_seconds or 3))
     try:
-        async with httpx.AsyncClient(timeout=settings.saas_console_timeout) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.get(url, headers={"X-API-KEY": settings.saas_internal_key})
             response.raise_for_status()
             payload = response.json()
-    except httpx.HTTPError:
+    except (httpx.HTTPError, ValueError):
         return None
 
     if isinstance(payload, dict):
@@ -198,11 +200,16 @@ async def get_cached_saas_status(tenant_id: int) -> str | None:
 
     cached = await cache_get(cache_key)
     if cached is not None:
-        return cached
+        # "" : la console n'a rien dit au dernier essai ; le statut local fait foi.
+        return cached or None
 
     status_value = await _fetch_saas_status(tenant_id)
     if status_value:
         await cache_set(cache_key, status_value, ttl=ttl)
+    else:
+        # Console muette, en erreur ou injoignable : on ne la réinterroge pas à chaque
+        # requête (chaque écriture attendait sa réponse), seulement après ce délai.
+        await cache_set(cache_key, "", ttl=max(10, int(settings.saas_status_absent_ttl_seconds or 0)))
     return status_value
 
 

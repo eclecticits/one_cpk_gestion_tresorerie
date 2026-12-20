@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 import logging
 
+from app.api.v1.endpoints import evenements
 from app.api.v1.endpoints import (
     admin,
     ai,
@@ -82,6 +83,8 @@ api_router = APIRouter()
 
 # Routes techniques
 api_router.include_router(health.router, tags=["health"])
+# Flux temps réel : avis d'écriture de l'organisation (tout utilisateur connecté).
+api_router.include_router(evenements.router, tags=["temps-reel"])
 api_router.include_router(audit.router, tags=["audit"])
 api_router.include_router(audit_logs.router, prefix="/audit-logs", tags=["audit-logs"], dependencies=[Depends(has_permission("audit_logs"))])
 api_router.include_router(ai.router, prefix="/ai", tags=["ai"])

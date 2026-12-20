@@ -4,8 +4,9 @@ import { Search, Printer, Undo2, Ban, Lock, Paperclip, Pencil, Target, FileCheck
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiRequest } from '../lib/apiClient'
 import { getBudgetPostes } from '../api/budget'
-import { getServices } from '../api/services'
-import { getPrintSettings } from '../api/settings'
+import { getServicesActifsEnCache } from '../api/services'
+import { listComptesBancairesActifsEnCache } from '../api/banques'
+import { getPrintSettingsEnCache } from '../api/settings'
 import { useAuth } from '../contexts/AuthContext'
 import { usePermissions } from '../hooks/usePermissions'
 import { useTreeBranchReveal } from '../hooks/useTreeBranchReveal'
@@ -67,7 +68,7 @@ import { filtreEspacePdf } from '../utils/espaceTresoreriePdf'
 import { useContexteTresorerie } from '../hooks/useContexteTresorerie'
 import PageHeader from '../components/PageHeader'
 import CaisseSessionBanner from '../components/CaisseSessionBanner'
-import { listCaisses, type Caisse } from '../api/caisses'
+import { listCaissesEnCache, type Caisse } from '../api/caisses'
 import RetourCaisseModal, { RetourSortieSource } from '../components/RetourCaisseModal'
 import BeneficiaireIdentification, { BENEFICIAIRE_VIDE, payloadBeneficiaire, saisieDepuis, type BeneficiaireSaisie } from '../components/BeneficiaireIdentification'
 import JustificatifModal, { JustificatifBadge, justificatifAttendu, justificatifConsultable } from '../components/JustificatifModal'
@@ -238,7 +239,7 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
   )
   useEffect(() => {
     let actif = true
-    listCaisses()
+    listCaissesEnCache()
       .then((items) => {
         if (!actif) return
         setCaisses(items)
@@ -457,7 +458,7 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
             limit: 300
           }
         }),
-        getServices({ active: true }),
+        getServicesActifsEnCache(),
       ])
 
       const sortiesItems = (Array.isArray(sortiesRes) ? sortiesRes : (sortiesRes?.items ?? [])) as SortieFonds[]
@@ -591,7 +592,7 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
   useEffect(() => {
     const loadComptes = async () => {
       try {
-        const res = await apiRequest('GET', '/comptes-bancaires', { params: { active: true } })
+        const res = await listComptesBancairesActifsEnCache()
         setComptesBancaires(Array.isArray(res) ? res : [])
       } catch {
         setComptesBancaires([])
@@ -603,7 +604,7 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
   // Réglages « workflow budgétaire » : ils décident si un dépassement est
   // bloquant et pour qui (cf. _can_force_budget_overrun côté API).
   useEffect(() => {
-    getPrintSettings()
+    getPrintSettingsEnCache()
       .then(setPrintSettings)
       .catch(() => setPrintSettings(null))
   }, [])

@@ -390,6 +390,10 @@ class Settings(BaseSettings):
     saas_billing_portal_url: str | None = None
     saas_status_path: str = "/tenants/{tenant_id}/status"
     saas_status_cache_ttl_seconds: int = 300
+    # Statut d'abonnement : lu à chaque écriture, il ne doit pas la retenir. Délai court,
+    # et une console muette ou injoignable n'est réinterrogée qu'après ce délai.
+    saas_status_timeout_seconds: float = 3.0
+    saas_status_absent_ttl_seconds: int = 60
     saas_payments_path: str = "/payments/trigger"
     saas_billing_summary_path: str = "/tenants/{tenant_id}/billing-summary"
     saas_billing_config_path: str = "/tenants/{tenant_id}/billing-config"

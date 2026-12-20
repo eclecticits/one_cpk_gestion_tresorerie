@@ -1,9 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { apiRequest } from '../lib/apiClient'
-
-type CaisseStatus = {
-  est_ouverte: boolean
-}
+import { getCaisseStatus } from '../api/caisse'
 
 // « Caisse verrouillée » = caisse non ouverte (Modèle B, sessions ouverture/
 // clôture). Remplace l'ancien verrou par journée. Sans `caisseId` : la caisse
@@ -14,9 +10,8 @@ export const useTreasuryLock = (caisseId?: number | null) => {
 
   const checkStatus = useCallback(async () => {
     try {
-      const data = await apiRequest<CaisseStatus>('GET', '/clotures/caisse-status', {
-        params: caisseId ? { caisse_id: caisseId } : undefined,
-      })
+      // Même appel que le bandeau de session : partagé, pas doublé.
+      const data = await getCaisseStatus(caisseId)
       setIsCaisseClosed(!data?.est_ouverte)
     } catch (error) {
       setIsCaisseClosed(false)
