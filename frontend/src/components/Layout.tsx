@@ -23,7 +23,6 @@ import { useOrganisationSettings } from '../contexts/OrganisationSettingsContext
 import styles from './Layout.module.css'
 import {
   AlertTriangle,
-  ArrowDownCircle,
   BookOpenCheck,
   Briefcase,
   Building2,
@@ -36,7 +35,6 @@ import {
   Cog,
   Download,
   FileBarChart2,
-  FileQuestion,
   FileText,
   FolderKanban,
   FolderOpen,
@@ -91,22 +89,6 @@ const TREASURY_NAV: NavItem[] = [
     ],
   },
   {
-    label: 'Encaissements',
-    permission: 'encaissements',
-    icon: <CircleDollarSign size={18} />,
-    subItems: [
-      {
-        path: '/encaissements',
-        label: 'Encaissements',
-        permission: 'encaissements',
-        icon: <CircleDollarSign size={16} />,
-        matchPathPrefixes: ['/encaissements'],
-      },
-      { path: '/fonds-tiers', label: 'Fonds de tiers', permission: 'encaissements', icon: <Wallet size={16} /> },
-      { path: '/recettes-a-identifier', label: 'Recettes à identifier', permission: 'encaissements', icon: <FileQuestion size={16} /> },
-    ],
-  },
-  {
     label: 'Réquisitions',
     permission: 'requisitions',
     icon: <Receipt size={18} />,
@@ -124,15 +106,6 @@ const TREASURY_NAV: NavItem[] = [
     subItems: [
       { path: '/validation', label: 'Validation', permission: 'validation', icon: <Send size={16} /> },
       { path: '/validation/examens', label: "Dossiers d'examen", permission: 'validation_examens', icon: <FileText size={16} /> },
-    ],
-  },
-  {
-    label: 'Sorties de fonds',
-    permission: 'sorties_fonds',
-    icon: <Landmark size={18} />,
-    subItems: [
-      { path: '/sorties-fonds', label: 'Sorties de fonds', permission: 'sorties_fonds', icon: <Wallet size={16} /> },
-      { path: '/cloture-caisse', label: 'Clôture de caisse', permission: 'cloture_caisse', icon: <FileBarChart2 size={16} /> },
     ],
   },
   { path: '/budget', label: 'Budget', permission: 'budget', icon: <FileBarChart2 size={18} /> },
@@ -540,10 +513,10 @@ export default function Layout() {
 
   const mobileNavItems = [
     { path: '/', label: 'Tableau de bord', icon: <LayoutDashboard size={22} />, permission: 'dashboard' },
-    { path: '/encaissements', label: 'Encaissements', icon: <ArrowDownCircle size={22} />, permission: 'encaissements' },
+    { path: '/tresorerie/caisse', label: 'Caisse', icon: <Wallet size={22} />, permission: 'espace_caisse' },
     { path: '/requisitions', label: 'Réquisitions', icon: <FileText size={22} />, permission: 'requisitions' },
     { path: '/validation', label: 'Validation', icon: <Send size={22} />, permission: 'validation' },
-    { path: '/sorties-fonds', label: 'Sorties', icon: <Wallet size={22} />, permission: 'sorties_fonds' },
+    { path: '/tresorerie/banque', label: 'Banque', icon: <Landmark size={22} />, permission: 'espace_banque' },
   ]
 
   // Surveillée depuis le Layout, donc sur TOUTE page : un validateur qui
