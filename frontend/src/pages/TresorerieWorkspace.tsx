@@ -10,6 +10,7 @@ import { usePermissions } from '../hooks/usePermissions'
 import { useNotification } from '../contexts/NotificationContext'
 import PageHeader from '../components/PageHeader'
 import CaisseSessionBanner from '../components/CaisseSessionBanner'
+import { finNumeroCompte, libelleCompteBancaire } from '../utils/compteBancaire'
 import TransfertModal from '../components/tresorerie/TransfertModal'
 import styles from './TresorerieWorkspace.module.css'
 
@@ -207,15 +208,19 @@ export default function TresorerieWorkspace() {
                     ))
                     : comptes.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.intitule} · {String(c.devise || 'USD').toUpperCase()}
+                        {libelleCompteBancaire(c)}
                       </option>
                     ))}
                 </select>
               </label>
             ) : (
               <div className={styles.identityText}>
-                <strong>{caisse ? caisse.nom : compte?.intitule}</strong>
-                <span>{caisse ? 'Caisse' : `${compte?.banque?.nom || 'Banque'} · ${deviseCompte}`}</span>
+                <strong>{caisse ? caisse.nom : compte?.banque?.nom || 'Banque'}</strong>
+                <span>
+                  {caisse
+                    ? 'Caisse'
+                    : [compte?.intitule, deviseCompte, finNumeroCompte(compte?.numero_compte)].filter(Boolean).join(' · ')}
+                </span>
               </div>
             )}
           </div>
@@ -317,7 +322,7 @@ export default function TresorerieWorkspace() {
                 caisseId={caisse ? caisse.id : undefined}
                 compteId={compte ? compte.id : undefined}
                 deviseCompte={compte ? deviseCompte : undefined}
-                nomCompte={caisse ? caisse.nom : `${compte?.banque?.nom || 'Banque'} - ${compte?.intitule || ''}`}
+                nomCompte={caisse ? caisse.nom : libelleCompteBancaire(compte, { numero: false })}
                 lienEncaissement={onglets.includes('encaissements') ? `/tresorerie/${espaceChemin}/${idCourant}/encaissements/nouveau` : undefined}
                 lienSortie={onglets.includes('sorties') ? `/tresorerie/${espaceChemin}/${idCourant}/sorties/nouvelle` : undefined}
               />

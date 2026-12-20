@@ -46,6 +46,7 @@ import { listCaisses, type Caisse } from '../api/caisses'
 import { useTreasuryLock } from '../hooks/useTreasuryLock'
 import { useConfirmWithInput } from '../contexts/ConfirmContext'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { libelleCompteBancaire } from '../utils/compteBancaire'
 import { useContexteTresorerie } from '../hooks/useContexteTresorerie'
 
 interface Notification {
@@ -822,7 +823,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
         filterNumeroRecu ? { label: 'N° Note de débit', value: filterNumeroRecu } : null,
         filterClient ? { label: 'Client', value: filterClient } : null,
         filterCanal ? { label: 'Encaissé sur', value: filterCanal === 'BANQUE' ? 'Banque' : 'Caisse' } : null,
-        workspaceCompteId ? { label: 'Compte', value: comptesBancaires.find((c) => String(c.id) === workspaceCompteId)?.intitule || `#${workspaceCompteId}` } : null,
+        workspaceCompteId ? { label: 'Compte', value: libelleCompteBancaire(comptesBancaires.find((c) => String(c.id) === workspaceCompteId)) || `#${workspaceCompteId}` } : null,
         workspaceCaisseId ? { label: 'Caisse', value: caisses.find((c) => String(c.id) === workspaceCaisseId)?.nom || `#${workspaceCaisseId}` } : null,
         filterOperationStatus !== 'ACTIVE'
           ? { label: 'Opérations', value: filterOperationStatus }
@@ -976,7 +977,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
         caisseId: workspaceCanal === 'CAISSE' && workspaceCaisseId ? Number(workspaceCaisseId) : null,
         label: workspaceCanal === 'BANQUE'
           ? (workspaceCompteId
-            ? comptesBancaires.find((c) => String(c.id) === workspaceCompteId)?.intitule || `Compte #${workspaceCompteId}`
+            ? libelleCompteBancaire(comptesBancaires.find((c) => String(c.id) === workspaceCompteId)) || `Compte #${workspaceCompteId}`
             : 'Banque')
           : caisses.find((c) => String(c.id) === workspaceCaisseId)?.nom || 'Caisse',
       } : undefined}

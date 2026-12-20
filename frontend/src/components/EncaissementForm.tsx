@@ -21,6 +21,7 @@ import OrganisationAutocomplete, {
   ORGANISATION_OTHER_VALUE,
   type OrganisationAutocompleteValue,
 } from './OrganisationAutocomplete'
+import { libelleCompteBancaire } from '../utils/compteBancaire'
 import styles from '../pages/Encaissements.module.css'
 
 interface EncaissementFormProps {
@@ -2549,7 +2550,7 @@ export default function EncaissementForm({
                   <option value="">Sélectionner un compte bancaire</option>
                   {filteredComptes.map(c => (
                     <option key={c.id} value={c.id}>
-                      {c.banque?.nom || 'Banque'} - {c.intitule} ({c.devise})
+                      {libelleCompteBancaire(c)}
                     </option>
                   ))}
                 </select>

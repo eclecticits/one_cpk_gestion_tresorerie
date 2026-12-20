@@ -5,6 +5,7 @@ import { createTransfertInterne, type JambeTransfert } from '../../api/caisses'
 import type { TreasuryCaisseItem, TreasuryCompte } from '../../types/treasury'
 import { toNumber } from '../../utils/amount'
 import styles from './TransfertModal.module.css'
+import { libelleCompteBancaire } from '../../utils/compteBancaire'
 
 type Devise = 'USD' | 'CDF'
 
@@ -72,7 +73,7 @@ export default function TransfertModal({
   const optionsSource = useMemo(
     () => (sens.source === 'CAISSE'
       ? caisses.map((c) => ({ id: String(c.id), label: `${c.nom}${c.est_ouverte ? '' : ' (fermée)'}` }))
-      : comptes.map((c) => ({ id: String(c.id), label: `${c.banque?.nom || 'Banque'} · ${c.intitule} (${c.devise})` }))),
+      : comptes.map((c) => ({ id: String(c.id), label: libelleCompteBancaire(c) }))),
     [caisses, comptes, sens.source],
   )
   const optionsDestination = useMemo(() => {
@@ -84,7 +85,7 @@ export default function TransfertModal({
     return comptes
       .filter((c) => !(sens.source === 'BANQUE' && String(c.id) === sourceId))
       .filter((c) => !compteSource || c.devise === compteSource.devise)
-      .map((c) => ({ id: String(c.id), label: `${c.banque?.nom || 'Banque'} · ${c.intitule} (${c.devise})` }))
+      .map((c) => ({ id: String(c.id), label: libelleCompteBancaire(c) }))
   }, [caisses, comptes, compteSource, sens.destination, sens.source, sourceId])
 
   const disponible = (() => {

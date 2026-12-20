@@ -62,6 +62,7 @@ import { useToast } from '../hooks/useToast'
 import { useConfirm, useConfirmWithInput } from '../contexts/ConfirmContext'
 import { useTreasuryLock } from '../hooks/useTreasuryLock'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { libelleCompteBancaire } from '../utils/compteBancaire'
 import { useContexteTresorerie } from '../hooks/useContexteTresorerie'
 import PageHeader from '../components/PageHeader'
 import CaisseSessionBanner from '../components/CaisseSessionBanner'
@@ -3846,7 +3847,9 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
                       <option value="">Sélectionner un compte</option>
                       {filteredComptes.map((compte) => (
                         <option key={compte.id} value={compte.id}>
-                          {(String(compte.account_type || 'BANK').toUpperCase() === 'CASH' ? 'Caisse' : (compte.banque?.nom || 'Banque'))} - {compte.intitule} ({compte.devise})
+                          {String(compte.account_type || 'BANK').toUpperCase() === 'CASH'
+                            ? `Caisse - ${compte.intitule} (${compte.devise})`
+                            : libelleCompteBancaire(compte)}
                         </option>
                       ))}
                       {filteredComptes.length === 0 && (
