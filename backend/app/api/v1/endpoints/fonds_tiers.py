@@ -18,7 +18,12 @@ from app.schemas.fonds_tiers import FondsTiersOut
 from app.schemas.payment import RequalifierFondsTiersPayload
 from app.services.audit_service import get_request_ip, log_action
 from app.services.caisses import charger_caisse
-from app.services.encaissement_flux import condition_caisse_note, condition_compte_note
+from app.services.encaissement_flux import (
+    condition_caisse_note,
+    condition_canal_note,
+    condition_compte_note,
+    normaliser_canal,
+)
 from app.services.fonds_tiers import fonds_tiers_amounts, fonds_tiers_reservations, resolve_fonds_tiers_display_name
 from app.services.regularisations_budgetaires import requalifier_fonds_tiers_en_recette
 from app.services.report_cache import invalidate_report_summary_cache
@@ -77,14 +82,22 @@ async def list_fonds_tiers(
     statut: str | None = Query(default=None),
     caisse_id: int | None = Query(default=None, description="Espace Caisse : les fonds reçus par cette caisse"),
     compte_bancaire_id: int | None = Query(default=None, description="Espace Banque : les fonds reçus sur ce compte"),
+    canal: str | None = Query(default=None, description="Vue d'ensemble d'un espace : CAISSE ou BANQUE"),
     tenant_id: int = Depends(get_current_tenant_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[FondsTiersOut]:
     stmt = select(FondsTiersOperation).where(FondsTiersOperation.organisation_id == tenant_id)
+    try:
+        canal_filtre = normaliser_canal(canal)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     # Un fonds de tiers est entré par un encaissement : il relève de la caisse
     # ou du compte qui l'a reçu, selon la même règle que la liste des encaissements.
-    if isinstance(caisse_id, int) or isinstance(compte_bancaire_id, int):
+    # « Toutes les caisses » / « Tous les comptes » : le canal seul, même règle.
+    if isinstance(caisse_id, int) or isinstance(compte_bancaire_id, int) or canal_filtre:
         stmt = stmt.join(Encaissement, Encaissement.id == FondsTiersOperation.encaissement_id)
+        if canal_filtre:
+            stmt = stmt.where(condition_canal_note(canal_filtre))
         if isinstance(caisse_id, int):
             caisse = await charger_caisse(db, tenant_id, caisse_id, active=False)
             stmt = stmt.where(condition_caisse_note(caisse))

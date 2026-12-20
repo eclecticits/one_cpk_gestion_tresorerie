@@ -57,6 +57,15 @@ async def test_les_fonds_de_tiers_d_un_espace_sont_ceux_de_sa_caisse_ou_de_son_c
     assert [o.tiers_display_name for o in sur_equity] == ["CP Équateur"]
     en_caisse = await list_fonds_tiers(statut=None, caisse_id=caisse.id, compte_bancaire_id=None, tenant_id=org.id, db=db)
     assert [o.tiers_display_name for o in en_caisse] == ["CP Kongo"]
+    # Vue d'ensemble d'un espace : tous les comptes, ou toutes les caisses, jamais l'autre canal.
+    tous_comptes = await list_fonds_tiers(
+        statut=None, caisse_id=None, compte_bancaire_id=None, canal="BANQUE", tenant_id=org.id, db=db,
+    )
+    assert sorted(o.tiers_display_name for o in tous_comptes) == ["CP Kasaï", "CP Équateur"]
+    toutes_caisses = await list_fonds_tiers(
+        statut=None, caisse_id=None, compte_bancaire_id=None, canal="CAISSE", tenant_id=org.id, db=db,
+    )
+    assert [o.tiers_display_name for o in toutes_caisses] == ["CP Kongo"]
 
 
 @pytest.mark.asyncio

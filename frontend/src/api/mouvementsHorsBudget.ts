@@ -109,12 +109,13 @@ export function fondsTiersDisponible(op: FondsTiersOperation): number {
 
 export async function listFondsTiers(
   statut?: string,
-  espace?: { caisse_id?: string | number; compte_bancaire_id?: string | number },
+  espace?: { caisse_id?: string | number; compte_bancaire_id?: string | number; canal?: 'CAISSE' | 'BANQUE' },
 ): Promise<FondsTiersOperation[]> {
   const params = new URLSearchParams()
   if (statut) params.set('statut', statut)
   if (espace?.caisse_id) params.set('caisse_id', String(espace.caisse_id))
   if (espace?.compte_bancaire_id) params.set('compte_bancaire_id', String(espace.compte_bancaire_id))
+  if (espace?.canal) params.set('canal', espace.canal)
   const qs = params.toString()
   return apiRequest<FondsTiersOperation[]>('GET', `/fonds-tiers${qs ? `?${qs}` : ''}`)
 }

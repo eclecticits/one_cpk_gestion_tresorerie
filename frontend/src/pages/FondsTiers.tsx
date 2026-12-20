@@ -116,7 +116,12 @@ export default function FondsTiers({ embedded = false }: FondsTiersProps = {}) {
   // reversement part de cette même caisse ou de ce même compte.
   const { canal, caisseId, compteId, tous } = useContexteTresorerie()
   const filtreEspace = embedded
-    ? (canal === 'BANQUE' && compteId ? { compte_bancaire_id: compteId } : caisseId ? { caisse_id: caisseId } : undefined)
+    ? (canal === 'BANQUE' && compteId
+      ? { compte_bancaire_id: compteId }
+      : caisseId
+        ? { caisse_id: caisseId }
+        // Vue d'ensemble : toutes les caisses, ou tous les comptes, mais pas l'autre canal.
+        : tous && (canal === 'CAISSE' || canal === 'BANQUE') ? { canal } : undefined)
     : undefined
   const cleFiltre = filtreEspace ? JSON.stringify(filtreEspace) : ''
   const lienReverser = embedded && (caisseId || compteId)
@@ -315,9 +320,12 @@ export default function FondsTiers({ embedded = false }: FondsTiersProps = {}) {
 
   const actions = (
           <div className={styles.headerActions}>
-            <Link to={lienReverser} className={styles.primaryLink}>
-              Reverser des fonds
-            </Link>
+            {/* Vue d'ensemble : on consulte ; un reversement part d'une caisse ou d'un compte précis. */}
+            {!(embedded && tous) && (
+              <Link to={lienReverser} className={styles.primaryLink}>
+                Reverser des fonds
+              </Link>
+            )}
             <button
               type="button"
               className={styles.exportBtn}
