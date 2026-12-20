@@ -41,43 +41,6 @@
   margin-left: auto;
 }
 
-.boutonEntree,
-.boutonSortie {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 9px 16px;
-  border: none;
-  border-radius: 8px;
-  color: #fff;
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  text-decoration: none;
-  box-shadow: var(--elev-1);
-  cursor: pointer;
-  transition: filter var(--transition-base, 150ms) ease;
-}
-
-.boutonEntree {
-  background: var(--entree);
-}
-
-.boutonSortie {
-  background: var(--sortie);
-}
-
-.boutonEntree:hover,
-.boutonSortie:hover {
-  filter: brightness(0.92);
-}
-
-.boutonEntree:focus-visible,
-.boutonSortie:focus-visible {
-  outline: 2px solid #0f172a;
-  outline-offset: 2px;
-}
-
 .segmentEntree,
 .segmentSortie,
 .segmentEntreeRepos,

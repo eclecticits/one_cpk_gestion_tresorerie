@@ -34,6 +34,8 @@ interface EncaissementFiltersProps {
   /** `CAISSE`, `BANQUE`, ou vide pour les deux. */
   filterCanal: string
   setFilterCanal: (val: string) => void
+  /** Dans un espace de trésorerie, le canal est celui de l'espace : pas de filtre. */
+  canalImpose?: boolean
   filterOperationStatus: string
   setFilterOperationStatus: (val: string) => void
   filterDeletedStatus: string
@@ -87,6 +89,7 @@ export default function EncaissementFilters({
   setFilterBudgetPosteId,
   filterCanal,
   setFilterCanal,
+  canalImpose = false,
   filterOperationStatus,
   setFilterOperationStatus,
   filterDeletedStatus,
@@ -187,6 +190,7 @@ export default function EncaissementFilters({
           </select>
         </div>
 
+        {!canalImpose && (
         <div className={styles.filterField}>
           <label htmlFor={`${corpsId}-canal`}>Encaissé sur</label>
           <select
@@ -200,6 +204,7 @@ export default function EncaissementFilters({
             <option value="BANQUE">Banque</option>
           </select>
         </div>
+        )}
 
         <div className={styles.filterField}>
           <label>N° Note de débit</label>

@@ -633,9 +633,10 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
     setFilterClient('')
     setClientSuggestions([])
     setFilterBudgetPosteId('')
-    setFilterCanal('')
+    // Dans un espace, le canal reste celui de l'espace.
+    setFilterCanal(workspaceCanal)
     setPage(1)
-  }, [today])
+  }, [today, workspaceCanal])
 
   const applyDateFilters = useCallback(() => {
     setDateDebut(pendingDateDebut)
@@ -653,7 +654,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
   // Une entrée interne de caisse (approvisionnement) entre en caisse : un
   // filtre « Banque » l'écarte, comme le fait l'export Excel.
   const masquerEntreesCaisse = hasClientFilters || (filterCanal === 'BANQUE' && !espaceBanque)
-  const hasActiveFilters = dateDebut || dateFin || filterStatut || filterNumeroRecu || filterClient || filterBudgetPosteId || filterCanal || filterOperationStatus !== 'ACTIVE' || filterDeletedStatus !== 'all'
+  const hasActiveFilters = dateDebut || dateFin || filterStatut || filterNumeroRecu || filterClient || filterBudgetPosteId || (filterCanal && !workspaceCanal) || filterOperationStatus !== 'ACTIVE' || filterDeletedStatus !== 'all'
   // Présentation seule : ce qu'annonce le bouton « Filtres » quand le panneau
   // est replié sur téléphone. La période par défaut (aujourd'hui) ne compte pas
   // comme un filtre ; elle est ignorée, comme à l'écran, pendant une recherche ciblée.
@@ -822,7 +823,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
           : null,
         filterNumeroRecu ? { label: 'N° Note de débit', value: filterNumeroRecu } : null,
         filterClient ? { label: 'Client', value: filterClient } : null,
-        filterCanal ? { label: 'Encaissé sur', value: filterCanal === 'BANQUE' ? 'Banque' : 'Caisse' } : null,
+        filterCanal && !workspaceCanal ? { label: 'Encaissé sur', value: filterCanal === 'BANQUE' ? 'Banque' : 'Caisse' } : null,
         workspaceCompteId ? { label: 'Compte', value: libelleCompteBancaire(comptesBancaires.find((c) => String(c.id) === workspaceCompteId)) || `#${workspaceCompteId}` } : null,
         workspaceCaisseId ? { label: 'Caisse', value: caisses.find((c) => String(c.id) === workspaceCaisseId)?.nom || `#${workspaceCaisseId}` } : null,
         filterOperationStatus !== 'ACTIVE'
@@ -1157,6 +1158,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
         setFilterBudgetPosteId={setFilterBudgetPosteId}
         filterCanal={filterCanal}
         setFilterCanal={setFilterCanal}
+        canalImpose={Boolean(workspaceCanal)}
         filterOperationStatus={filterOperationStatus}
         setFilterOperationStatus={setFilterOperationStatus}
         filterDeletedStatus={filterDeletedStatus}

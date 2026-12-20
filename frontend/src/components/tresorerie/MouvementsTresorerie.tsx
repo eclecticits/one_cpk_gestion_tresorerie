@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { ArrowDownLeft, ArrowUpRight, FileDown, FileSpreadsheet, Search, X } from 'lucide-react'
 import { format } from 'date-fns'
 import { apiRequest } from '../../lib/apiClient'
@@ -70,13 +69,10 @@ type Props = {
   /** Devise imposée (compte bancaire) ; une caisse tient USD et CDF. */
   deviseCompte?: string
   nomCompte: string
-  /** Liens « Nouvel encaissement » / « Nouvelle sortie », si permis. */
-  lienEncaissement?: string
-  lienSortie?: string
 }
 
 export default function MouvementsTresorerie({
-  canal, caisseId, compteId, deviseCompte, nomCompte, lienEncaissement, lienSortie,
+  canal, caisseId, compteId, deviseCompte, nomCompte,
 }: Props) {
   const { user } = useAuth()
   // Les dates sont toujours modifiables ; un raccourci de période les remplit.
@@ -275,20 +271,6 @@ export default function MouvementsTresorerie({
             ))}
           </div>
         </div>
-        {(lienEncaissement || lienSortie) && (
-          <div className={styles.droite}>
-            {lienEncaissement && (
-              <Link to={lienEncaissement} className={styles.boutonEntree}>
-                <ArrowDownLeft size={16} /> {canal === 'CAISSE' ? 'Encaissement' : 'Entrée'}
-              </Link>
-            )}
-            {lienSortie && (
-              <Link to={lienSortie} className={styles.boutonSortie}>
-                <ArrowUpRight size={16} /> Sortie
-              </Link>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Étage 2 — à gauche les filtres, à droite les exports (ils suivent les filtres). */}

@@ -323,8 +323,6 @@ export default function TresorerieWorkspace() {
                 compteId={compte ? compte.id : undefined}
                 deviseCompte={compte ? deviseCompte : undefined}
                 nomCompte={caisse ? caisse.nom : libelleCompteBancaire(compte, { numero: false })}
-                lienEncaissement={onglets.includes('encaissements') ? `/tresorerie/${espaceChemin}/${idCourant}/encaissements/nouveau` : undefined}
-                lienSortie={onglets.includes('sorties') ? `/tresorerie/${espaceChemin}/${idCourant}/sorties/nouvelle` : undefined}
               />
             )}
             {onglet === 'encaissements' && <Encaissements key={`enc-${kind}-${idCourant}`} embedded />}
