@@ -49,6 +49,11 @@ class SortieFondsCreate(DecimalBaseModel):
     #: Projet d'une sortie directe (facultatif). Ignoré quand la sortie paie
     #: une réquisition : c'est le projet de la réquisition qui compte.
     project_activity_id: int | None = None
+    #: Espace d'où l'opération est saisie (caisse ou compte précis) : le serveur
+    #: refuse ce qui toucherait une autre poche. Vide hors espace.
+    espace_canal: Literal["CAISSE", "BANQUE"] | None = None
+    espace_compte_bancaire_id: int | None = None
+    espace_caisse_id: int | None = None
 
 
 class SortieFondsDraftCreate(DecimalBaseModel):
@@ -71,6 +76,11 @@ class SortieFondsDraftCreate(DecimalBaseModel):
     beneficiaire: str | None = None
     piece_justificative: str | None = None
     commentaire: str | None = None
+    #: Espace d'où l'opération est saisie (caisse ou compte précis) : le serveur
+    #: refuse ce qui toucherait une autre poche. Vide hors espace.
+    espace_canal: Literal["CAISSE", "BANQUE"] | None = None
+    espace_compte_bancaire_id: int | None = None
+    espace_caisse_id: int | None = None
 
 
 class TrancheDecaissementOut(DecimalBaseModel):

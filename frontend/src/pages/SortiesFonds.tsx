@@ -140,6 +140,12 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
   const canalAutorise: 'CAISSE' | 'BANQUE' | null =
     workspaceCanal === 'CAISSE' || workspaceCanal === 'BANQUE' ? workspaceCanal : voitLaBanque ? null : 'CAISSE'
   const compteAutorise = workspaceCanal === 'BANQUE' && workspaceCompteId ? String(workspaceCompteId) : null
+  // Déclaré au serveur avec chaque sortie : il refuse ce qui débiterait une autre poche.
+  const espaceDeclare = {
+    espace_canal: workspaceCanal === 'CAISSE' || workspaceCanal === 'BANQUE' ? workspaceCanal : null,
+    espace_compte_bancaire_id: compteAutorise ? Number(compteAutorise) : null,
+    espace_caisse_id: workspaceCanal === 'CAISSE' && workspaceCaisseId ? Number(workspaceCaisseId) : null,
+  }
   const reglementPayableIci = (canal: string, compteBancaireId?: number | string | null) => {
     if (!canalAutorise) return true
     if (canal !== canalAutorise) return false
@@ -1999,6 +2005,7 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
           : formData.beneficiaire
 
       const sortieInsert: any = {
+        ...espaceDeclare,
         type_sortie: formData.type_sortie,
         service_id: serviceId,
         montant_paye: parseFloat(formData.montant_paye),
@@ -2230,6 +2237,7 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
     setSubmitting(true)
     try {
       const corps = {
+        ...espaceDeclare,
         type_sortie: formData.type_sortie,
         requisition_id: formData.requisition_id || null,
         ordre_decaissement_id: formData.ordre_decaissement_id || null,

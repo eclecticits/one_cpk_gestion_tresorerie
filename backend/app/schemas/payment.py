@@ -229,6 +229,11 @@ class EncaissementCreate(EncaissementBase):
     #: initial n'entre pas en banque : il y est déjà, sur la recette d'origine,
     #: et en est seulement déplacé.
     identification_source_id: UUID | None = None
+    #: Espace d'où l'opération est saisie (caisse ou compte précis) : le serveur
+    #: refuse ce qui toucherait une autre poche. Vide hors espace.
+    espace_canal: Literal["CAISSE", "BANQUE"] | None = None
+    espace_compte_bancaire_id: int | None = None
+    espace_caisse_id: int | None = None
 
     # Contrôle de saisie seulement. Placé sur la base, il s'appliquait aussi à
     # la réponse : une recette à identifier, datée à midi du jour de valeur,

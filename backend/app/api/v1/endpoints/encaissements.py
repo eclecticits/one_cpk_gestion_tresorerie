@@ -17,6 +17,7 @@ from sqlalchemy.orm import selectinload
 from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_user, get_current_tenant_id, has_permission
+from app.services.espace_tresorerie import exiger_meme_espace
 from app.services.creances import agregats_creance, est_exigible, montant_du
 from app.core.auth_user import AuthUser, cached_permission_codes
 from app.core.config import settings as app_settings
@@ -2324,6 +2325,18 @@ async def create_encaissement(
         raise HTTPException(status_code=400, detail="compte_bancaire_id requis pour canal BANQUE")
     # La caisse de la note : celle choisie, la caisse par défaut sinon.
     caisse_id = (await charger_caisse(db, tenant_id, payload.caisse_id)).id if canal == "CAISSE" else None
+    # Espace de saisie : la note entre dans la poche de l'espace, pas dans une
+    # autre (une recette à identifier impose son compte : elle s'identifie
+    # depuis l'espace de ce compte).
+    exiger_meme_espace(
+        espace_canal=payload.espace_canal,
+        espace_compte_bancaire_id=payload.espace_compte_bancaire_id,
+        espace_caisse_id=payload.espace_caisse_id,
+        canal=canal,
+        compte_bancaire_id=payload.compte_bancaire_id if canal == "BANQUE" else None,
+        caisse_id=caisse_id,
+        sens="entree",
+    )
 
     taux_change = _clean_money(payload.taux_change_applique or 0)
     if devise == "CDF":

@@ -106,6 +106,7 @@ from app.services.mouvements_budgetaires import (
     normalize_nature,
     sum_active_by_sortie,
 )
+from app.services.espace_tresorerie import exiger_meme_espace
 from app.services.reglement import MODE_PAIEMENT_MIXTE, canal_pour_mode, normaliser_mode
 from app.services.service_access import get_user_service_ids, has_module_menu_access
 from app.services.requisition_service import record_status_history, reject_requisition_at_payment_logic
@@ -1239,6 +1240,14 @@ async def _controler_brouillon(
     is_appro_caisse = (payload.type_sortie or "").lower() == "approvisionnement_caisse"
     if (canal == "BANQUE" or is_appro_caisse) and not await _voit_la_banque(db, user):
         _refuser_banque()
+    exiger_meme_espace(
+        espace_canal=payload.espace_canal,
+        espace_compte_bancaire_id=payload.espace_compte_bancaire_id,
+        espace_caisse_id=payload.espace_caisse_id,
+        canal=canal,
+        compte_bancaire_id=payload.compte_bancaire_id,
+        caisse_id=payload.caisse_id if canal == "CAISSE" else None,
+    )
     devise = (payload.devise or "USD").upper()
     if devise not in {"USD", "CDF"}:
         raise HTTPException(status_code=400, detail="devise invalide")
@@ -2021,6 +2030,20 @@ async def create_sortie_fonds(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Compte bancaire différent de l'ordre de décaissement autorisé",
                 )
+        # Sans ordre, c'est la réquisition approuvée qui désigne le compte à
+        # débiter : il n'est pas plus libre que son canal.
+        elif (
+            ordre is None
+            and reference_mode
+            and canal_pour_mode(reference_mode) == "BANQUE"
+            and req.compte_bancaire_id is not None
+            and payload.compte_bancaire_id is not None
+            and payload.compte_bancaire_id != req.compte_bancaire_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Compte bancaire différent de celui de la réquisition approuvée",
+            )
         # --- Réquisition classique : paiement partiel autorisé (complément).
         # Le montant payé ne peut pas dépasser le reste dû = montant total −
         # somme des sorties VALIDES déjà rattachées. Le cumul est lu sous verrou
@@ -2302,6 +2325,17 @@ async def create_sortie_fonds(
     # délégation, toute numérotation et toute écriture.
     if (canal == "BANQUE" or is_appro_caisse) and not await _voit_la_banque(db, user):
         _refuser_banque()
+    # --- Espace de saisie : la sortie débite la poche de l'espace, pas une
+    # autre. Le règlement imposé par la réquisition ou l'ordre ne l'emporte
+    # pas sur l'espace : il le contredit, et la sortie est refusée.
+    exiger_meme_espace(
+        espace_canal=payload.espace_canal,
+        espace_compte_bancaire_id=payload.espace_compte_bancaire_id,
+        espace_caisse_id=payload.espace_caisse_id,
+        canal=canal,
+        compte_bancaire_id=payload.compte_bancaire_id,
+        caisse_id=payload.caisse_id if canal == "CAISSE" else None,
+    )
 
     # --- Bascule d'écriture : ce type, pour cette organisation, part au moteur
     # dédié. Placée ici, après toutes les validations de payload (compte actif,
@@ -2374,6 +2408,13 @@ async def create_sortie_fonds(
         exiger_ouverte(caisse_appro, "de l'approvisionner")
     if canal == "CAISSE":
         caisse = await charger_caisse(db, tenant_id, caisse_demandee, for_update=True)
+        # La caisse par défaut ou celle de l'ordre n'est peut-être pas celle de l'espace.
+        exiger_meme_espace(
+            espace_canal=payload.espace_canal,
+            espace_caisse_id=payload.espace_caisse_id,
+            canal=canal,
+            caisse_id=caisse.id,
+        )
         exiger_ouverte(caisse, "d'enregistrer une sortie")
         solde_disponible = solde_caisse(caisse, devise)
         if montant_paye > solde_disponible:

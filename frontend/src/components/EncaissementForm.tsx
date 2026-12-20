@@ -1209,6 +1209,10 @@ export default function EncaissementForm({
         created_by: user?.id,
         articles: buildArticlePayload(),
         identification_source_id: recetteSource?.id ?? null,
+        // Espace de saisie : le serveur refuse une note qui entrerait dans une autre poche.
+        espace_canal: destinationContext?.canal ?? null,
+        espace_compte_bancaire_id: destinationContext?.compteBancaireId ? Number(destinationContext.compteBancaireId) : null,
+        espace_caisse_id: destinationContext?.caisseId ?? null,
       })
 
       const encCreated = Array.isArray(created) ? created[0] : created
