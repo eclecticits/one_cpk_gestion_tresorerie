@@ -132,6 +132,22 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
     if (type.value === 'versement_banque') return workspaceCanal !== 'BANQUE'
     return true
   }
+  // D'où une sortie peut partir ici : la poche de l'espace ouvert (caisse ou
+  // compte bancaire), sinon la caisse pour qui ne voit pas la banque. Une
+  // réquisition ou une tranche réglée ailleurs ne se paie pas depuis cet
+  // espace : sans cela, son règlement imposé faisait basculer la sortie, et
+  // l'espace Banque payait une réquisition en espèces (et inversement).
+  const canalAutorise: 'CAISSE' | 'BANQUE' | null =
+    workspaceCanal === 'CAISSE' || workspaceCanal === 'BANQUE' ? workspaceCanal : voitLaBanque ? null : 'CAISSE'
+  const compteAutorise = workspaceCanal === 'BANQUE' && workspaceCompteId ? String(workspaceCompteId) : null
+  const reglementPayableIci = (canal: string, compteBancaireId?: number | string | null) => {
+    if (!canalAutorise) return true
+    if (canal !== canalAutorise) return false
+    if (canal === 'BANQUE' && compteAutorise && compteBancaireId != null && String(compteBancaireId) !== compteAutorise) {
+      return false
+    }
+    return true
+  }
   const serviceParam = searchParams.get('service_id')
   const typeSortieParam = searchParams.get('type_sortie')
   const fondsTiersOperationParam = searchParams.get('fonds_tiers_operation_id')
@@ -755,10 +771,15 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
   }, [page, totalPages])
 
   const sortiesList = Array.isArray(sorties) ? sorties : []
-  // Une réquisition réglée par banque n'est pas à la caisse. « Mixte » reste :
-  // ses ordres en espèces lui reviennent.
+  // Seules les réquisitions réglées depuis cette poche : par la caisse dans
+  // l'espace Caisse, par ce compte dans l'espace Banque. « Mixte » reste : ses
+  // ordres disent chacun d'où ils sortent, et sont filtrés à leur tour.
   const requisitionsApprouveesList = (Array.isArray(requisitionsApprouvees) ? requisitionsApprouvees : []).filter(
-    (req) => voitLaBanque || ['', 'cash', 'mixte'].includes(String(req?.mode_paiement || '').toLowerCase())
+    (req) => {
+      const mode = String(req?.mode_paiement || '').toLowerCase()
+      if (mode === 'mixte') return true
+      return reglementPayableIci(mode === '' || mode === 'cash' ? 'CAISSE' : 'BANQUE', (req as any)?.compte_bancaire_id)
+    }
   )
   const requisitionsBudgetaires = requisitionsApprouveesList.filter(
     (req) =>
@@ -910,16 +931,18 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
   const amountExceedsRemaining =
     Boolean(selectedRequisition && currentPaymentAmount > 0) &&
     currentPaymentAmount > remainingBeforePayment
-  // Même règle que pour la réquisition : un ordre payé par banque n'est pas à la caisse.
+  // Même règle que pour la réquisition : un ordre se paie depuis la poche qu'il désigne.
   const ordresPayablesIci = useCallback(
     (ordres: OrdreDecaissement[]) =>
-      voitLaBanque
-        ? ordres
-        : ordres.filter((o) => {
-            const mode = String(o.mode_paiement || '').toLowerCase()
-            return String(o.canal || (mode === 'cash' ? 'CAISSE' : 'BANQUE')).toUpperCase() === 'CAISSE'
-          }),
-    [voitLaBanque]
+      ordres.filter((o) => {
+        const mode = String(o.mode_paiement || '').toLowerCase()
+        return reglementPayableIci(
+          String(o.canal || (mode === 'cash' ? 'CAISSE' : 'BANQUE')).toUpperCase(),
+          o.compte_bancaire_id,
+        )
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [canalAutorise, compteAutorise]
   )
   const loadOrdresAutorises = useCallback(async (reqId: string) => {
     if (!reqId) {
@@ -1156,6 +1179,18 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
   const isRequisitionMixte =
     isRequisitionBound && String(selectedRequisition?.mode_paiement || '').toLowerCase() === 'mixte'
   const reglementVerrouille = !!reglementImpose
+  // Garde-fou : une source réglée ailleurs arrivée quand même ici (lien direct,
+  // paramètre d'adresse) ne fait pas basculer la sortie ; elle la bloque.
+  const reglementHorsEspace = reglementImpose
+    ? !reglementPayableIci(reglementImpose.canal, reglementImpose.compteBancaireId)
+    : false
+  const messageHorsEspace = reglementHorsEspace && reglementImpose
+    ? reglementImpose.canal === 'CAISSE'
+      ? `Cette ${reglementImpose.origine === 'ordre' ? 'tranche' : 'réquisition'} se paie par la caisse : enregistrez la sortie depuis l'espace Caisse.`
+      : canalAutorise === 'BANQUE'
+        ? `Cette ${reglementImpose.origine === 'ordre' ? 'tranche' : 'réquisition'} se paie depuis un autre compte bancaire : enregistrez la sortie depuis l'espace de ce compte.`
+        : `Cette ${reglementImpose.origine === 'ordre' ? 'tranche' : 'réquisition'} se paie par la banque : enregistrez la sortie depuis l'espace Banque.`
+    : ''
   // Poste(s) budgétaire(s) définis EN AMONT par la source (réquisition / ordre de
   // décaissement). La caissière exécute : elle n'a pas à (re)saisir le poste.
   const ordrePostes = useMemo(() => {
@@ -1226,7 +1261,7 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
   // mode et le compte source de la sortie recopient cette décision plutôt que
   // d'attendre une saisie qui ne pourrait que la contredire.
   useEffect(() => {
-    if (!reglementImpose) return
+    if (!reglementImpose || reglementHorsEspace) return
     setFormData((prev) => {
       const compte = reglementImpose.compteBancaireId != null
         ? String(reglementImpose.compteBancaireId)
@@ -1240,7 +1275,7 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
       }
       return { ...prev, canal: reglementImpose.canal, mode_paiement: reglementImpose.mode, compte_bancaire_id: compte }
     })
-  }, [reglementImpose])
+  }, [reglementImpose, reglementHorsEspace])
 
   useEffect(() => {
     if (isSortieDirecte) loadOrdresDirects()
@@ -1793,6 +1828,11 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
     const motifEffectif = String(
       isSortieDirecte ? (selectedOrdre?.motif || formData.motif) : formData.motif
     ).trim()
+
+    if (reglementHorsEspace) {
+      notifyWarning('Paiement depuis un autre espace', messageHorsEspace)
+      return
+    }
 
     if (!formData.montant_paye) {
       notifyWarning('Montant requis', 'Veuillez saisir le montant.')
@@ -4064,6 +4104,12 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
               )}
               </div>
 
+              {messageHorsEspace && (
+                <div className={styles.lockedHint} role="alert">
+                  <Lock size={13} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
+                  {messageHorsEspace}
+                </div>
+              )}
               <div className={styles.formActions}>
                 <button
                   type="button"
@@ -4110,7 +4156,7 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
                   <button
                     type="submit"
                     className={styles.primaryBtn}
-                    disabled={submitting || noApprovedRequisitionAvailable || amountExceedsRemaining || (isCashClosed && formData.mode_paiement === 'cash')}
+                    disabled={submitting || noApprovedRequisitionAvailable || amountExceedsRemaining || reglementHorsEspace || (isCashClosed && formData.mode_paiement === 'cash')}
                   >
                     {submitting ? 'Enregistrement en cours...' : isCreatePage ? 'Enregistrer et valider' : 'Enregistrer le paiement'}
                   </button>

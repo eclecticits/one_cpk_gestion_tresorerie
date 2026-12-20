@@ -328,6 +328,21 @@ export default function EncaissementForm({
           onError('Recette introuvable', "Ce versement n'est plus en attente d'identification.")
           return
         }
+        // Une recette est reçue sur un compte : elle s'identifie depuis l'espace
+        // de ce compte, jamais depuis la caisse ou un autre compte.
+        if (
+          destinationContext &&
+          (destinationContext.canal !== 'BANQUE' ||
+            (destinationContext.compteBancaireId &&
+              source.compte_bancaire_id &&
+              String(source.compte_bancaire_id) !== String(destinationContext.compteBancaireId)))
+        ) {
+          onError(
+            'Recette reçue ailleurs',
+            "Cette recette a été reçue sur un autre compte : identifiez-la depuis l'espace Banque de ce compte.",
+          )
+          return
+        }
         // Ce qui n'est ni identifié, ni rendu, ni promis au remboursement.
         const montantSaisi = toNumber(source.disponible)
         setRecetteSource(source)
