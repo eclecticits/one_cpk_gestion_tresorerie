@@ -50,7 +50,7 @@ interface PaliersFormationProps {
   heuresMin: number
   modifiable: boolean
   onChange: (paliers: PalierFormation[]) => void
-  /** Ligne « De retour » : l'exercice qui suit le retour au Tableau. */
+  /** Ligne « De retour » : l'exercice du retour au Tableau, qui prépare le Tableau suivant. */
   retour: ExigenceFormation
   onChangeRetour: (retour: ExigenceFormation) => void
   /** Interruption minimale, en années civiles complètes, pour être « de retour ». */
@@ -247,7 +247,7 @@ export default function PaliersFormation({
               <td style={cellule}>
                 <strong style={{ color: '#111827' }}>De retour</strong>
                 <span style={{ display: 'block', fontSize: '12px', color: '#6b7280', marginTop: '2px' }}>
-                  l'exercice qui suit le retour
+                  l'exercice du retour
                 </span>
               </td>
               {cellulesExigence(retour, 'retour', false, changement => onChangeRetour(appliquer(retour, changement)))}
@@ -285,8 +285,8 @@ export default function PaliersFormation({
         </label>
         <p style={{ color: '#6b7280', margin: '4px 0 0' }}>
           Omis, démissionnaire ou radié revenu au Tableau, ou membre réactivé après une période d'inactivité.
-          L'année du retour vaut comme une inscription ; l'exercice qui la suit relève de la ligne « De retour » ;
-          ensuite, l'ancienneté se compte depuis le retour et non plus depuis le N° d'ordre.
+          Être de retour ne met pas en règle : l'exercice du retour, qui prépare le Tableau suivant, relève de la
+          ligne « De retour » ; ensuite, l'ancienneté se compte depuis le retour et non plus depuis le N° d'ordre.
         </p>
       </div>
     </div>

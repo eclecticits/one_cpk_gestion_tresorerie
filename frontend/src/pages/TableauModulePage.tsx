@@ -971,7 +971,7 @@ export default function TableauModulePage() {
   const [filtreStats, setFiltreStats] = useState<{ personne: StatsPersonne; actif: StatsActif }>(() => {
     try {
       const lu = JSON.parse(localStorage.getItem('tableau.filtreStats') || 'null')
-      if (lu && ['toutes', 'physique', 'morale'].includes(lu.personne) && ['tous', 'oui', 'non', 'inconnu'].includes(lu.actif)) return lu
+      if (lu && ['toutes', 'physique', 'morale'].includes(lu.personne) && ['tous', 'oui_retour', 'oui', 'retour', 'non', 'inconnu'].includes(lu.actif)) return lu
     } catch { /* stockage indisponible : on reprend le défaut */ }
     return FILTRE_STATS_DEFAUT
   })
@@ -1431,7 +1431,8 @@ export default function TableauModulePage() {
     sexe: baseSexe || undefined,
     anciennete: baseAnciennete || undefined,
     actif: baseActif === '' ? undefined
-      : baseActif === 'inconnu' || baseActif === 'retour' ? baseActif as 'inconnu' | 'retour'
+      : baseActif === 'inconnu' || baseActif === 'retour' || baseActif === 'sans_retour'
+        ? baseActif as 'inconnu' | 'retour' | 'sans_retour'
       : baseActif === 'true',
     situation: baseSituation,
     ...Object.fromEntries(Object.entries(baseRegles).filter(([, valeur]) => valeur)),
@@ -1980,7 +1981,8 @@ export default function TableauModulePage() {
                   <span className={styles.filtreLibelle}>Statut</span>
                   {/* Une société sans statut déclaré compte parmi les actives. */}
                   <div className={styles.segment}>
-                    {([['tous', 'Tous'], ['oui', 'En exercice'], ['non', 'Inactifs'], ['inconnu', 'Non renseigné']] as const).map(([valeur, libelle]) => (
+                    {/* Mêmes choix que la Base et le rapport : les membres de retour comptent en exercice. */}
+                    {([['tous', 'Tous'], ['oui_retour', 'En exercice et de retour'], ['oui', 'En exercice'], ['retour', 'De retour'], ['non', 'Inactifs'], ['inconnu', 'Non renseigné']] as const).map(([valeur, libelle]) => (
                       <button
                         key={valeur}
                         type="button"
@@ -2155,6 +2157,8 @@ export default function TableauModulePage() {
                       if (baseCategorie !== 'Société') setBaseCategorie('')
                       if (SITUATIONS_PHYSIQUES.includes(baseSituation)) setBaseSituation('sortis')
                       if (baseActif === 'inconnu' || baseActif === 'retour') setBaseActif('')
+                      // Une société n'a pas de retour : « sans retour » revient à « en activité ».
+                      if (baseActif === 'sans_retour') setBaseActif('true')
                     } else if (personne === 'physique') {
                       if (baseCategorie === 'Société') setBaseCategorie('')
                       if (baseSituation === 'CESSE') setBaseSituation('sortis')
@@ -2208,7 +2212,10 @@ export default function TableauModulePage() {
                 >
                   <optgroup label={basePersonne === 'morale' ? 'Sociétés inscrites' : 'Inscrits au Tableau'}>
                     <option value="en_exercice">{avecEffectif('en_exercice', basePersonne === 'morale' ? 'Toutes les sociétés inscrites' : 'Tous les inscrits')}</option>
-                    <option value="en_exercice:true">{avecEffectif('en_exercice:true', basePersonne === 'morale' ? 'En activité' : basePersonne === 'physique' ? 'En exercice' : 'En exercice / en activité')}</option>
+                    {/* Mêmes choix que le rapport : les membres de retour comptent en exercice,
+                        « En exercice » seul les écarte, « De retour » ne garde qu'eux. */}
+                    <option value="en_exercice:true">{avecEffectif('en_exercice:true', basePersonne === 'morale' ? 'En activité' : basePersonne === 'physique' ? 'En exercice et de retour' : 'En exercice et de retour / en activité')}</option>
+                    {basePersonne !== 'morale' && <option value="en_exercice:sans_retour">{avecEffectif('en_exercice:sans_retour', 'En exercice')}</option>}
                     {/* Revenus cette année : inactifs dans le fichier, cotisation soldée. Comptés en exercice. */}
                     {basePersonne !== 'morale' && <option value="en_exercice:retour">{avecEffectif('en_exercice:retour', `De retour en ${base?.exercice || "l'exercice"}`)}</option>}
                     <option value="en_exercice:false">{avecEffectif('en_exercice:false', basePersonne === 'morale' ? 'Inactives' : 'Inactifs')}</option>

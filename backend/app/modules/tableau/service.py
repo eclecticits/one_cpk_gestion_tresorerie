@@ -26,6 +26,7 @@ from . import statuts_actifs as statuts_actifs_service
 from . import verdict as verdict_engine
 from .audit import record_tableau_audit
 from .analyzer import compute_analyse_stats, detect_anomalies
+from . import rapport_complet
 from .rapport_complet import est_fiche_essai
 from .comparison import compare_exercices
 from .excel_import import parse_excel_bytes
@@ -1888,7 +1889,7 @@ async def get_base_tableau(
     retours: tuple[str, ...] = ()
     if actif is not None or avec_effectifs:
         retours = await retours_de_l_annee(db, organisation_ids, _exercice_annee(exercice))
-    if actif is not None and not isinstance(actif, ActifAvecRetours) and (retours or actif == "retour"):
+    if actif is not None and not isinstance(actif, ActifAvecRetours) and (retours or actif in ("retour", "sans_retour")):
         actif = ActifAvecRetours(actif, retours)
 
     analyse_import_res = await db.execute(
@@ -2242,13 +2243,16 @@ async def get_stats_tableau(
     db: AsyncSession,
     organisation_id: int,
     personne: str = "physique",
-    actif: str = "oui",
+    actif: str = "oui_retour",
 ) -> dict[str, Any]:
     """Chiffres du tableau de bord, lus dans la base consolidée.
 
     `personne` : « toutes », « physique » ou « morale » (les sociétés).
-    `actif` : « tous », « oui », « non » ou « inconnu ». Une société n'a de statut
-    que déclaré à la main : sans déclaration, elle compte parmi les actives.
+    `actif` : les choix de la Base et du rapport (`rapport_complet.dans_le_filtre`) :
+    « tous », « oui_retour » (en exercice et de retour), « oui » (sans les retours),
+    « retour », « non » (inactifs non revenus) ou « inconnu ». Un membre de retour
+    cette année compte en exercice, jamais parmi les inactifs. Une société n'a de
+    statut que déclaré à la main : sans déclaration, elle compte parmi les actives.
 
     La base compte aussi les membres venus des seuls fichiers personnes physiques
     et morales, sans dossier du classeur Tableau : leur conclusion est calculée à
@@ -2287,7 +2291,16 @@ async def get_stats_tableau(
     def est_morale(ligne: Any) -> bool:
         return lire(ligne, "categorie") in ("SEC", "Société")
 
+    annee = _exercice_annee(exercice)
+
+    def de_retour(ligne: Any) -> bool:
+        retour = lire(ligne, "annee_retour")
+        return retour is not None and annee is not None and int(retour) == annee
+
     def statut(ligne: Any) -> str:
+        if de_retour(ligne):
+            # Revenu cette année (inactif, cotisation soldée) : en exercice, jamais inactif.
+            return "oui"
         valeur = lire(ligne, "actif")
         if valeur is None and est_morale(ligne):
             # Une société sans statut déclaré compte parmi les actives.
@@ -2295,10 +2308,11 @@ async def get_stats_tableau(
         return "inconnu" if valeur is None else ("oui" if valeur else "non")
 
     def garde(ligne: Any) -> bool:
-        morale = est_morale(ligne)
-        if (personne == "physique" and morale) or (personne == "morale" and not morale):
-            return False
-        return actif == "tous" or statut(ligne) == actif
+        # La règle du rapport, pour que tableau de bord, Base et rapport comptent pareil.
+        return rapport_complet.dans_le_filtre(
+            {"categorie": lire(ligne, "categorie"), "actif": lire(ligne, "actif"), "de_retour": de_retour(ligne)},
+            personne, actif,
+        )
 
     toutes = [*base["dossiers"], *base["membres_a_completer"]]
     retenues = [ligne for ligne in toutes if garde(ligne)]
@@ -2324,8 +2338,7 @@ async def get_stats_tableau(
             # Sexe et statut « Actif » ne se disent que d'une personne physique.
             sexe = (lire(ligne, "sexe") or "").strip().upper()[:1]
             profil["sexe"][sexe if sexe in ("M", "F") else "inconnu"] += 1
-            actif = lire(ligne, "actif")
-            profil["actif"]["inconnu" if actif is None else ("oui" if actif else "non")] += 1
+            profil["actif"][statut(ligne)] += 1
         anciennete = lire(ligne, "anciennete_libelle")
         profil["anciennete"][anciennete if anciennete in ("Ancien", "Nouveau") else "inconnu"] += 1
         # Chaque critère n'est compté que pour les catégories qui y sont soumises.

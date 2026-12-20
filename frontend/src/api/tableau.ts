@@ -40,7 +40,7 @@ export interface TableauReglages {
   definitions_par_categorie?: Record<string, DefinitionsCategorie>
   /** Formation exigée selon l'ancienneté ; liste vide = exemption « nouveau membre » seule. */
   formation_paliers?: PalierFormation[]
-  /** Ligne « De retour » : l'exercice qui suit le retour au Tableau. */
+  /** Ligne « De retour » : l'exercice du retour au Tableau, qui prépare le Tableau suivant. */
   formation_retour?: ExigenceFormation
   /** Interruption minimale, en années civiles complètes, pour être « de retour ». */
   retour_annees_min?: number
@@ -378,15 +378,16 @@ export interface TableauStats {
 }
 
 export type StatsPersonne = 'toutes' | 'physique' | 'morale'
-export type StatsActif = 'tous' | 'oui' | 'non' | 'inconnu'
 /**
- * Statut du rapport complet : celui du tableau de bord, plus les membres de retour
- * au Tableau cette année (inactifs revenus en soldant cotisation et arriérés).
- * oui_retour : en exercice et de retour ; retour : de retour seulement ; non : inactifs non revenus.
+ * Statut, le même au tableau de bord, dans la Base et au rapport : les membres de retour
+ * au Tableau cette année (inactifs revenus en soldant leur cotisation) comptent en exercice.
+ * oui_retour : en exercice et de retour ; oui : sans les retours ; retour : de retour seulement ;
+ * non : inactifs non revenus.
  */
-export type RapportActif = StatsActif | 'oui_retour' | 'retour'
-/** Par défaut, le tableau de bord porte sur les personnes physiques actives. */
-export const FILTRE_STATS_DEFAUT: { personne: StatsPersonne; actif: StatsActif } = { personne: 'physique', actif: 'oui' }
+export type StatsActif = 'tous' | 'oui_retour' | 'oui' | 'retour' | 'non' | 'inconnu'
+export type RapportActif = StatsActif
+/** Par défaut, le tableau de bord porte sur les personnes physiques en exercice, retours compris, comme la Base. */
+export const FILTRE_STATS_DEFAUT: { personne: StatsPersonne; actif: StatsActif } = { personne: 'physique', actif: 'oui_retour' }
 
 export interface TableauComparison {
   exercice_a: string
@@ -873,7 +874,7 @@ export interface FiltresBaseReleve {
   sexe?: string
   anciennete?: string
   /** Statut « Actif » d'un inscrit ; « inconnu » : non renseigné. */
-  actif?: boolean | 'inconnu' | 'retour'
+  actif?: boolean | 'inconnu' | 'retour' | 'sans_retour'
   situation?: string
   conclusion?: string
   cotisation?: string

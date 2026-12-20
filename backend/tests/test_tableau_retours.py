@@ -44,11 +44,10 @@ def test_de_retour_l_anciennete_repart_de_l_annee_du_retour():
     reglages = v.TableauReglages()
     reglages.retours = {ANCIEN: 2025}
     paliers = reglages.formation_paliers
-    # L'année du retour : comme une inscription, non applicable.
-    assert reglages.palier_formation(ANCIEN, 2025)["colonnes"] == []
-    # L'exercice qui suit : la ligne « De retour ».
-    assert reglages.palier_formation(ANCIEN, 2026) is reglages.formation_retour
+    # L'exercice du retour (il prépare le Tableau suivant) : la ligne « De retour ».
+    assert reglages.palier_formation(ANCIEN, 2025) is reglages.formation_retour
     # Ensuite, les lignes d'ancienneté, comptées depuis le retour.
+    assert reglages.palier_formation(ANCIEN, 2026) is paliers[1]
     assert reglages.palier_formation(ANCIEN, 2027) is paliers[2]
     assert reglages.palier_formation(ANCIEN, 2030) is paliers[-1]
     # Un exercice antérieur au retour garde l'ancienneté du N° d'ordre.
@@ -69,20 +68,22 @@ def _membre(heures: dict[str, float]) -> dict:
 
 def test_de_retour_40_h_sur_les_trois_annees_suffisent():
     reglages = v.TableauReglages()
-    reglages.retours = {ANCIEN: 2025}
+    reglages.retours = {ANCIEN: 2026}
     assert v.evaluer(_membre({"Hv1": 0, "Hv2": 0, "Hv3": 40}), 2026, reglages)["conclusion"] == v.INSCRIT
     resultat = v.evaluer(_membre({"Hv1": 0, "Hv2": 0, "Hv3": 30}), 2026, reglages)
     assert resultat["conclusion"] == v.NON_INSCRIT
-    assert "de retour au Tableau en 2025" in resultat["motif"]
+    assert "de retour au Tableau en 2026" in resultat["motif"]
     # Sans retour, les mêmes 40 h ne suffisent pas à un ancien.
     assert v.evaluer(_membre({"Hv1": 0, "Hv2": 0, "Hv3": 40}), 2026, v.TableauReglages())["conclusion"] == v.NON_INSCRIT
 
 
-def test_l_annee_du_retour_vaut_exemption():
+def test_etre_de_retour_ne_met_pas_en_regle():
+    """Inactif revenu en soldant : de retour, mais sans heures, pas en règle pour le Tableau suivant."""
     reglages = v.TableauReglages()
     reglages.retours = {ANCIEN: 2026}
-    resultat = v.evaluer(_membre({}), 2026, reglages)
-    assert "de retour au Tableau en 2026 : formation non requise" in resultat["exemptions"]
+    resultat = v.evaluer(_membre({"Hv1": 0, "Hv2": 0, "Hv3": 0}), 2026, reglages)
+    assert resultat["conclusion"] == v.NON_INSCRIT
+    assert not any("formation non requise" in e for e in resultat["exemptions"])
 
 
 def test_reglages_valides_et_retours_jamais_enregistres():
@@ -142,7 +143,7 @@ async def test_un_omis_qui_revient_compte_de_nouveau_et_se_juge_depuis_son_retou
     assert not await _present(db_session, admin_isole, "2024")
     assert await retours_du_conseil(db_session, org, 1) == {ANCIEN: 2025}
     reglages = await tableau_service.reglages_conseil(db_session, org)
-    assert reglages.palier_formation(ANCIEN, 2026) is reglages.formation_retour
+    assert reglages.palier_formation(ANCIEN, 2025) is reglages.formation_retour
 
     # Le retour retiré, la sortie vaut de nouveau.
     await enregistrer_retour(db_session, admin_isole, org, sortie.id, date_retour=None)
@@ -253,7 +254,7 @@ async def test_un_inactif_qui_solde_cotisation_et_arrieres_est_reconnu_de_retour
     assert await retours_reconnus(db_session, org) == {ANCIEN: 2026}
     reglages = await tableau_service.reglages_conseil(db_session, org)
     assert reglages.annee_retour(ANCIEN, 2026) == 2026
-    assert reglages.palier_formation(ANCIEN, 2027) is reglages.formation_retour
+    assert reglages.palier_formation(ANCIEN, 2026) is reglages.formation_retour
     assert reglages.annee_retour("EC/12.98802", 2026) is None
 
 
@@ -285,6 +286,9 @@ async def test_un_membre_de_retour_compte_en_exercice_et_se_filtre_a_part(db_ses
     assert (await numeros(False))[0] == {"EC/12.98802"}
     assert (await numeros("retour"))[0] == {ANCIEN}
     assert (effectifs["en_exercice:true"], effectifs["en_exercice:false"], effectifs["en_exercice:retour"]) == (2, 1, 1)
+    # « En exercice » sans les retours : le choix du rapport, repris dans la Base.
+    assert (await numeros("sans_retour"))[0] == {"EC/12.98803"}
+    assert effectifs["en_exercice:sans_retour"] == 1
 
 
 def test_le_rapport_compte_les_retours_en_exercice_et_les_liste_a_part():

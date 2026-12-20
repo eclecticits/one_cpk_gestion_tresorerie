@@ -61,10 +61,11 @@ DEFAULT_FORMATION_PALIERS: list[dict[str, Any]] = [
 ]
 
 # Retour au Tableau après une interruption (omis, démissionnaire, radié, ou
-# inactif réactivé) d'au moins `retour_annees_min` années complètes. Pour
-# l'exercice qui suit l'année du retour, la ligne « De retour » remplace celle
-# de l'ancienneté ; ensuite, l'ancienneté se compte depuis le retour, et non
-# plus depuis le N° d'ordre. Les trois colonnes restent cochées par défaut :
+# inactif réactivé) d'au moins `retour_annees_min` années complètes. L'exercice
+# du retour prépare le Tableau suivant (exercice X = Tableau X+1) : c'est lui que
+# juge la ligne « De retour », à la place de celle de l'ancienneté. Être de retour
+# ne met donc pas en règle : il faut ses heures. Ensuite, l'ancienneté se compte
+# depuis le retour, et non plus depuis le N° d'ordre. Les trois colonnes restent cochées par défaut :
 # c'est à l'utilisateur de juger lesquelles comptent. Règlement FORCO 2022,
 # art. 28 : réintégration après 40 h.
 DEFAULT_FORMATION_RETOUR: dict[str, Any] = {
@@ -185,7 +186,7 @@ class TableauReglages:
     unite_releve_service_id: int = 0
     # Exigence de formation par ancienneté (voir `DEFAULT_FORMATION_PALIERS`).
     formation_paliers: list[dict[str, Any]] = field(default_factory=lambda: [dict(p) for p in DEFAULT_FORMATION_PALIERS])
-    # Exigence de l'exercice qui suit le retour (voir `DEFAULT_FORMATION_RETOUR`).
+    # Exigence de l'exercice du retour (voir `DEFAULT_FORMATION_RETOUR`).
     formation_retour: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_FORMATION_RETOUR))
     # Interruption minimale, en années civiles complètes, pour être « de retour ».
     retour_annees_min: int = DEFAULT_RETOUR_ANNEES_MIN
@@ -227,13 +228,14 @@ class TableauReglages:
     def palier_formation(self, numero_ordre: str | None, exercice_annee: int | None) -> dict[str, Any] | None:
         """Le palier de l'ancienneté du membre ; None si elle est inconnue ou sans palier.
 
-        De retour au Tableau, l'ancienneté se compte depuis l'année du retour, et
-        l'exercice qui la suit relève de la ligne « De retour ».
+        De retour au Tableau, l'exercice du retour relève de la ligne « De retour » :
+        il prépare le Tableau suivant, pour lequel le membre doit avoir ses heures.
+        Ensuite, l'ancienneté se compte depuis l'année du retour.
         """
         retour = self.annee_retour(numero_ordre, exercice_annee)
         if retour is not None:
             anciennete = exercice_annee - retour
-            if anciennete == 1:
+            if anciennete == 0:
                 return self.formation_retour
         else:
             annee = annee_ordre(numero_ordre)

@@ -87,8 +87,10 @@ FiltreSexe = Literal["M", "F"]
 FiltreAnciennete = Literal["Ancien", "Nouveau"]
 FiltreSituation = Literal["en_exercice", "sortis", "tous", "DECEDE", "DEMISSIONNAIRE", "RADIE", "OMIS", "CESSE", "TRANSFERE"]
 #: Statut « Actif » d'un membre inscrit : « inconnu » garde ceux dont le statut n'est pas renseigné.
-FiltreActif = bool | Literal["inconnu", "retour"]
-_ACTIF_PARAMETRE = {"true": True, "false": False, "inconnu": "inconnu", "retour": "retour"}
+FiltreActif = bool | Literal["inconnu", "retour", "sans_retour"]
+_ACTIF_PARAMETRE = {
+    "true": True, "false": False, "inconnu": "inconnu", "retour": "retour", "sans_retour": "sans_retour",
+}
 FiltreConclusion = Literal["INSCRIT", "NON INSCRIT", "À DÉLIBÉRER", "SANS"]
 FiltreCotisation = Literal["payee", "partielle", "non_payee", "inconnue"]
 FiltreOuiNon = Literal["oui", "non", "inconnu"]
@@ -105,7 +107,11 @@ VIEW_PERMS = ["tableau.view"]
 @router.get("/stats", response_model=TableauStatsOut, dependencies=[Depends(has_any_permission(VIEW_PERMS))])
 async def tableau_stats(
     personne: Literal["toutes", "physique", "morale"] = Query(default="physique"),
-    actif: Literal["tous", "oui", "non", "inconnu"] = Query(default="oui"),
+    actif: Literal["tous", "oui_retour", "oui", "retour", "non", "inconnu"] = Query(
+        default="oui_retour",
+        description="Mêmes choix que la Base et le rapport : oui_retour (en exercice et de retour), "
+        "oui (en exercice, sans les retours), retour, non (inactifs non revenus), inconnu.",
+    ),
     db: AsyncSession = Depends(get_db),
     tenant_id: int = Depends(get_current_tenant_id),
 ) -> dict:
@@ -237,10 +243,10 @@ async def get_base(
     province: str | None = Query(default=None, max_length=100),
     sexe: FiltreSexe | None = Query(default=None),
     anciennete: FiltreAnciennete | None = Query(default=None),
-    actif: Literal["true", "false", "inconnu", "retour"] | None = Query(
+    actif: Literal["true", "false", "inconnu", "retour", "sans_retour"] | None = Query(
         default=None,
         description="Statut « Actif » : true (membres de retour compris), false, inconnu (non renseigné), "
-        "ou retour (de retour au Tableau cette année)",
+        "retour (de retour au Tableau cette année), ou sans_retour (en exercice, sans les membres de retour)",
     ),
     situation: FiltreSituation = Query(
         default="en_exercice", description="Par défaut, les membres sortis du Tableau sont écartés",

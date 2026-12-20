@@ -224,9 +224,10 @@ class ActifAvecRetours:
 
     Un membre revenu (inactif, puis cotisation soldée) reste « inactif »
     dans le fichier : il compte pourtant parmi les membres en exercice, et non parmi
-    les inactifs. « retour » ne garde que lui. `retours` : N° d'ordre normalisés.
+    les inactifs. « retour » ne garde que lui, « sans_retour » l'écarte des membres
+    en exercice. `retours` : N° d'ordre normalisés.
     """
-    valeur: bool | Literal["inconnu", "retour"]
+    valeur: bool | Literal["inconnu", "retour", "sans_retour"]
     retours: tuple[str, ...]
 
 
@@ -239,12 +240,16 @@ def condition_actif(colonne, actif: FiltreActifValeur, numero=None):
     """`colonne IS vrai/faux`, ou `IS NULL` pour un statut non renseigné.
 
     Avec les retours : « vrai » les inclut, « faux » et « inconnu » les écartent,
-    « retour » ne garde qu'eux."""
+    « retour » ne garde qu'eux, « sans_retour » : les actifs sans eux."""
     if not isinstance(actif, ActifAvecRetours):
+        if actif == "sans_retour":
+            return colonne.is_(True)
         return colonne.is_(None if actif == "inconnu" else actif)
     revenu = cle_numero_sql(numero).in_(actif.retours) if actif.retours else false()
     if actif.valeur == "retour":
         return revenu
+    if actif.valeur == "sans_retour":
+        return and_(colonne.is_(True), ~revenu)
     if actif.valeur is True:
         return or_(colonne.is_(True), revenu)
     return and_(colonne.is_(None if actif.valeur == "inconnu" else False), ~revenu)
@@ -1097,7 +1102,8 @@ async def effectifs_situation(
     """Effectif de chaque choix du filtre « Situation au Tableau », les autres filtres appliqués.
 
     `retours` : N° d'ordre normalisés des membres de retour cette année-là ; comptés
-    en exercice (« en_exercice:true ») et à part (« en_exercice:retour »), jamais inactifs.
+    en exercice (« en_exercice:true »), à part (« en_exercice:retour »), jamais inactifs ;
+    « en_exercice:sans_retour » : les membres en exercice sans eux.
 
     Clés : les valeurs du filtre (« en_exercice », « en_exercice:true »,
     « en_exercice:false », « en_exercice:inconnu », « sortis », un code de sortie,
@@ -1153,6 +1159,7 @@ async def effectifs_situation(
         "en_exercice:false": somme(lambda s, a, r: s is None and a is False and not r),
         "en_exercice:inconnu": somme(lambda s, a, r: s is None and a is None and not r),
         "en_exercice:retour": somme(lambda s, a, r: s is None and r),
+        "en_exercice:sans_retour": somme(lambda s, a, r: s is None and a is True and not r),
         "sortis": somme(lambda s, a, r: s is not None),
         "tous": somme(lambda s, a, r: True),
     }

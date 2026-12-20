@@ -183,11 +183,12 @@
   outline-offset: 1px;
 }
 
+/* Le choix retenu se lit d'un coup d'œil : plein, à la couleur du module. */
 .segment .segmentActif,
 .segment .segmentActif:hover:not(:disabled) {
-  background: #fff;
-  color: var(--tableau-brand);
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.12);
+  background: var(--tableau-brand);
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.18);
 }
 
 .filtreReset {
