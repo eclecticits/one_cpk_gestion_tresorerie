@@ -356,7 +356,8 @@ export default function ClotureCaisse({ embedded = false }: ClotureCaisseProps =
   const handleExportHistory = async () => {
     setExporting(true)
     try {
-      const url = `${API_BASE_URL}/clotures/export-xlsx`
+      // Depuis l'espace d'une caisse (ou la caisse choisie) : son historique seulement.
+      const url = `${API_BASE_URL}/clotures/export-xlsx${caisseParam ? `?caisse_id=${caisseParam}` : ''}`
       const resp = await fetch(url, {
         headers: getAuthHeaders(),
       })
@@ -408,7 +409,9 @@ export default function ClotureCaisse({ embedded = false }: ClotureCaisseProps =
       const blob = await resp.blob()
       const link = document.createElement('a')
       link.href = URL.createObjectURL(blob)
-      link.download = cloture.pdf_path || `cloture_${cloture.reference_numero}.pdf`
+      // Le chemin de stockage (pdf_path) porte l'identifiant interne de
+      // l'organisation : le fichier se nomme d'après sa clôture.
+      link.download = `PV_${String(cloture.reference_numero || cloture.id).replace(/[^\w.-]+/g, '_')}.pdf`
       document.body.appendChild(link)
       link.click()
       document.body.removeChild(link)
@@ -488,7 +491,7 @@ export default function ClotureCaisse({ embedded = false }: ClotureCaisseProps =
 
       {/* Dans l'espace, le bandeau de la caisse est déjà affiché au-dessus des onglets. */}
       {!embedded && <CaisseSessionBanner onChanged={refreshCaisse} caisseId={caisseParam} />}
-      <EcartsCaisseEnAttente onChanged={refreshCaisse} />
+      <EcartsCaisseEnAttente onChanged={refreshCaisse} caisseId={caisseParam} />
 
       {ouvertures.length > 0 && (
         <section className={styles.panel}>

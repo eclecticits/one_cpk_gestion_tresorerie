@@ -17,6 +17,7 @@ type ClotureReport = {
   date_debut?: string | Date | null
   reference_numero?: string
   caissier_nom?: string | null
+  caisse_nom?: string | null
   solde_initial_usd?: Montant
   solde_initial_cdf?: Montant
   total_entrees_usd?: Montant
@@ -44,6 +45,7 @@ export const clotureDataToReport = (data: CloturePdfData): ClotureReport => ({
   date_debut: data.cloture.date_debut,
   reference_numero: data.cloture.reference_numero,
   caissier_nom: data.caissier_nom,
+  caisse_nom: data.caisse_nom,
   solde_initial_usd: data.cloture.solde_initial_usd,
   solde_initial_cdf: data.cloture.solde_initial_cdf,
   total_entrees_usd: data.cloture.total_entrees_usd,
@@ -157,7 +159,7 @@ export const generateCloturePDF = async (
 
   const headerBottom = drawTenantHeader(doc, identity, {
     title: "Procès-verbal d'arrêté de caisse",
-    subtitle: `Référence ${reference}  •  Clôture du ${dateLabel}  •  Caissier : ${data.caissier_nom || '—'}`,
+    subtitle: `Référence ${reference}${data.caisse_nom ? `  •  ${data.caisse_nom}` : ''}  •  Clôture du ${dateLabel}  •  Caissier : ${data.caissier_nom || '—'}`,
   })
 
   doc.setFont('helvetica', 'normal')

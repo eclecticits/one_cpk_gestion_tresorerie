@@ -1,3 +1,5 @@
+import { getTreasuryBalances } from '../api/treasury'
+import { filtreEspacePdf } from '../utils/espaceTresoreriePdf'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { FileSpreadsheet, FileText, RefreshCw } from 'lucide-react'
@@ -112,7 +114,7 @@ export default function FondsTiers({ embedded = false }: FondsTiersProps = {}) {
 
   // Dans un espace, seuls les fonds reçus par sa caisse ou son compte ; le
   // reversement part de cette même caisse ou de ce même compte.
-  const { canal, caisseId, compteId } = useContexteTresorerie()
+  const { canal, caisseId, compteId, tous } = useContexteTresorerie()
   const filtreEspace = embedded
     ? (canal === 'BANQUE' && compteId ? { compte_bancaire_id: compteId } : caisseId ? { caisse_id: caisseId } : undefined)
     : undefined
@@ -194,6 +196,12 @@ export default function FondsTiers({ embedded = false }: FondsTiersProps = {}) {
   }, [operations])
 
   const filtreLabel = FILTRES.find(([valeur]) => valeur === filtre)?.[1] || filtre
+  // Export depuis un espace : l'en-tête nomme la caisse ou le compte (ou « tous »).
+  const mentionEspace = async () => {
+    if (!embedded || !canal) return null
+    const soldes = await getTreasuryBalances().catch(() => null)
+    return filtreEspacePdf({ canal, caisseId, compteId, tous, caisses: soldes?.caisses, comptes: soldes?.comptes })
+  }
   const suffixeExport = `${filtre.toLowerCase()}_${dateFichier()}`
 
   const exporterExcel = async () => {
@@ -202,6 +210,7 @@ export default function FondsTiers({ embedded = false }: FondsTiersProps = {}) {
     setExportErreur(null)
     try {
       const XLSX = await loadXlsxModule()
+      const espace = await mentionEspace()
       const organisation = user?.organisation_name || user?.organisation_slug || 'ONEC'
       const genereLe = new Intl.DateTimeFormat('fr-FR', {
         dateStyle: 'short',
@@ -236,7 +245,7 @@ export default function FondsTiers({ embedded = false }: FondsTiersProps = {}) {
       const sheet = createReportListSheet(XLSX, {
         title: 'ÉTAT DES FONDS DE TIERS',
         organisation,
-        subtitle: `Filtre : ${filtreLabel} | Généré le ${genereLe}`,
+        subtitle: `${espace ? `${espace.label} : ${espace.value} | ` : ''}Filtre : ${filtreLabel} | Généré le ${genereLe}`,
         headers: [
           'Tiers',
           'Type de tiers',
@@ -291,8 +300,9 @@ export default function FondsTiers({ embedded = false }: FondsTiersProps = {}) {
     setExportErreur(null)
     try {
       const { generateFondsTiersReportPDF } = await loadPdfGeneratorReportsModule()
+      const espace = await mentionEspace()
       await generateFondsTiersReportPDF(visibles, {
-        filters: [{ label: 'Statut', value: filtreLabel }],
+        filters: [...(espace ? [espace] : []), { label: 'Statut', value: filtreLabel }],
         fileName: `fonds_tiers_${suffixeExport}.pdf`,
       })
     } catch (error) {

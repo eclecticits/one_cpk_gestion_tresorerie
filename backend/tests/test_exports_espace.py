@@ -105,3 +105,102 @@ async def test_export_sorties_de_la_banque_sans_les_retours_en_caisse(db_session
     assert numero not in await exporter(canal="CAISSE", caisse_id=autre.id)
     # Sans espace, tout l'historique, retours compris.
     assert numero in await exporter()
+
+
+async def _bytes(response) -> bytes:
+    corps = b""
+    async for morceau in response.body_iterator:
+        corps += morceau if isinstance(morceau, bytes) else morceau.encode()
+    return corps
+
+
+@pytest.mark.asyncio
+async def test_export_des_clotures_d_une_caisse(db_session):
+    """« Exporter l'historique » depuis l'espace d'une caisse : ses clôtures seulement."""
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from app.api.v1.endpoints.clotures import export_clotures_xlsx
+    from app.models.cloture_caisse import ClotureCaisse
+
+    db = db_session
+    org = Organisation(nom="Export clôtures", slug=f"exp-clo-{uuid.uuid4().hex[:8]}", is_active=True)
+    db.add(org)
+    await db.flush()
+    principale = CaisseCentrale(organisation_id=org.id, nom="Principale", is_default=True, est_ouverte=True)
+    guichet = CaisseCentrale(organisation_id=org.id, nom="Guichet", is_default=False, est_ouverte=True)
+    db.add_all([principale, guichet])
+    await db.flush()
+    for caisse, ref in ((principale, "CLO-PRINC"), (guichet, "CLO-GUICH")):
+        db.add(ClotureCaisse(
+            organisation_id=org.id, caisse_id=caisse.id, reference_numero=ref,
+            date_cloture=datetime(2026, 12, 1, 18, 0, tzinfo=timezone.utc),
+        ))
+    await db.commit()
+
+    async def exporter(caisse_id):
+        rep = await export_clotures_xlsx(limit=5000, offset=0, caisse_id=caisse_id, db=db, tenant_id=org.id)
+        ws = load_workbook(BytesIO(await _bytes(rep))).worksheets[0]
+        return {str(c) for row in ws.iter_rows(values_only=True) for c in row if c is not None}
+
+    cellules = await exporter(guichet.id)
+    assert "CLO-GUICH" in cellules and "CLO-PRINC" not in cellules
+    assert "Caisse : Guichet" in cellules
+    tout = await exporter(None)
+    assert {"CLO-GUICH", "CLO-PRINC"} <= tout and "Toutes les caisses" in tout
+
+
+@pytest.mark.asyncio
+async def test_le_pv_de_cloture_nomme_sa_caisse(db_session):
+    from app.api.v1.endpoints.clotures import construire_pv_cloture
+    from app.models.cloture_caisse import ClotureCaisse
+
+    db = db_session
+    org = Organisation(nom="PV caisse", slug=f"pv-{uuid.uuid4().hex[:8]}", is_active=True)
+    db.add(org)
+    await db.flush()
+    guichet = CaisseCentrale(organisation_id=org.id, nom="Guichet", is_default=True, est_ouverte=True)
+    db.add(guichet)
+    await db.flush()
+    cloture = ClotureCaisse(
+        organisation_id=org.id, caisse_id=guichet.id, reference_numero="CLO-PV-1",
+        date_debut=datetime(2026, 12, 1, 8, 0, tzinfo=timezone.utc),
+        date_cloture=datetime(2026, 12, 1, 18, 0, tzinfo=timezone.utc),
+    )
+    db.add(cloture)
+    await db.commit()
+
+    donnees = await construire_pv_cloture(db, cloture)
+    assert donnees.caisse_nom == "Guichet"
+
+
+@pytest.mark.asyncio
+async def test_ecarts_en_attente_d_une_caisse(db_session):
+    """L'écran Clôture d'une caisse ne liste que ses écarts non régularisés."""
+    from app.api.v1.endpoints.clotures import list_ecarts_caisse
+    from app.models.cloture_caisse import ClotureCaisse
+
+    db = db_session
+    org = Organisation(nom="Écarts", slug=f"ecarts-{uuid.uuid4().hex[:8]}", is_active=True)
+    db.add(org)
+    await db.flush()
+    principale = CaisseCentrale(organisation_id=org.id, nom="Principale", is_default=True, est_ouverte=True)
+    guichet = CaisseCentrale(organisation_id=org.id, nom="Guichet", is_default=False, est_ouverte=True)
+    db.add_all([principale, guichet])
+    await db.flush()
+    for caisse, ref in ((principale, "CLO-EC-P"), (guichet, "CLO-EC-G")):
+        db.add(ClotureCaisse(
+            organisation_id=org.id, caisse_id=caisse.id, reference_numero=ref, ecart_usd=Decimal("-5"),
+            date_cloture=datetime(2026, 12, 1, 18, 0, tzinfo=timezone.utc),
+        ))
+    await db.commit()
+
+    async def references(caisse_id):
+        lignes = await list_ecarts_caisse(
+            non_regularises_seulement=True, limit=100, caisse_id=caisse_id, tenant_id=org.id, db=db,
+        )
+        return {l["reference_numero"] for l in lignes}
+
+    assert await references(guichet.id) == {"CLO-EC-G"}
+    assert await references(None) == {"CLO-EC-P", "CLO-EC-G"}

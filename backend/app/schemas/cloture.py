@@ -165,6 +165,7 @@ class CloturePdfRegularisation(BaseModel):
 class CloturePdfData(DecimalBaseModel):
     cloture: ClotureOut
     caissier_nom: str | None = None
+    caisse_nom: str | None = None
     entrees: list[CloturePdfEntree] = []
     # Les sorties de la période : le nom du champ reste celui du contrat existant.
     details: list[CloturePdfDetail]

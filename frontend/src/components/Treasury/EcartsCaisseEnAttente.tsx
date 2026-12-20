@@ -10,7 +10,11 @@ import { useToast } from '../../hooks/useToast'
  * la régularisation au moment du comptage. Il reste listé ici pour être traité
  * plus tard — sans cet écran, un refus deviendrait un oubli silencieux.
  */
-export default function EcartsCaisseEnAttente({ onChanged }: { onChanged?: () => void }) {
+export default function EcartsCaisseEnAttente({ onChanged, caisseId }: {
+  onChanged?: () => void
+  /** La caisse dont on fait la clôture : ses écarts seulement. Absente : toutes. */
+  caisseId?: number | null
+}) {
   const { notifySuccess, notifyError } = useToast()
   const [ecarts, setEcarts] = useState<EcartCaisse[]>([])
   const [loading, setLoading] = useState(true)
@@ -21,13 +25,13 @@ export default function EcartsCaisseEnAttente({ onChanged }: { onChanged?: () =>
   const load = useCallback(async () => {
     setLoading(true)
     try {
-      setEcarts(await listEcartsCaisse(true))
+      setEcarts(await listEcartsCaisse(true, caisseId))
     } catch {
       setEcarts([])
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [caisseId])
 
   useEffect(() => {
     void load()

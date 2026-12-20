@@ -85,9 +85,9 @@ export type EcartCaisse = {
   regularise: boolean
 }
 
-export async function listEcartsCaisse(nonRegularisesSeulement = true): Promise<EcartCaisse[]> {
+export async function listEcartsCaisse(nonRegularisesSeulement = true, caisseId?: number | null): Promise<EcartCaisse[]> {
   return apiRequest('GET', '/clotures/ecarts', {
-    params: { non_regularises_seulement: nonRegularisesSeulement },
+    params: { non_regularises_seulement: nonRegularisesSeulement, caisse_id: caisseId ?? undefined },
   })
 }
 
@@ -170,6 +170,7 @@ export type CloturePdfRegularisation = {
 export type CloturePdfData = {
   cloture: ClotureOut
   caissier_nom?: string | null
+  caisse_nom?: string | null
   entrees: CloturePdfEntree[]
   details: CloturePdfDetail[]
   regularisations: CloturePdfRegularisation[]

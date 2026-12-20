@@ -680,9 +680,16 @@ async def construire_pv_cloture(db: AsyncSession, cloture: ClotureCaisse) -> Clo
         if caissier:
             caissier_nom = " ".join(filter(None, [caissier.prenom, caissier.nom])) or caissier.email
 
+    # Plusieurs caisses se clôturent chacune : le PV dit laquelle il arrête.
+    caisse_nom = None
+    if cloture.caisse_id:
+        caisse_pv = await db.get(CaisseCentrale, cloture.caisse_id)
+        caisse_nom = caisse_pv.nom if caisse_pv is not None else None
+
     return CloturePdfData(
         cloture=_cloture_out(cloture),
         caissier_nom=caissier_nom,
+        caisse_nom=caisse_nom,
         entrees=entrees,
         details=details,
         regularisations=[
@@ -840,18 +847,19 @@ async def list_cloture_caissiers(
 async def export_clotures_xlsx(
     limit: int = Query(default=5000, ge=1, le=50000),
     offset: int = Query(default=0, ge=0),
+    # Depuis l'espace d'une caisse : son historique seulement, comme la liste.
+    caisse_id: int | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
     tenant_id: int = Depends(get_current_tenant_id),
 ):
     # Filtre explicite plutôt que délégué au hook ORM : celui-ci est inerte
     # quand le contexte tenant vaut None (super-admin sur l'hôte d'admin).
-    res = await db.execute(
-        select(ClotureCaisse)
-        .where(ClotureCaisse.organisation_id == tenant_id)
-        .order_by(ClotureCaisse.date_cloture.desc())
-        .limit(limit)
-        .offset(offset)
-    )
+    stmt = select(ClotureCaisse).where(ClotureCaisse.organisation_id == tenant_id)
+    caisse = None
+    if isinstance(caisse_id, int):
+        caisse = await charger_caisse(db, tenant_id, caisse_id, active=False)
+        stmt = stmt.where(ClotureCaisse.caisse_id == caisse_id)
+    res = await db.execute(stmt.order_by(ClotureCaisse.date_cloture.desc()).limit(limit).offset(offset))
     clotures = res.scalars().all()
     organisation = await tenant_display_name(db, tenant_id)
 
@@ -861,6 +869,8 @@ async def export_clotures_xlsx(
     # Émetteur en tête : aucun document ne sort sans identifier son tenant.
     ws.append(["CLÔTURES DE CAISSE"])
     ws.append([organisation])
+    # De quelle caisse : l'export suit l'espace d'où il part.
+    ws.append([f"Caisse : {caisse.nom}" if caisse is not None else "Toutes les caisses"])
     ws.append([])
     ws["A1"].font = XlFont(bold=True, size=14)
     ws["A2"].font = XlFont(bold=True, size=11)
@@ -1128,6 +1138,8 @@ def _ouverture_out(o: OuvertureCaisse) -> OuvertureOut:
 async def list_ecarts_caisse(
     non_regularises_seulement: bool = Query(default=True),
     limit: int = Query(default=100, ge=1, le=500),
+    # Depuis l'espace d'une caisse : ses écarts seulement. Absent : toutes.
+    caisse_id: int | None = Query(default=None),
     tenant_id: int = Depends(get_current_tenant_id),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
@@ -1172,7 +1184,10 @@ async def list_ecarts_caisse(
     ouvertures = (
         await db.execute(
             select(OuvertureCaisse)
-            .where(OuvertureCaisse.organisation_id == tenant_id)
+            .where(
+                OuvertureCaisse.organisation_id == tenant_id,
+                *([OuvertureCaisse.caisse_id == caisse_id] if isinstance(caisse_id, int) else []),
+            )
             .order_by(OuvertureCaisse.date_ouverture.desc())
             .limit(limit)
         )
@@ -1183,7 +1198,10 @@ async def list_ecarts_caisse(
     clotures = (
         await db.execute(
             select(ClotureCaisse)
-            .where(ClotureCaisse.organisation_id == tenant_id)
+            .where(
+                ClotureCaisse.organisation_id == tenant_id,
+                *([ClotureCaisse.caisse_id == caisse_id] if isinstance(caisse_id, int) else []),
+            )
             .order_by(ClotureCaisse.date_cloture.desc())
             .limit(limit)
         )
