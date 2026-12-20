@@ -63,6 +63,7 @@ import { useConfirm, useConfirmWithInput } from '../contexts/ConfirmContext'
 import { useTreasuryLock } from '../hooks/useTreasuryLock'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { libelleCompteBancaire } from '../utils/compteBancaire'
+import { filtreEspacePdf } from '../utils/espaceTresoreriePdf'
 import { useContexteTresorerie } from '../hooks/useContexteTresorerie'
 import PageHeader from '../components/PageHeader'
 import CaisseSessionBanner from '../components/CaisseSessionBanner'
@@ -124,6 +125,7 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
     canal: workspaceCanal,
     compteId: workspaceCompteId,
     caisseId: workspaceCaisseId,
+    tous: vueEnsemble,
   } = useContexteTresorerie()
   // Les types de sortie se lisent depuis la poche d'où sort l'argent : un
   // versement à la banque sort de la caisse, un approvisionnement de la caisse
@@ -230,7 +232,10 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
   // La caisse d'où sort l'argent (ou qui reçoit l'approvisionnement) : imposée
   // par l'espace Caisse, sinon choisie, la caisse par défaut d'abord.
   const [caisses, setCaisses] = useState<Caisse[]>([])
-  const [caisseChoisie, setCaisseChoisie] = useState<string>(workspaceCaisseId)
+  // Un approvisionnement ouvert par la fenêtre Transfert nomme la caisse qui reçoit.
+  const [caisseChoisie, setCaisseChoisie] = useState<string>(
+    () => workspaceCaisseId || (typeSortieParam === 'approvisionnement_caisse' ? searchParams.get('caisse_destination_id') || '' : ''),
+  )
   useEffect(() => {
     let actif = true
     listCaisses()
@@ -2584,6 +2589,14 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
         dateFin: periodeFin,
         retours,
         filters: [
+          filtreEspacePdf({
+            canal: workspaceCanal,
+            caisseId: workspaceCaisseId,
+            compteId: workspaceCompteId,
+            tous: vueEnsemble,
+            caisses,
+            comptes: comptesBancaires,
+          }),
           filterType ? { label: 'Type', value: getTypeLabel(filterType) } : null,
           filterModePaiement ? { label: 'Mode', value: getModePaiementLabel(filterModePaiement) } : null,
           filterStatut ? { label: 'Statut', value: filterStatut === 'ALL' ? 'Tous' : filterStatut } : null,
@@ -2697,7 +2710,7 @@ export default function SortiesFonds({ embedded = false }: SortiesFondsProps = {
       )}
       {embedded && !isCreatePage && (
         <div className={styles.embeddedToolbar}>
-          {canCreate && (
+          {canCreate && !vueEnsemble && (
             <div className={styles.headerActions}>
               <Link to="/clients" className={styles.secondaryBtn}>
                 Gérer les clients

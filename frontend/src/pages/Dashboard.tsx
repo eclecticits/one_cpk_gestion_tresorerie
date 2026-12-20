@@ -1255,8 +1255,8 @@ export default function Dashboard() {
                 // de période — sinon on arrive sur une liste qui ne les montre pas.
                 const nbEnc = stats.horsBudgetARegulariserEncaissementsCount
                 const nbSorties = stats.horsBudgetARegulariserSortiesCount
-                const versEncaissements = '/encaissements?nature_mouvement=HORS_BUDGET_A_REGULARISER'
-                const versSorties = '/sorties-fonds?nature_mouvement=HORS_BUDGET_A_REGULARISER'
+                const versEncaissements = '/tresorerie/caisse/tous/encaissements?nature_mouvement=HORS_BUDGET_A_REGULARISER'
+                const versSorties = '/tresorerie/caisse/tous/sorties?nature_mouvement=HORS_BUDGET_A_REGULARISER'
                 const contenu = (hint: React.ReactNode) => (
                   <>
                     <span className={styles.horsBudgetLabel}>À régulariser</span>
@@ -1516,7 +1516,7 @@ export default function Dashboard() {
           <h2>Actions rapides</h2>
           <div className={styles.actionsGrid}>
             {hasEncaissements && (
-              <Link to="/encaissements" className={styles.actionCard}>
+              <Link to="/tresorerie/caisse/tous/encaissements" className={styles.actionCard}>
                 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
                 </svg>
@@ -1539,7 +1539,7 @@ export default function Dashboard() {
             )}
 
             {hasSorties && (
-              <Link to="/sorties-fonds" className={styles.actionCard}>
+              <Link to="/tresorerie/caisse/tous/sorties" className={styles.actionCard}>
                 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M21 12H3M16 5l-4 7 4 7"/>
                 </svg>
@@ -1597,12 +1597,12 @@ export default function Dashboard() {
         <div className={styles.fabContainer} data-open={fabOpen ? 'true' : 'false'}>
           <div className={styles.fabActions}>
             {hasEncaissements && (
-              <Link to="/encaissements" className={`${styles.fabAction} ${styles.fabActionEnc}`}>
+              <Link to="/tresorerie/caisse/tous/encaissements" className={`${styles.fabAction} ${styles.fabActionEnc}`}>
                 <Banknote size={16} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />Nouvel encaissement
               </Link>
             )}
             {hasSorties && (
-              <Link to="/sorties-fonds" className={`${styles.fabAction} ${styles.fabActionOut}`}>
+              <Link to="/tresorerie/caisse/tous/sorties" className={`${styles.fabAction} ${styles.fabActionOut}`}>
                 <Wallet size={16} style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />Nouvelle sortie
               </Link>
             )}

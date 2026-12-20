@@ -248,7 +248,7 @@ export default function CaissesSettings() {
                   {peutSortir && (
                     <Link
                       className={styles.secondaryBtn}
-                      to={`/sorties-fonds/nouvelle?canal=CAISSE&caisse_id=${retrait.caisse.id}`}
+                      to={`/tresorerie/caisse/${retrait.caisse.id}/sorties/nouvelle`}
                     >
                       <ArrowUpRight size={14} /> Faire une sortie
                     </Link>

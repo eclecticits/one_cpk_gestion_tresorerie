@@ -16,11 +16,6 @@ interface Props {
   voitLaBanque: boolean
   /** Point de départ proposé (la carte d'où l'on vient). */
   source?: { type: JambeTransfert; id: number }
-  /**
-   * Formulaire de sortie qui reçoit les transferts caisse ↔ banque : sous
-   * l'espace Trésorerie quand on en vient, sinon la page des sorties.
-   */
-  cheminSortie?: string
   onClose: () => void
   onSuccess: (message: string) => void
 }
@@ -45,7 +40,6 @@ export default function TransfertModal({
   comptes,
   voitLaBanque,
   source,
-  cheminSortie = '/sorties-fonds/nouvelle',
   onClose,
   onSuccess,
 }: Props) {
@@ -119,19 +113,11 @@ export default function TransfertModal({
       return setErreur('Les deux comptes doivent être dans la même devise.')
     }
     if (versSortie) {
+      // Le formulaire de sortie de l'espace de la poche source : elle est dans le chemin.
+      const cheminSortie = `/tresorerie/${estVersement ? 'caisse' : 'banque'}/${sourceId}/sorties/nouvelle`
       const params = estVersement
-        ? new URLSearchParams({
-          canal: 'CAISSE',
-          caisse_id: sourceId,
-          type_sortie: 'versement_banque',
-          compte_destination_id: destinationId,
-        })
-        : new URLSearchParams({
-          canal: 'BANQUE',
-          compte_bancaire_id: sourceId,
-          caisse_id: destinationId,
-          type_sortie: 'approvisionnement_caisse',
-        })
+        ? new URLSearchParams({ type_sortie: 'versement_banque', compte_destination_id: destinationId })
+        : new URLSearchParams({ type_sortie: 'approvisionnement_caisse', caisse_destination_id: destinationId })
       params.set('montant', String(valeur))
       params.set('devise', devise)
       if (reference.trim()) params.set('reference', reference.trim())

@@ -156,3 +156,30 @@ async def test_retour_cancel_restores_state(db_session):
         )
     ).scalar_one()
     assert total == "ANNULEE"
+
+
+@pytest.mark.asyncio
+async def test_liste_des_retours_filtree_par_espace(db_session):
+    """Le PDF des sorties d'un espace n'ajoute que les retours de sa caisse ou de son compte."""
+    org, user, poste, caisse, sortie = await _setup_sortie(db_session)
+    out = await create_retour_caisse(
+        payload=RetourCaisseCreate(sortie_fonds_id=sortie.id, montant=Decimal("30")),
+        request=None, user=user, tenant_id=org.id, db=db_session,
+    )
+    retour = (await db_session.execute(select(RetourCaisse).where(RetourCaisse.id == out.id))).scalar_one()
+
+    async def lister(**filtres):
+        base = dict(
+            sortie_fonds_id=None, requisition_id=None, type_retour=None, statut=None,
+            date_debut=None, date_fin=None, numero=None, canal=None, caisse_id=None,
+            compte_bancaire_id=None, include_summary=False, limit=100, offset=0,
+        )
+        base.update(filtres)
+        return await list_retours_caisse(**base, user=user, tenant_id=org.id, db=db_session)
+
+    assert len(await lister()) == 1
+    assert len(await lister(canal="CAISSE")) == 1
+    assert len(await lister(canal="BANQUE")) == 0
+    assert len(await lister(caisse_id=retour.caisse_id)) == 1
+    assert len(await lister(caisse_id=(retour.caisse_id or 0) + 999)) == 0
+    assert len(await lister(compte_bancaire_id=12345)) == 0

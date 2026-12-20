@@ -397,6 +397,10 @@ async def list_retours_caisse(
     date_debut: str | None = Query(default=None),
     date_fin: str | None = Query(default=None),
     numero: str | None = Query(default=None, description="N° du retour ou de la sortie qu'il corrige"),
+    # Espace de trésorerie : les retours de cette caisse ou de ce compte seulement.
+    canal: str | None = Query(default=None, description="CAISSE, BANQUE"),
+    caisse_id: int | None = Query(default=None),
+    compte_bancaire_id: int | None = Query(default=None),
     include_summary: bool = Query(default=False),
     limit: int = Query(default=100, ge=1, le=5000),
     offset: int = Query(default=0, ge=0),
@@ -420,6 +424,13 @@ async def list_retours_caisse(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="requisition_id invalide")
     if type_retour:
         conditions.append(RetourCaisse.type_retour == type_retour)
+    # isinstance : appelée hors requête (tests), la fonction reçoit les Query par défaut.
+    if isinstance(canal, str) and canal.strip():
+        conditions.append(RetourCaisse.canal == canal.strip().upper())
+    if isinstance(caisse_id, int):
+        conditions.append(RetourCaisse.caisse_id == caisse_id)
+    if isinstance(compte_bancaire_id, int):
+        conditions.append(RetourCaisse.compte_bancaire_id == compte_bancaire_id)
     motif_numero = recherche_numero.motif(numero)
     if motif_numero:
         conditions.append(recherche_numero.condition_retour(motif_numero))

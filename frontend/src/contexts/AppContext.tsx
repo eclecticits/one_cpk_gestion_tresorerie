@@ -90,11 +90,10 @@ const COMPTA_PERMISSIONS = ['compta.lecture', 'compta.saisie', 'compta.validatio
 const PAGES_ENTREE: Record<AppId, { path: string; permissions: string[] }[]> = {
   TREASURY: [
     { path: '/dashboard', permissions: ['dashboard'] },
-    { path: '/tresorerie/caisse', permissions: ['encaissements', 'sorties_fonds'] },
-    { path: '/encaissements', permissions: ['encaissements'] },
+    { path: '/tresorerie/caisse', permissions: ['espace_caisse'] },
+    { path: '/tresorerie/banque', permissions: ['espace_banque'] },
     { path: '/requisitions', permissions: ['requisitions'] },
     { path: '/validation', permissions: ['validation'] },
-    { path: '/sorties-fonds', permissions: ['sorties_fonds'] },
     { path: '/budget', permissions: ['budget'] },
     { path: '/rapports/synthese', permissions: ['rapports'] },
   ],

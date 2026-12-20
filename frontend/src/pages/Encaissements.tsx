@@ -47,6 +47,7 @@ import { useTreasuryLock } from '../hooks/useTreasuryLock'
 import { useConfirmWithInput } from '../contexts/ConfirmContext'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { libelleCompteBancaire } from '../utils/compteBancaire'
+import { filtreEspacePdf } from '../utils/espaceTresoreriePdf'
 import { useContexteTresorerie } from '../hooks/useContexteTresorerie'
 
 interface Notification {
@@ -110,6 +111,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
     canal: workspaceCanal,
     compteId: workspaceCompteId,
     caisseId: workspaceCaisseId,
+    tous: vueEnsemble,
   } = useContexteTresorerie()
   const espaceBanque = workspaceCanal === 'BANQUE' && Boolean(workspaceCompteId)
 
@@ -824,8 +826,14 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
         filterNumeroRecu ? { label: 'N° Note de débit', value: filterNumeroRecu } : null,
         filterClient ? { label: 'Client', value: filterClient } : null,
         filterCanal && !workspaceCanal ? { label: 'Encaissé sur', value: filterCanal === 'BANQUE' ? 'Banque' : 'Caisse' } : null,
-        workspaceCompteId ? { label: 'Compte', value: libelleCompteBancaire(comptesBancaires.find((c) => String(c.id) === workspaceCompteId)) || `#${workspaceCompteId}` } : null,
-        workspaceCaisseId ? { label: 'Caisse', value: caisses.find((c) => String(c.id) === workspaceCaisseId)?.nom || `#${workspaceCaisseId}` } : null,
+        filtreEspacePdf({
+          canal: workspaceCanal,
+          caisseId: workspaceCaisseId,
+          compteId: workspaceCompteId,
+          tous: vueEnsemble,
+          caisses,
+          comptes: comptesBancaires,
+        }),
         filterOperationStatus !== 'ACTIVE'
           ? { label: 'Opérations', value: filterOperationStatus }
           : null,
@@ -837,7 +845,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
       // sens pour un transfert interne : on les omet alors, comme l'export Excel.
       entreesInternes: masquerEntreesCaisse ? [] : entreesCaisse,
     })
-  }, [dateDebut, dateFin, filterStatut, filterNumeroRecu, filterClient, filterBudgetPosteId, filterCanal, filterOperationStatus, filterDeletedStatus, entreesCaisse, masquerEntreesCaisse])
+  }, [dateDebut, dateFin, filterStatut, filterNumeroRecu, filterClient, filterBudgetPosteId, filterCanal, filterOperationStatus, filterDeletedStatus, entreesCaisse, masquerEntreesCaisse, workspaceCanal, workspaceCaisseId, workspaceCompteId, vueEnsemble, caisses, comptesBancaires])
 
   const handleConvertProforma = async (proforma: Encaissement) => {
     if (!proforma?.id) return
@@ -1053,7 +1061,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
           }
         />
       )}
-      {embedded && !isCreatePage && (
+      {embedded && !isCreatePage && !vueEnsemble && (
         <div className={styles.embeddedToolbar}>
           {hasPermission('encaissements') && (
             <div className={`${styles.headerActions} ${styles.listHeaderActions}`}>

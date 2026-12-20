@@ -7,6 +7,7 @@ import { lazyWithRetry } from '../utils/lazyWithRetry'
 import type { TreasuryOverviewData } from '../types/treasury'
 import type { JambeTransfert } from '../api/caisses'
 import { usePermissions } from '../hooks/usePermissions'
+import { CONTEXTE_TOUS } from '../hooks/useContexteTresorerie'
 import { useNotification } from '../contexts/NotificationContext'
 import PageHeader from '../components/PageHeader'
 import CaisseSessionBanner from '../components/CaisseSessionBanner'
@@ -77,7 +78,7 @@ export default function TresorerieWorkspace() {
   const comptes = useMemo(() => (data?.comptes || []).filter((compte) => compte.is_active !== false), [data])
 
   // Onglets offerts : la caisse ne voit pas les sorties banque.
-  const onglets = useMemo(() => {
+  const ongletsPermis = useMemo(() => {
     const liste: Onglet[] = []
     // Les mouvements montrent les sorties : la banque seulement à qui voit ses sorties.
     if (hasPermission('encaissements') && hasPermission('sorties_fonds') && (kind === 'CAISSE' || voitLaBanque)) {
@@ -107,7 +108,15 @@ export default function TresorerieWorkspace() {
   const idParDefaut = kind === 'CAISSE'
     ? String(caisses.find((c) => c.is_default)?.id ?? caisses[0]?.id ?? '')
     : String(comptes[0]?.id ?? '')
-  const idCourant = ids.includes(idDemande) ? idDemande : idParDefaut
+  // Plusieurs caisses (ou comptes) : une vue d'ensemble « tous » s'y ajoute.
+  const idsValides = ids.length > 1 ? [...ids, CONTEXTE_TOUS] : ids
+  const idCourant = idsValides.includes(idDemande) ? idDemande : idParDefaut
+  const tous = idCourant === CONTEXTE_TOUS
+  // Vue d'ensemble : la clôture est celle d'une caisse précise, et le journal
+  // bancaire celui d'un compte (le journal de caisse, lui, cumule les caisses).
+  const onglets = tous
+    ? ongletsPermis.filter((o) => o !== 'cloture' && !(o === 'mouvements' && kind === 'BANQUE'))
+    : ongletsPermis
   const ongletDemande = (idEstOnglet ? contexteId : ongletChemin || searchParams.get('onglet')) as Onglet | null
   const onglet: Onglet | undefined = ongletDemande && onglets.includes(ongletDemande) ? ongletDemande : onglets[0]
 
@@ -136,12 +145,18 @@ export default function TresorerieWorkspace() {
 
   const pret = Boolean(data) && idCourant !== '' && location.pathname === chemin(idCourant, onglet)
   // Le journal (page Rapports) lit encore le contexte dans ses paramètres.
-  const query = `?${new URLSearchParams({ canal: kind, ...(idCourant ? { [cleAncienne]: idCourant } : {}) }).toString()}`
+  const query = `?${new URLSearchParams({ canal: kind, ...(idCourant && !tous ? { [cleAncienne]: idCourant } : {}) }).toString()}`
 
   const caisse = kind === 'CAISSE' ? caisses.find((c) => String(c.id) === idCourant) : undefined
   const compte = kind === 'BANQUE' ? comptes.find((c) => String(c.id) === idCourant) : undefined
   const deviseCompte = String(compte?.devise || 'USD').toUpperCase()
   const vide = data && ids.length === 0
+  // Vue d'ensemble : la somme des caisses (les deux devises), ou des comptes par devise.
+  const soldesComptes = comptes.reduce<Record<string, number>>((acc, c) => {
+    const devise = String(c.devise || 'USD').toUpperCase()
+    acc[devise] = (acc[devise] || 0) + toNumber(c.solde_actuel as any)
+    return acc
+  }, {})
 
   const choisir = (id: string) => navigate(chemin(id, onglet))
   const changerOnglet = (ong: Onglet) => navigate(chemin(idCourant, ong))
@@ -165,7 +180,7 @@ export default function TresorerieWorkspace() {
               <button
                 type="button"
                 className={styles.secondaryBtn}
-                onClick={() => setTransfert(idCourant ? { source: { type: kind, id: Number(idCourant) } } : {})}
+                onClick={() => setTransfert(idCourant && !tous ? { source: { type: kind, id: Number(idCourant) } } : {})}
               >
                 <ArrowRightLeft size={15} /> Transfert
               </button>
@@ -194,7 +209,7 @@ export default function TresorerieWorkspace() {
         </div>
       )}
 
-      {(caisse || compte) && (
+      {(caisse || compte || tous) && (
         <section className={styles.contextBar} aria-label={kind === 'CAISSE' ? 'Caisse' : 'Compte bancaire'}>
           <div className={styles.identity}>
             <span className={styles.identityIcon}>{kind === 'CAISSE' ? <Wallet size={18} /> : <Landmark size={18} />}</span>
@@ -202,6 +217,7 @@ export default function TresorerieWorkspace() {
               <label className={styles.selectWrap}>
                 <span>{kind === 'CAISSE' ? 'Caisse' : 'Compte'}</span>
                 <select value={idCourant} onChange={(e) => choisir(e.target.value)}>
+                  <option value={CONTEXTE_TOUS}>{kind === 'CAISSE' ? 'Toutes les caisses' : 'Tous les comptes'}</option>
                   {kind === 'CAISSE'
                     ? caisses.map((c) => (
                       <option key={c.id} value={c.id}>{c.nom}{c.is_default ? ' (par défaut)' : ''}</option>
@@ -226,7 +242,16 @@ export default function TresorerieWorkspace() {
           </div>
 
           <div className={styles.soldes}>
-            {caisse ? (
+            {tous && kind === 'CAISSE' ? (
+              <>
+                <div><span>Total USD</span><strong>{money(data?.caisse?.solde_usd, 'USD')}</strong></div>
+                <div><span>Total CDF</span><strong>{money(data?.caisse?.solde_cdf, 'CDF')}</strong></div>
+              </>
+            ) : tous ? (
+              Object.entries(soldesComptes).map(([devise, total]) => (
+                <div key={devise}><span>Total {devise}</span><strong>{money(total, devise)}</strong></div>
+              ))
+            ) : caisse ? (
               <>
                 <div><span>Solde USD</span><strong>{money(caisse.solde_usd, 'USD')}</strong></div>
                 <div><span>Solde CDF</span><strong>{money(caisse.solde_cdf, 'CDF')}</strong></div>
@@ -245,7 +270,7 @@ export default function TresorerieWorkspace() {
         </section>
       )}
 
-      {kind === 'CAISSE' && pret && <CaisseSessionBanner key={idCourant} caisseId={Number(idCourant)} onChanged={() => void charger()} />}
+      {kind === 'CAISSE' && pret && !tous && <CaisseSessionBanner key={idCourant} caisseId={Number(idCourant)} onChanged={() => void charger()} />}
 
       {pret && onglets.length > 0 && (
         <>
@@ -315,14 +340,14 @@ export default function TresorerieWorkspace() {
           <Suspense fallback={<div className={styles.loading}>Chargement…</div>}>
             {/* La clé remonte la liste quand le contexte change : ses filtres
                 partent de la caisse ou du compte choisi, pas du précédent. */}
-            {onglet === 'mouvements' && (caisse || compte) && (
+            {onglet === 'mouvements' && (caisse || compte || tous) && (
               <MouvementsTresorerie
                 key={`mvt-${kind}-${idCourant}`}
                 canal={kind}
                 caisseId={caisse ? caisse.id : undefined}
                 compteId={compte ? compte.id : undefined}
                 deviseCompte={compte ? deviseCompte : undefined}
-                nomCompte={caisse ? caisse.nom : libelleCompteBancaire(compte, { numero: false })}
+                nomCompte={tous ? (kind === 'CAISSE' ? 'Toutes les caisses' : 'Tous les comptes') : caisse ? caisse.nom : libelleCompteBancaire(compte, { numero: false })}
                 lienEncaissements={onglets.includes('encaissements') ? chemin(idCourant, 'encaissements') : undefined}
                 lienSorties={onglets.includes('sorties') ? chemin(idCourant, 'sorties') : undefined}
               />

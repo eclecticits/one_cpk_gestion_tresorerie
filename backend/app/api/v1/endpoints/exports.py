@@ -2237,6 +2237,42 @@ def _feuille_versements_par_ligne(
     )
 
 
+async def _mention_espace(
+    db: AsyncSession,
+    organisation_id: int,
+    *,
+    canal: str | None,
+    caisse_id: int | None,
+    compte_bancaire_id: int | None,
+) -> str:
+    """« | Caisse : Caisse principale », « | Compte : Equity BCDC — … », « | Tous les comptes ».
+
+    L'en-tête d'un export saisi depuis un espace de trésorerie dit de quelle
+    poche viennent les lignes, comme celui du PDF. Hors espace : rien.
+    """
+    canal = (canal or "").strip().upper() if isinstance(canal, str) else ""
+    if isinstance(compte_bancaire_id, int):
+        compte = (
+            await db.execute(
+                select(CompteBancaire)
+                .options(joinedload(CompteBancaire.banque))
+                .where(CompteBancaire.id == compte_bancaire_id, CompteBancaire.organisation_id == organisation_id)
+            )
+        ).scalar_one_or_none()
+        if compte is None:
+            return f"  |  Compte : #{compte_bancaire_id}"
+        banque = getattr(getattr(compte, "banque", None), "nom", None) or "Banque"
+        return f"  |  Compte : {banque} — {compte.intitule} ({compte.devise}) · {compte.numero_compte}"
+    if isinstance(caisse_id, int):
+        caisse = await charger_caisse(db, organisation_id, caisse_id, active=False)
+        return f"  |  Caisse : {getattr(caisse, 'nom', None) or f'#{caisse_id}'}"
+    if canal == "BANQUE":
+        return "  |  Tous les comptes"
+    if canal == "CAISSE":
+        return "  |  Toutes les caisses"
+    return ""
+
+
 async def construire_classeur_encaissements(
     db: AsyncSession,
     organisation_id: int,
@@ -2497,6 +2533,8 @@ async def construire_classeur_encaissements(
                 tenant_id=organisation_id,
                 date_debut=start_dt,
                 date_fin=end_dt,
+                # Export d'une caisse : les approvisionnements qu'elle a reçus.
+                caisse=caisse_filtre,
             )
         if canal_filtre in (None, "BANQUE"):
             versements_banque = await list_entrees_internes_banque(
@@ -2504,7 +2542,13 @@ async def construire_classeur_encaissements(
                 tenant_id=organisation_id,
                 date_debut=start_dt,
                 date_fin=end_dt,
+                # Export d'un compte : les versements arrivés sur ce compte.
+                compte_bancaire_id=compte_bancaire_id,
             )
+
+    mention_espace = await _mention_espace(
+        db, organisation_id, canal=canal, caisse_id=caisse_id, compte_bancaire_id=compte_bancaire_id,
+    )
 
     def _build_workbook() -> tuple[Workbook, str]:
         wb = Workbook()
@@ -2779,7 +2823,7 @@ async def construire_classeur_encaissements(
         _build_list_sheet(
             ws,
             title="ENCAISSEMENTS",
-            subtitle=f"Période : {periode}  |  Montants en USD{legende_entrees}{legende_supprimes}",
+            subtitle=f"Période : {periode}{mention_espace}  |  Montants en USD{legende_entrees}{legende_supprimes}",
             headers=headers,
             data_rows=data_rows,
             # Colonnes repérées par INDEX : la colonne « Sexe » insérée après
@@ -3233,6 +3277,14 @@ async def construire_classeur_sorties_fonds(
             r_query = r_query.where(Requisition.numero_requisition.ilike(f"%{requisition_numero}%"))
         if motif_numero:
             r_query = r_query.where(recherche_numero.condition_retour(motif_numero))
+        # Export d'un espace : les retours de sa caisse ou de son compte seulement,
+        # comme les sorties qu'ils corrigent.
+        if canal:
+            r_query = r_query.where(RetourCaisse.canal == canal.strip().upper())
+        if caisse_id is not None:
+            r_query = r_query.where(RetourCaisse.caisse_id == caisse_id)
+        if compte_bancaire_id is not None:
+            r_query = r_query.where(RetourCaisse.compte_bancaire_id == compte_bancaire_id)
         retours_rows = (await db.execute(r_query)).all()
 
     # Un versement groupé solde plusieurs fonds et ne porte donc aucun
@@ -3279,6 +3331,10 @@ async def construire_classeur_sorties_fonds(
         organisation_id,
         {sortie.annulee_par_id for sortie, _, _, _ in rows}
         | {retour.annulee_par_id for retour, _, _ in retours_rows},
+    )
+
+    mention_espace = await _mention_espace(
+        db, organisation_id, canal=canal, caisse_id=caisse_id, compte_bancaire_id=compte_bancaire_id,
     )
 
     def _build_workbook() -> tuple[Workbook, str]:
@@ -3558,7 +3614,7 @@ async def construire_classeur_sorties_fonds(
             ws,
             title="SORTIES DE FONDS (retours en négatif ; total net)",
             subtitle=(
-                f"Période : {periode}  |  Montants en USD  |  Total = sorties − retours"
+                f"Période : {periode}{mention_espace}  |  Montants en USD  |  Total = sorties − retours"
                 f"{legende_transferts}"
             ),
             headers=headers,

@@ -3,7 +3,7 @@
 // banque à l'autre. La banque vient d'abord, la fin du numéro départage deux
 // comptes de la même banque.
 
-type CompteLibelle = {
+export type CompteLibelle = {
   intitule?: string | null
   numero_compte?: string | null
   devise?: string | null

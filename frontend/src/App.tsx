@@ -34,6 +34,7 @@ const RemboursementTransport = lazyWithRetry(() => import('./pages/Remboursement
 const Validation = lazyWithRetry(() => import('./pages/Validation'))
 const RequisitionDetail = lazyWithRetry(() => import('./pages/RequisitionDetail'))
 const SortiesFonds = lazyWithRetry(() => import('./pages/SortiesFonds'))
+const AncienneAdresseTresorerie = lazyWithRetry(() => import('./pages/AncienneAdresseTresorerie'))
 const Rapports = lazyWithRetry(() => import('./pages/Rapports'))
 const RequisitionPdfSmart = lazyWithRetry(() => import('./pages/RequisitionPdfSmart'))
 const AuditLogs = lazyWithRetry(() => import('./pages/AuditLogs'))
@@ -330,8 +331,9 @@ function AppRoutes() {
         <Route path="tresorerie/:espace/:contexteId/sorties/nouvelle" element={<ProtectedRoute permission="sorties_fonds"><Suspense fallback={<LoadingFallback />}><SortiesFonds /></Suspense></ProtectedRoute>} />
         <Route path="services/mon-espace" element={<ProtectedRoute permission="services"><Suspense fallback={<LoadingFallback />}><ServicePortal /></Suspense></ProtectedRoute>} />
         <Route path="services/mon-espace/:serviceId" element={<ProtectedRoute permission="services"><Suspense fallback={<LoadingFallback />}><ServicePortal /></Suspense></ProtectedRoute>} />
-        <Route path="encaissements" element={<ProtectedRoute permission="encaissements"><Suspense fallback={<LoadingFallback />}><Encaissements /></Suspense></ProtectedRoute>} />
-        <Route path="encaissements/nouveau" element={<ProtectedRoute permission="encaissements"><Suspense fallback={<LoadingFallback />}><Encaissements /></Suspense></ProtectedRoute>} />
+        {/* Anciennes pages Encaissements et Sorties de fonds : retirées, leurs adresses mènent aux espaces. */}
+        <Route path="encaissements" element={<ProtectedRoute permission={['espace_caisse', 'espace_banque']}><Suspense fallback={<LoadingFallback />}><AncienneAdresseTresorerie onglet="encaissements" /></Suspense></ProtectedRoute>} />
+        <Route path="encaissements/nouveau" element={<ProtectedRoute permission={['espace_caisse', 'espace_banque']}><Suspense fallback={<LoadingFallback />}><AncienneAdresseTresorerie onglet="encaissements" creation /></Suspense></ProtectedRoute>} />
         <Route path="requisitions" element={<ProtectedRoute permission={['requisitions', 'services']}><Suspense fallback={<LoadingFallback />}><Requisitions /></Suspense></ProtectedRoute>} />
         <Route path="requisitions/nouvelle" element={<ProtectedRoute permission={['requisitions', 'services']}><Suspense fallback={<LoadingFallback />}><Requisitions /></Suspense></ProtectedRoute>} />
         <Route path="requisitions/sortie-directe" element={<ProtectedRoute permission={['sorties_fonds', 'requisitions', 'can_direct_disbursement']}><Suspense fallback={<LoadingFallback />}><SortieDirecteProgrammee /></Suspense></ProtectedRoute>} />
@@ -342,8 +344,8 @@ function AppRoutes() {
         <Route path="validation/requisition/:id" element={<ProtectedRoute permission="validation"><Suspense fallback={<LoadingFallback />}><RequisitionDetail /></Suspense></ProtectedRoute>} />
         <Route path="fonds-tiers" element={<ProtectedRoute permission="encaissements"><Suspense fallback={<LoadingFallback />}><FondsTiers /></Suspense></ProtectedRoute>} />
         <Route path="recettes-a-identifier" element={<ProtectedRoute permission="encaissements"><Suspense fallback={<LoadingFallback />}><RecettesAIdentifier /></Suspense></ProtectedRoute>} />
-        <Route path="sorties-fonds" element={<ProtectedRoute permission="sorties_fonds"><Suspense fallback={<LoadingFallback />}><SortiesFonds /></Suspense></ProtectedRoute>} />
-        <Route path="sorties-fonds/nouvelle" element={<ProtectedRoute permission="sorties_fonds"><Suspense fallback={<LoadingFallback />}><SortiesFonds /></Suspense></ProtectedRoute>} />
+        <Route path="sorties-fonds" element={<ProtectedRoute permission={['espace_caisse', 'espace_banque']}><Suspense fallback={<LoadingFallback />}><AncienneAdresseTresorerie onglet="sorties" /></Suspense></ProtectedRoute>} />
+        <Route path="sorties-fonds/nouvelle" element={<ProtectedRoute permission={['espace_caisse', 'espace_banque']}><Suspense fallback={<LoadingFallback />}><AncienneAdresseTresorerie onglet="sorties" creation /></Suspense></ProtectedRoute>} />
         <Route path="rapports" element={<Navigate to="/rapports/synthese" replace />} />
         <Route path="rapports/:section" element={<ProtectedRoute permission="rapports"><Suspense fallback={<LoadingFallback />}><Rapports /></Suspense></ProtectedRoute>} />
         <Route path="requisitions-ocr" element={<ProtectedRoute permission="requisitions_ocr"><Suspense fallback={<LoadingFallback />}><RequisitionPdfSmart /></Suspense></ProtectedRoute>} />
