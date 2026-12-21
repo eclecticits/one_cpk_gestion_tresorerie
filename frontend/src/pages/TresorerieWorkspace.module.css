@@ -45,6 +45,60 @@
   background: color-mix(in srgb, var(--tenant-primary, #1d4ed8) 88%, #000);
 }
 
+/* Encaissements (bleu) et Sorties (rouge) : pleins, texte blanc (AA). L'onglet
+   ouvert garde un anneau de sa couleur, pour dire où l'on est. */
+.boutonEntree,
+.boutonSortie {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 16px;
+  border: none;
+  border-radius: var(--radius-sm, 8px);
+  color: #fff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--transition-fast, 150ms ease), box-shadow var(--transition-fast, 150ms ease);
+}
+
+.boutonEntree {
+  background: #1d4ed8;
+}
+
+.boutonEntree:hover {
+  background: #1e40af;
+}
+
+.boutonSortie {
+  background: #dc2626;
+}
+
+.boutonSortie:hover {
+  background: #b91c1c;
+}
+
+.boutonEntree[aria-current='page'] {
+  background: #1e40af;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #1d4ed8;
+}
+
+.boutonSortie[aria-current='page'] {
+  background: #b91c1c;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #dc2626;
+}
+
+.boutonEntree:focus-visible,
+.boutonSortie:focus-visible {
+  outline: 2px solid #0f172a;
+  outline-offset: 3px;
+}
+
 .secondaryBtn {
   border: 1px solid var(--color-border-strong, #cbd5e1);
   background: var(--color-surface, #fff);
@@ -299,44 +353,6 @@
   outline-offset: -2px;
 }
 
-/* Encaissements (bleu) et Sorties (rouge) : leur couleur, toujours visible.
-   La flèche dans une pastille teintée ; ouvert, l'onglet prend un fond léger
-   et le soulignement de sa couleur. Mêmes bleu et rouge qu'avant (#1d4ed8, #dc2626). */
-.tab[data-ton='entree'],
-.tabActive[data-ton='entree'] {
-  --ton: #1d4ed8;
-  --ton-clair: #eff6ff;
-  --ton-pastille: #dbeafe;
-}
-
-.tab[data-ton='sortie'],
-.tabActive[data-ton='sortie'] {
-  --ton: #dc2626;
-  --ton-clair: #fef2f2;
-  --ton-pastille: #fee2e2;
-}
-
-.tab[data-ton],
-.tabActive[data-ton] {
-  gap: 6px;
-  padding: 0 10px;
-  color: var(--ton);
-  font-weight: 600;
-  border-radius: 8px 8px 0 0;
-}
-
-.tab[data-ton]:hover {
-  border-bottom-color: color-mix(in srgb, var(--ton) 45%, #fff);
-  background: var(--ton-clair);
-  color: var(--ton);
-}
-
-.tabActive[data-ton] {
-  border-bottom: 3px solid var(--ton);
-  background: var(--ton-clair);
-  font-weight: 700;
-}
-
 /* Clôture en retard (caisse ouverte depuis plus de 72 h) : l'onglet clignote
    en rouge, comme l'état « Caisse ouverte » de la carte. */
 .tabAlerte,
@@ -365,22 +381,6 @@
   }
 }
 
-.tabPastille {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  background: var(--ton-pastille);
-  color: var(--ton);
-  transition: background-color var(--transition-fast, 150ms ease), color var(--transition-fast, 150ms ease);
-}
-
-.tabActive[data-ton] .tabPastille {
-  background: var(--ton);
-  color: #fff;
-}
 
 .empty,
 .loading,

@@ -211,17 +211,42 @@ export default function TresorerieWorkspace() {
         // La bascule Caisse / Banque qui suivait ce bouton doublait les entrées
         // « Caisse » et « Banque » de la barre latérale (et de la barre mobile),
         // sous les mêmes permissions : elle est retirée, elles restent.
-        actions={peutTransferer && (kind === 'CAISSE' || voitLaBanque) ? (
+        // Encaissements et Sorties : les deux gestes du guichet, en haut à
+        // droite, pleinement colorés (bleu entrée, rouge sortie), à côté du
+        // Transfert. Ils ouvrent leur onglet ; ils ne sont plus dans la barre.
+        actions={
           <div className={styles.headerActions}>
-            <button
-              type="button"
-              className={styles.secondaryBtn}
-              onClick={() => setTransfert(idCourant && !tous ? { source: { type: kind, id: Number(idCourant) } } : {})}
-            >
-              <ArrowRightLeft size={16} aria-hidden="true" /> Transfert
-            </button>
+            {onglets.includes('encaissements') && (
+              <button
+                type="button"
+                className={styles.boutonEntree}
+                aria-current={onglet === 'encaissements' ? 'page' : undefined}
+                onClick={() => changerOnglet('encaissements')}
+              >
+                <ArrowDownLeft size={16} strokeWidth={2.4} aria-hidden="true" /> Encaissements
+              </button>
+            )}
+            {onglets.includes('sorties') && (
+              <button
+                type="button"
+                className={styles.boutonSortie}
+                aria-current={onglet === 'sorties' ? 'page' : undefined}
+                onClick={() => changerOnglet('sorties')}
+              >
+                <ArrowUpRight size={16} strokeWidth={2.4} aria-hidden="true" /> Sorties
+              </button>
+            )}
+            {peutTransferer && (kind === 'CAISSE' || voitLaBanque) && (
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={() => setTransfert(idCourant && !tous ? { source: { type: kind, id: Number(idCourant) } } : {})}
+              >
+                <ArrowRightLeft size={16} aria-hidden="true" /> Transfert
+              </button>
+            )}
           </div>
-        ) : undefined}
+        }
       />
 
       {error && <div className={styles.error}>{error}</div>}
@@ -314,28 +339,6 @@ export default function TresorerieWorkspace() {
                   onClick={() => changerOnglet('mouvements')}
                 >
                   <ListOrdered size={16} aria-hidden="true" /> Mouvements
-                </button>
-              )}
-              {onglets.includes('encaissements') && (
-                <button
-                  type="button"
-                  className={onglet === 'encaissements' ? styles.tabActive : styles.tab}
-                  data-ton="entree"
-                  aria-current={onglet === 'encaissements' ? 'page' : undefined}
-                  onClick={() => changerOnglet('encaissements')}
-                >
-                  <span className={styles.tabPastille} aria-hidden="true"><ArrowDownLeft size={14} strokeWidth={2.4} /></span> Encaissements
-                </button>
-              )}
-              {onglets.includes('sorties') && (
-                <button
-                  type="button"
-                  className={onglet === 'sorties' ? styles.tabActive : styles.tab}
-                  data-ton="sortie"
-                  aria-current={onglet === 'sorties' ? 'page' : undefined}
-                  onClick={() => changerOnglet('sorties')}
-                >
-                  <span className={styles.tabPastille} aria-hidden="true"><ArrowUpRight size={14} strokeWidth={2.4} /></span> Sorties
                 </button>
               )}
               {onglets.includes('fonds-tiers') && (
