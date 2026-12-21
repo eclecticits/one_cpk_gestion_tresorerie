@@ -410,7 +410,7 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
   const statut = getStatutLabel()
 
   // Où l'argent est entré : par destination, versements actifs seulement ; les
-  // annulés à part. Utile surtout pour une note réglée à plusieurs endroits.
+  // annulés à part.
   const regrouper = (liste: PaymentHistoryItem[]) => {
     const groupes = new Map<string, { libelle: string; devise: string; montant: number }>()
     for (const p of liste) {
@@ -425,7 +425,9 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
   }
   const parDestination = regrouper(history.filter((p) => p.statut !== 'ANNULE'))
   const annules = regrouper(history.filter((p) => p.statut === 'ANNULE'))
-  const montrerRepartition = parDestination.length > 1 || annules.length > 0
+  // Dès le premier versement : à la caisse, on doit voir d'un coup d'oeil
+  // qu'un acompte a été reçu à la banque (et inversement).
+  const montrerRepartition = parDestination.length > 0 || annules.length > 0
 
   return (
     <div className={styles.modal}>

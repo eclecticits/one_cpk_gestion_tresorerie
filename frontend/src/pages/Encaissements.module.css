@@ -3125,3 +3125,130 @@
   justify-content: flex-end;
   margin: 0 0 12px;
 }
+
+/* Recherche dans un espace : les notes trouvées ailleurs, grisées, avec leur
+   espace légitime et de quoi y basculer (ou compléter le paiement ici). */
+.ailleurs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px dashed #cbd5e1;
+  border-radius: 10px;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 14px;
+}
+
+.ailleursTitre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  color: #475569;
+  font-weight: 700;
+}
+
+.ailleursSous {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.ailleursLigne {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f1f5f9;
+}
+
+.ailleursTexte {
+  min-width: 0;
+  color: #64748b;
+}
+
+.ailleursTexte strong {
+  color: #475569;
+}
+
+.ailleursDetail {
+  margin-top: 2px;
+  font-size: 13px;
+}
+
+.ailleursLieux {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ailleursLieu {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #fff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ailleursActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ailleursCompleter,
+.ailleursBasculer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ailleursCompleter {
+  border: none;
+  background: #1d4ed8;
+  color: #fff;
+}
+
+.ailleursCompleter:hover {
+  background: #1e40af;
+}
+
+.ailleursBasculer {
+  border: 1px solid #94a3b8;
+  background: #fff;
+  color: #1e293b;
+}
+
+.ailleursBasculer:hover {
+  border-color: #475569;
+  background: #f8fafc;
+}
+
+.ailleursCompleter:focus-visible,
+.ailleursBasculer:focus-visible {
+  outline: 2px solid #1e3a8a;
+  outline-offset: 2px;
+}
+
+.ailleursCompleter:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

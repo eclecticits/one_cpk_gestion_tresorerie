@@ -16,10 +16,16 @@ import styles from './NotesImpayeesPanel.module.css'
 const montant = (valeur: number) =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD' }).format(valeur || 0)
 
+/** Un versement dans sa devise réelle : une note perçue en francs a reçu des francs. */
+const montantDevise = (valeur: number, devise: string) =>
+  new Intl.NumberFormat('fr-FR', { style: 'currency', currency: devise === 'CDF' ? 'CDF' : 'USD' }).format(valeur || 0)
+
 export interface CiblePayeur {
   client_id?: string
   expert_comptable_id?: string
   nom?: string
+  /** Nom approché : le payeur n'est pas sûr, chaque note dit le sien. */
+  mots?: string
 }
 
 interface Props {
@@ -202,6 +208,24 @@ export default function NotesImpayeesPanel({ cible, libelle, onClose, onCreanceC
                       </span>
                     )}
                   </div>
+                  {/* Rapproché sur un nom approché : chaque note dit à qui elle est. */}
+                  {donnees && !donnees.identite_sure && note.payeur && (
+                    <div className={styles.meta}>Au nom de {note.payeur}</div>
+                  )}
+                  {/* Ce qui a déjà été reçu, et où : la caisse voit l'acompte
+                      versé à la banque, et inversement. */}
+                  {note.deja_recu && note.deja_recu.length > 0 && (
+                    <div className={styles.dejaRecu}>
+                      Déjà reçu :{' '}
+                      {note.deja_recu.map((v, i) => (
+                        <span key={i}>
+                          {i > 0 && ' · '}
+                          {v.lieu} <strong>{montantDevise(v.montant, v.devise)}</strong>
+                          {v.date ? ` le ${format(new Date(v.date), 'dd/MM/yyyy')}` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <span className={styles.montant}>{montant(note.reste_du)}</span>
                 <span className={`${styles.age} ${styles[`age_${note.tranche}`]}`}>

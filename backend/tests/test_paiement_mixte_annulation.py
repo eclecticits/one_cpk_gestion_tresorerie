@@ -101,6 +101,10 @@ async def test_annuler_le_complement_caisse_rend_la_note_due(db_session, sans_no
     assert Decimal(str(cote_banque["total_montant_paye"])) == Decimal("100.00")
     tout = await _liste(db, org, user)
     assert tout["items"][0]["paye_ici"] is None, "sans lieu filtré, la note compte en entier"
+    # Où elle se trouve, pour la retrouver depuis un autre espace.
+    assert sorted((l["canal"], l["compte_bancaire_id"]) for l in tout["items"][0]["lieux"]) == [
+        ("BANQUE", banque.id), ("CAISSE", None),
+    ]
     assert Decimal(str(tout["total_montant_paye"])) == Decimal("200.00")
 
     # 3. On annule le versement de la caisse.
@@ -187,3 +191,69 @@ async def test_note_commencee_en_caisse_soldee_a_la_banque(db_session, sans_noti
     assert (enc.montant_paye, enc.statut_paiement) == (Decimal("100.00"), "partiel")
     assert (caisse.solde_usd, banque.solde_actuel) == (Decimal("100.00"), Decimal("0.00"))
     assert (await _liste(db, org, user, compte_bancaire_id=banque.id))["items"] == []
+
+
+async def test_la_caisse_retrouve_la_dette_commencee_a_la_banque(db_session, sans_notifications):
+    """Le client vient solder à la caisse une note commencée à la banque : la
+    caisse la retrouve par son numéro ou par un nom approché, et voit l'acompte."""
+    from app.api.v1.endpoints.encaissements import lister_notes_impayees
+
+    db = db_session
+    org = await _org(db)
+    user = await _user(db, org)
+    poste = await _poste(db, org)
+    banque = CompteBancaire(
+        organisation_id=org.id, intitule="Compte cotisations", numero_compte=f"USD-{_suffix()}",
+        devise="USD", solde_initial=Decimal("0"), solde_actuel=Decimal("0"), is_active=True, account_type="BANK",
+    )
+    db.add(banque)
+    await db.commit()
+    out = await _creer(db, org, user, EncaissementCreate(
+        type_client="personne_physique", client_sexe="M", client_nom="Jean-Pierre Mukéndi",
+        libelle="Cotisation annuelle", montant=Decimal("200"), montant_total=Decimal("200"),
+        montant_paye=Decimal("100"), montant_percu=Decimal("100"),
+        mode_paiement="virement", canal="BANQUE", compte_bancaire_id=banque.id, budget_poste_id=poste.id,
+    ))
+    numero = out["numero_recu"] if isinstance(out, dict) else out.numero_recu
+    # Une note ancienne, saisie au nom libre, sans fiche client.
+    note_libre = await db.get(Encaissement, uuid.UUID(str(out["id"] if isinstance(out, dict) else out.id)))
+    note_libre.client_id = None
+    await db.commit()
+
+    async def chercher(**critere):
+        base = dict(client_id=None, expert_comptable_id=None, nom=None, numero=None, mots=None, limit=20)
+        base.update(critere)
+        return await lister_notes_impayees(**base, tenant_id=org.id, user=user, db=db)
+
+    par_numero = await chercher(numero=numero.replace("-", " "))
+    (note,) = par_numero["notes"]
+    assert (note["numero_recu"], note["reste_du"], note["canal"]) == (numero, 100.0, "BANQUE")
+    assert note["payeur"] == "Jean-Pierre Mukéndi"
+    (recu,) = note["deja_recu"]
+    assert (recu["canal"], recu["lieu"], recu["montant"]) == ("BANQUE", "Compte cotisations", 100.0)  # sans banque rattachée : l'intitulé
+
+    # Le nom tapé autrement : ordre, accents, tiret.
+    par_nom = await chercher(mots="mukendi jean pierre")
+    assert [n["numero_recu"] for n in par_nom["notes"]] == [numero]
+    assert par_nom["identite_sure"] is False
+    # Un fragment trop court ne ramène rien plutôt que tout le monde.
+    assert (await chercher(mots="je"))["notes"] == []
+
+
+async def test_un_client_se_retrouve_dans_le_desordre_et_sans_accents(db_session):
+    from app.api.v1.endpoints.clients import list_clients
+    from app.models.client import Client
+
+    db = db_session
+    org = await _org(db)
+    user = await _user(db, org)
+    db.add(Client(organisation_id=org.id, nom="Jean-Pierre Mukéndi", type_client="personne_physique"))
+    await db.commit()
+
+    async def chercher(texte):
+        res = await list_clients(search=texte, active=None, limit=20, offset=0, user=user, tenant_id=org.id, db=db)
+        return [c.nom for c in res]
+
+    assert await chercher("mukendi jean") == ["Jean-Pierre Mukéndi"]
+    assert await chercher("Jean-Pierre") == ["Jean-Pierre Mukéndi"]
+    assert await chercher("kabeya") == []

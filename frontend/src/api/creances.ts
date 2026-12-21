@@ -70,6 +70,12 @@ export interface NoteImpayee {
    * son exercice. Vide pour une note de l'exercice en cours.
    */
   arrieres?: { code: string; libelle: string; annee: number; montant: string }[]
+  /** Qui doit : l'expert ou le nom porté par la note. */
+  payeur?: string | null
+  /** Où la note a commencé. */
+  canal?: 'CAISSE' | 'BANQUE'
+  /** Versements actifs, du plus ancien au plus récent, et qui les a reçus. */
+  deja_recu?: { canal: 'CAISSE' | 'BANQUE'; lieu: string; montant: number; devise: string; date: string | null }[]
 }
 
 export interface NotesImpayees {
@@ -89,6 +95,10 @@ export const listerNotesImpayees = (params: {
   client_id?: string
   expert_comptable_id?: string
   nom?: string
+  /** N° de la note, quel que soit son payeur. */
+  numero?: string
+  /** Nom approché (mots dans n'importe quel ordre), anciennes notes au nom libre. */
+  mots?: string
   limit?: number
 }) =>
   apiRequest<NotesImpayees>('GET', '/encaissements/notes-impayees', {

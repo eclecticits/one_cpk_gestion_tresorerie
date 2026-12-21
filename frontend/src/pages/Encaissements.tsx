@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
-import { Check, Printer, Ban } from 'lucide-react'
+import { ArrowRightLeft, Ban, Check, Landmark, Printer, Wallet } from 'lucide-react'
 import { format } from 'date-fns'
 import { downloadExcel } from '../utils/download'
 
@@ -24,6 +24,7 @@ import PaymentManager from '../components/PaymentManager'
 import NotificationModal from '../components/NotificationModal'
 import EncaissementForm from '../components/EncaissementForm'
 import EncaissementTable from '../components/EncaissementTable'
+import { useToast } from '../hooks/useToast'
 import AffecterBudgetModal from '../components/AffecterBudgetModal'
 import { libelleFiltreNature } from '../api/mouvementsHorsBudget'
 import ReimputationEncaissement from '../components/ReimputationEncaissement'
@@ -129,9 +130,9 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
   const { isCaisseClosed: isCashClosed } = useTreasuryLock(workspaceCaisseId ? Number(workspaceCaisseId) : null)
   const [caisses, setCaisses] = useState<Caisse[]>([])
   useEffect(() => {
-    if (!workspaceCaisseId) return
+    // Aussi dans l'espace Banque : une note trouvée ailleurs nomme sa caisse.
     listCaissesEnCache().then(setCaisses).catch(() => {})
-  }, [workspaceCaisseId])
+  }, [])
   const [comptesBancaires, setComptesBancaires] = useState<CompteBancaire[]>([])
   const [comptesBancairesLoading, setComptesBancairesLoading] = useState(true)
 
@@ -148,6 +149,11 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
 
   const [printingEncaissement, setPrintingEncaissement] = useState<Encaissement | null>(null)
   const [managingPayment, setManagingPayment] = useState<Encaissement | null>(null)
+  // Recherche (N° ou nom) dans un espace : les notes trouvées ailleurs, grisées,
+  // avec leur espace légitime — payée à la caisse, cherchée à la banque.
+  const [ailleurs, setAilleurs] = useState<Encaissement[]>([])
+  const [ouvertureAilleurs, setOuvertureAilleurs] = useState<string | null>(null)
+  const { notifyError } = useToast()
 
   const [notification, setNotification] = useState<Notification | null>(null)
   // Encaissement reçu hors budget dont on est en train de décider l'imputation.
@@ -578,6 +584,17 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
     setNumeroSuggestions([])
   }, [])
 
+  // Arrivée depuis un autre espace (« Ouvrir dans l'espace Caisse ») : la
+  // recherche suit, la note est trouvée d'emblée.
+  useEffect(() => {
+    const numero = searchParams.get('numero')
+    if (!numero) return
+    appliquerNumero(numero)
+    const next = new URLSearchParams(searchParams)
+    next.delete('numero')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams, appliquerNumero])
+
   const changerNumeroSaisi = useCallback((valeur: string) => {
     setNumeroSaisi(valeur)
     // Champ vidé : le filtre tombe tout de suite, sans attendre une validation
@@ -675,6 +692,60 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
   // Une entrée interne de caisse (approvisionnement) entre en caisse : un
   // filtre « Banque » l'écarte, comme le fait l'export Excel.
   const masquerEntreesCaisse = hasClientFilters || (filterCanal === 'BANQUE' && !espaceBanque)
+  // Recherche par N° ou par nom dans un espace précis : ce qui correspond
+  // ailleurs (autre caisse, autre compte, autre canal) est montré à part, grisé.
+  const espacePrecis = Boolean(workspaceCaisseId || workspaceCompteId) && !vueEnsemble
+  const caisseParDefaut = caisses.find((c) => c.is_default)
+  const estIci = useCallback(
+    (l: NonNullable<Encaissement['lieux']>[number]) =>
+      workspaceCaisseId
+        ? l.canal === 'CAISSE' && String(l.caisse_id ?? caisseParDefaut?.id ?? '') === String(workspaceCaisseId)
+        : l.canal === 'BANQUE' && String(l.compte_bancaire_id ?? '') === String(workspaceCompteId),
+    [workspaceCaisseId, workspaceCompteId, caisseParDefaut?.id],
+  )
+  const nomDuLieu = (l: NonNullable<Encaissement['lieux']>[number]) => {
+    if (l.canal === 'CAISSE') {
+      const caisse = caisses.find((c) => c.id === l.caisse_id) || (l.caisse_id == null ? caisseParDefaut : undefined)
+      return caisse?.nom || 'Caisse'
+    }
+    const compte = comptesBancaires.find((c) => c.id === l.compte_bancaire_id)
+    return compte ? `Banque ${libelleCompteBancaire(compte, { numero: false })}` : 'Banque'
+  }
+  const cheminVersLieu = (l: NonNullable<Encaissement['lieux']>[number], numero?: string | null) => {
+    const id = l.canal === 'CAISSE' ? l.caisse_id ?? caisseParDefaut?.id : l.compte_bancaire_id
+    const base = `/tresorerie/${l.canal === 'CAISSE' ? 'caisse' : 'banque'}/${id ?? 'tous'}/encaissements`
+    return numero ? `${base}?numero=${encodeURIComponent(numero)}` : base
+  }
+  useEffect(() => {
+    const numero = filterNumeroRecu.trim()
+    const payeur = filterClient.trim()
+    if (loading || !espacePrecis || (!numero && !payeur)) {
+      setAilleurs([])
+      return
+    }
+    let actif = true
+    apiRequest<any>('GET', '/encaissements', {
+      params: {
+        include: 'expert_comptable',
+        ...(numero ? { numero_recu: numero } : {}),
+        ...(payeur ? { client: payeur } : {}),
+        operation_status: 'ACTIVE',
+        est_proforma: false,
+        order: 'date_encaissement.desc',
+        limit: 20,
+      },
+    })
+      .then((res) => {
+        if (!actif) return
+        const items: Encaissement[] = Array.isArray(res) ? res : res?.items ?? []
+        const ici = new Set(encaissements.map((e) => e.id))
+        // Une note entrée aussi ici (réglée aux deux endroits) est dans la liste normale.
+        setAilleurs(items.filter((e) => !ici.has(e.id) && !(e.lieux || []).some(estIci)))
+      })
+      .catch(() => { if (actif) setAilleurs([]) })
+    return () => { actif = false }
+  }, [loading, espacePrecis, filterNumeroRecu, filterClient, encaissements, estIci])
+
   const hasActiveFilters = dateDebut || dateFin || filterStatut || filterNumeroRecu || filterClient || filterBudgetPosteId || (filterCanal && !workspaceCanal) || filterOperationStatus !== 'ACTIVE' || filterDeletedStatus !== 'all'
   // Présentation seule : ce qu'annonce le bouton « Filtres » quand le panneau
   // est replié sur téléphone. La période par défaut (aujourd'hui) ne compte pas
@@ -1385,6 +1456,82 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
             </table>
           </div>
         </div>
+      )}
+
+      {ailleurs.length > 0 && (
+        <section className={styles.ailleurs} aria-label="Trouvé dans un autre espace">
+          <div className={styles.ailleursTitre}>
+            Trouvé dans un autre espace
+            <span className={styles.ailleursSous}>
+              {ailleurs.length} note{ailleurs.length > 1 ? 's' : ''} correspond{ailleurs.length > 1 ? 'ent' : ''} à la recherche, payée{ailleurs.length > 1 ? 's' : ''} ailleurs {espaceBanque ? 'que sur ce compte' : "qu'à cette caisse"}.
+            </span>
+          </div>
+          {ailleurs.map((enc) => {
+            const lieux = enc.lieux || []
+            const cible = lieux[0]
+            const reste = toNumber(enc.montant_total || enc.montant || 0) - toNumber(enc.montant_paye || 0)
+            const annulee = (enc.statut_operation || 'ACTIVE') === 'ANNULEE'
+            const permis = cible ? hasPermission(cible.canal === 'CAISSE' ? 'espace_caisse' : 'espace_banque') : false
+            return (
+              <div key={enc.id} className={styles.ailleursLigne}>
+                <div className={styles.ailleursTexte}>
+                  <div>
+                    <strong>{enc.numero_recu || 'Sans numéro'}</strong>
+                    {' · '}{enc.expert_comptable?.nom_denomination || enc.client_nom || '—'}
+                    {enc.libelle ? ` · ${enc.libelle}` : ''}
+                  </div>
+                  <div className={styles.ailleursDetail}>
+                    {enc.date_encaissement ? `Du ${format(new Date(enc.date_encaissement), 'dd/MM/yyyy')} · ` : ''}
+                    {formatCurrency(enc.montant_paye || 0)} payé sur {formatCurrency(enc.montant_total || enc.montant || 0)}
+                    {annulee ? ' · Annulée' : reste > 0.005 ? ` · Reste dû ${formatCurrency(reste)}` : ' · Soldée'}
+                  </div>
+                  <div className={styles.ailleursLieux}>
+                    {lieux.map((l, i) => (
+                      <span key={i} className={styles.ailleursLieu}>
+                        {l.canal === 'CAISSE' ? <Wallet size={13} aria-hidden="true" /> : <Landmark size={13} aria-hidden="true" />}
+                        {nomDuLieu(l)}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className={styles.ailleursActions}>
+                  {/* Le reste dû se règle d'ici : pas besoin de changer d'espace. */}
+                  {!annulee && reste > 0.005 && (
+                    <button
+                      type="button"
+                      className={styles.ailleursCompleter}
+                      disabled={ouvertureAilleurs === enc.id}
+                      onClick={async () => {
+                        setOuvertureAilleurs(enc.id)
+                        try {
+                          setManagingPayment(
+                            await apiRequest<Encaissement>('GET', `/encaissements/${enc.id}`, { params: { include: 'expert_comptable' } }),
+                          )
+                        } catch (err) {
+                          notifyError('Ouverture impossible', err instanceof ApiError ? err.message : "La note n'a pas pu être ouverte.")
+                        } finally {
+                          setOuvertureAilleurs(null)
+                        }
+                      }}
+                    >
+                      {ouvertureAilleurs === enc.id ? 'Ouverture…' : 'Compléter le paiement ici'}
+                    </button>
+                  )}
+                  {cible && permis && (
+                    <button
+                      type="button"
+                      className={styles.ailleursBasculer}
+                      onClick={() => navigate(cheminVersLieu(cible, enc.numero_recu))}
+                    >
+                      <ArrowRightLeft size={14} aria-hidden="true" />
+                      Ouvrir dans l'espace {cible.canal === 'CAISSE' ? 'Caisse' : 'Banque'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </section>
       )}
 
       <EncaissementTable

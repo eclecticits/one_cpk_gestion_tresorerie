@@ -839,6 +839,32 @@ export default function EncaissementForm({
     })()
   }
 
+  // Nom libre sans fiche : une ancienne note impayée à ce nom (mots dans
+  // n'importe quel ordre, sans accents) est signalée comme celle d'un client
+  // enregistré — sinon le payeur repartirait avec une seconde note.
+  const [creanceNomLibre, setCreanceNomLibre] = useState<{ reste: number; notes: number } | null>(null)
+  useEffect(() => {
+    if (estTypeClientExpert(formData.type_client)) return
+    const term = formData.client_nom.trim()
+    if (clientId || term.length < 4) {
+      setCreanceNomLibre(null)
+      return
+    }
+    let actif = true
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await listerNotesImpayees({ mots: term, limit: 1 })
+        if (actif) setCreanceNomLibre(res.nb_notes > 0 ? { reste: res.total_du, notes: res.nb_notes } : null)
+      } catch {
+        /* La créance est un signalement : son absence ne doit pas bloquer la saisie. */
+      }
+    }, 400)
+    return () => {
+      actif = false
+      window.clearTimeout(timer)
+    }
+  }, [formData.client_nom, formData.type_client, clientId])
+
   // Recherche de clients existants pendant la saisie (anti-doublons) :
   // un client revenu après des mois est proposé au lieu d'être recréé.
   useEffect(() => {
@@ -2118,6 +2144,12 @@ export default function EncaissementForm({
                   clientId ? { client_id: clientId } : { nom: formData.client_nom },
                   formData.client_nom || 'ce client',
                 )}
+                {!clientId && !creanceClient && banniereCreance(
+                  creanceNomLibre,
+                  'Un payeur de ce nom (ancienne note, sans fiche)',
+                  { mots: formData.client_nom },
+                  formData.client_nom,
+                )}
                 {isSearchingClients && <small>Recherche de clients…</small>}
                 {clientId ? (
                   <small style={{ color: '#059669' }}>
@@ -2724,6 +2756,7 @@ export default function EncaissementForm({
         onCreanceChange={({ total_du, nb_notes }) => {
           const creance = nb_notes > 0 ? { reste: total_du, notes: nb_notes } : null
           if (payeurAuxNotes.cible.expert_comptable_id) setCreanceExpert(creance)
+          else if (payeurAuxNotes.cible.mots) setCreanceNomLibre(creance)
           else setCreanceClient(creance)
         }}
       />

@@ -21,6 +21,7 @@ from app.models.expert_comptable import ExpertComptable
 from app.models.organisation import Organisation
 from app.models.category_changes_history import CategoryChangesHistory
 from app.models.user import User
+from app.services.recherche_nom import compact_sql, mots_recherches, sans_accents_sql
 from app.schemas.expert import (
     CATEGORIE_STAGIAIRE,
     CategoryChangeRequest,
@@ -480,23 +481,10 @@ def _search_conditions(q: str | None) -> list[Any]:
     ]
 
 
-# Accents et séparateurs retirés côté base, sans dépendre de l'extension unaccent.
-_LETTRES_ACCENTUEES = "àáâãäåçèéêëìíîïñòóôõöùúûüýÿÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝ"
-_LETTRES_SIMPLES = "aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUY"
-_SEPARATEURS = " -'’./_,"
-
-
-def _sans_accents_sql(colonne: Any) -> Any:
-    return func.lower(func.translate(colonne, _LETTRES_ACCENTUEES, _LETTRES_SIMPLES))
-
-
-def _compact_sql(colonne: Any) -> Any:
-    # Un caractère sans correspondant dans le 3e argument de translate est supprimé.
-    return func.translate(_sans_accents_sql(colonne), _SEPARATEURS, "")
-
-
-def _mots_recherches(q: str | None) -> list[str]:
-    return re.findall(r"[a-z0-9]+", _strip_accents(q or "").lower())
+# Accents et séparateurs retirés côté base : partagé avec les notes impayées.
+_sans_accents_sql = sans_accents_sql
+_compact_sql = compact_sql
+_mots_recherches = mots_recherches
 
 
 def _identite_conditions(q: str | None) -> list[Any]:

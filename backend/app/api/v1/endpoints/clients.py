@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_tenant_id, get_current_user
@@ -14,6 +14,7 @@ from app.models.encaissement import Encaissement
 from app.models.user import User
 from app.schemas.client import ClientCreate, ClientOut, ClientUpdate
 from app.services.creances import agregats_creance
+from app.services.recherche_nom import compact_sql, mots_recherches
 
 router = APIRouter()
 
@@ -67,9 +68,14 @@ async def list_clients(
         query = query.where(Client.active.is_(active))
     if search and search.strip():
         term = f"%{search.strip()}%"
+        # Le nom : chaque mot tapé, dans n'importe quel ordre, sans accents
+        # (« mukendi jean » trouve « Jean Mukéndi ») — comme à l'encaissement.
+        # L'e-mail et le téléphone se cherchent tels quels.
+        mots = mots_recherches(search)
+        par_nom = and_(*(compact_sql(Client.nom).like(f"%{mot}%") for mot in mots)) if mots else false()
         query = query.where(
             or_(
-                Client.nom.ilike(term),
+                par_nom,
                 Client.email.ilike(term),
                 Client.telephone.ilike(term),
             )

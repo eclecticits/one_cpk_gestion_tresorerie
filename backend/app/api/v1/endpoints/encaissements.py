@@ -34,6 +34,8 @@ from app.models.organisation import Organisation
 from app.models.print_settings import PrintSettings
 from app.models.expert_comptable import ExpertComptable
 from app.models.compte_bancaire import CompteBancaire
+from app.models.caisse_centrale import CaisseCentrale
+from app.models.banque import Banque
 from app.models.payment_history import PaymentHistory
 from app.models.user import User
 from app.models.service import Service
@@ -59,6 +61,7 @@ from app.services.encaissement_flux import (
 )
 from app.services.report_cache import invalidate_report_summary_cache
 from app.services.recherche_documents import condition_numero
+from app.services.recherche_nom import compact_sql, mots_recherches
 from app.services.service_access import get_user_service_ids, has_module_menu_access
 from app.utils.upload_validation import (
     content_length_exceeds,
@@ -913,6 +916,87 @@ async def _repartition_mixte(
     return resultat
 
 
+async def _lieux_par_note(db: AsyncSession, encaissements: list[Encaissement]) -> dict[uuid.UUID, list[dict[str, Any]]]:
+    """Où chaque note est entrée : ses versements actifs font foi, l'en-tête à
+    défaut (note pas encore payée) — la règle des filtres de canal."""
+    if not encaissements:
+        return {}
+    rows = (
+        await db.execute(
+            select(
+                PaymentHistory.encaissement_id,
+                func.upper(func.coalesce(PaymentHistory.canal, "CAISSE")),
+                PaymentHistory.caisse_id,
+                PaymentHistory.compte_bancaire_id,
+            )
+            .where(
+                PaymentHistory.encaissement_id.in_([enc.id for enc in encaissements]),
+                PaymentHistory.statut == "ACTIF",
+            )
+            .distinct()
+        )
+    ).all()
+    resultat: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for enc_id, canal, caisse_id, compte_id in rows:
+        lieu = {
+            "canal": canal,
+            "caisse_id": caisse_id if canal == "CAISSE" else None,
+            "compte_bancaire_id": compte_id if canal != "CAISSE" else None,
+        }
+        if lieu not in resultat.setdefault(enc_id, []):
+            resultat[enc_id].append(lieu)
+    for enc in encaissements:
+        if enc.id not in resultat:
+            canal = (enc.canal or "CAISSE").upper()
+            resultat[enc.id] = [{
+                "canal": canal,
+                "caisse_id": enc.caisse_id if canal == "CAISSE" else None,
+                "compte_bancaire_id": enc.compte_bancaire_id if canal != "CAISSE" else None,
+            }]
+    return resultat
+
+
+async def _deja_recu_par_note(db: AsyncSession, note_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[dict[str, Any]]]:
+    """Versements actifs de chaque note, du plus ancien au plus récent, avec le
+    nom de la caisse ou du compte qui les a reçus."""
+    if not note_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(
+                PaymentHistory.encaissement_id,
+                func.upper(func.coalesce(PaymentHistory.canal, "CAISSE")),
+                PaymentHistory.montant,
+                PaymentHistory.devise,
+                PaymentHistory.date_paiement,
+                CaisseCentrale.nom,
+                CompteBancaire.intitule,
+                Banque.nom,
+            )
+            .outerjoin(CaisseCentrale, CaisseCentrale.id == PaymentHistory.caisse_id)
+            .outerjoin(CompteBancaire, CompteBancaire.id == PaymentHistory.compte_bancaire_id)
+            .outerjoin(Banque, Banque.id == CompteBancaire.banque_id)
+            .where(PaymentHistory.encaissement_id.in_(note_ids), PaymentHistory.statut == "ACTIF")
+            .order_by(PaymentHistory.date_paiement.asc())
+        )
+    ).all()
+    resultat: dict[uuid.UUID, list[dict[str, Any]]] = {}
+    for enc_id, canal, montant, devise, date_paiement, nom_caisse, intitule, nom_banque in rows:
+        # Le nom tel qu'on le lit : « Caisse principale », « Banque Equity BCDC ».
+        if canal == "CAISSE":
+            lieu = nom_caisse if nom_caisse and "caisse" in nom_caisse.lower() else f"Caisse {nom_caisse}" if nom_caisse else "Caisse"
+        else:
+            lieu = f"Banque {nom_banque}" if nom_banque else intitule or "Banque"
+        resultat.setdefault(enc_id, []).append({
+            "canal": canal,
+            "lieu": lieu,
+            "montant": float(montant or 0),
+            "devise": (devise or "USD").upper(),
+            "date": date_paiement.isoformat() if date_paiement else None,
+        })
+    return resultat
+
+
 async def _payes_lignes(db: AsyncSession, encaissements: list[Encaissement]) -> dict[uuid.UUID, Decimal]:
     """Payé de chaque ligne, pour les notes à plusieurs lignes déjà chargées."""
     return await payes_par_article(
@@ -1521,6 +1605,13 @@ async def lister_notes_impayees(
     nom: str | None = Query(
         default=None, description="Nom du payeur, pour les notes saisies au nom libre"
     ),
+    numero: str | None = Query(
+        default=None, description="N° de la note : retrouver une note impayée quel que soit son payeur"
+    ),
+    mots: str | None = Query(
+        default=None,
+        description="Nom approché (mots dans n'importe quel ordre, sans accents), notes au nom libre seulement",
+    ),
     limit: int = Query(default=20, ge=1, le=100),
     tenant_id: int = Depends(get_current_tenant_id),
     user: User = Depends(get_current_user),
@@ -1564,6 +1655,24 @@ async def lister_notes_impayees(
             conditions.append(Encaissement.client_id == uuid.UUID(client_id))
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid client_id UUID")
+    elif isinstance(numero, str) and numero.strip():
+        # Le client tend sa note : on la retrouve où qu'elle ait commencé.
+        condition = condition_numero(numero, Encaissement.numero_recu, Encaissement.numero_note_externe)
+        if condition is None:
+            raise HTTPException(status_code=400, detail="Numéro de note illisible")
+        conditions.append(condition)
+    elif isinstance(mots, str) and mots_recherches(mots):
+        # Saisie au nom libre : chaque mot tapé, dans n'importe quel ordre, sans
+        # accents. Seulement les notes sans fiche (ni expert, ni client) : une
+        # personne enregistrée est déjà proposée par sa fiche.
+        termes = mots_recherches(mots)
+        if len(termes) < 2 and len(termes[0]) < 4:
+            # Un mot court ramènerait la moitié des payeurs : rien plutôt que du bruit.
+            return {"identite_sure": False, "total_du": 0.0, "nb_notes": 0, "notes": []}
+        conditions.append(Encaissement.expert_comptable_id.is_(None))
+        conditions.append(Encaissement.client_id.is_(None))
+        conditions.extend(compact_sql(Encaissement.client_nom).like(f"%{mot}%") for mot in termes)
+        identite_sure = False
     elif nom and nom.strip():
         # Même normalisation que la liste des débiteurs : sans elle, « Jean
         # Kabeya » et « jean  kabeya » sont deux payeurs, et la note qu'on
@@ -1576,7 +1685,7 @@ async def lister_notes_impayees(
     else:
         raise HTTPException(
             status_code=400,
-            detail="Indiquez le payeur : client_id, expert_comptable_id ou nom",
+            detail="Indiquez le payeur : client_id, expert_comptable_id, nom, mots ou numero",
         )
 
     # Le total porte sur toutes ses notes, pas sur la page : c'est le montant
@@ -1607,6 +1716,17 @@ async def lister_notes_impayees(
         db, organisation_id=tenant_id, encaissement_ids=[note.id for note in lignes]
     )
 
+    deja_recu = await _deja_recu_par_note(db, [note.id for note in lignes])
+    experts = {}
+    ids_experts = {note.expert_comptable_id for note in lignes if note.expert_comptable_id}
+    if ids_experts:
+        experts = {
+            e.id: e.nom_denomination
+            for e in (
+                await db.execute(select(ExpertComptable).where(ExpertComptable.id.in_(ids_experts)))
+            ).scalars()
+        }
+
     maintenant = datetime.now(timezone.utc)
     notes = []
     for note in lignes:
@@ -1628,6 +1748,13 @@ async def lister_notes_impayees(
             "statut_paiement": note.statut_paiement,
             "relance_count": int(note.relance_count or 0),
             "arrieres": arrieres.get(note.id, []),
+            # Qui doit : utile quand la note a été retrouvée par son numéro ou
+            # par un nom approché, sans que le payeur soit connu d'avance.
+            "payeur": experts.get(note.expert_comptable_id) or note.client_nom,
+            "canal": (note.canal or "CAISSE").upper(),
+            # Ce qu'elle a déjà reçu, et où : la caisse doit voir qu'un acompte
+            # a été versé à la banque, et inversement.
+            "deja_recu": deja_recu.get(note.id, []),
         })
 
     return {
@@ -1956,6 +2083,9 @@ async def list_encaissements(
         mixte = mixtes.get(uuid.UUID(item["id"]))
         if mixte:
             item["versements_par_destination"], item["paye_ici"] = mixte
+    lieux = await _lieux_par_note(db, [enc for enc, _ in rows] if include_expert else list(encaissements))
+    for item in items:
+        item["lieux"] = lieux.get(uuid.UUID(item["id"]), [])
 
     # Une recette à identifier dit où son argent est parti.
     a_identifier = [uuid.UUID(item["id"]) for item in items if item.get("nature_mouvement") == "A_IDENTIFIER"]

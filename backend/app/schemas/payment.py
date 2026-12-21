@@ -289,6 +289,12 @@ class DestinationVersement(DecimalBaseModel):
     montant: Decimal
 
 
+class LieuNote(DecimalBaseModel):
+    canal: str
+    caisse_id: int | None = None
+    compte_bancaire_id: int | None = None
+
+
 class EncaissementResponse(EncaissementBase):
     id: UUID
     #: Note mixte (versements sur plusieurs caisses ou comptes) : ce que chaque
@@ -297,6 +303,10 @@ class EncaissementResponse(EncaissementBase):
     #: Liste filtrée sur un espace (canal, caisse ou compte) et note mixte : la
     #: part reçue par cet espace. `None` : tout le payé de la note y est entré.
     paye_ici: Decimal | None = None
+    #: Où la note est entrée : les destinations de ses versements actifs, ou
+    #: celle de son en-tête tant qu'elle n'a rien reçu. Sert à dire, depuis un
+    #: autre espace, dans quel espace elle se trouve.
+    lieux: list[LieuNote] = []
     #: À la saisie, une note vaut plus que zéro ; à la lecture, zéro est un état
     #: légitime — une recette à identifier entièrement déplacée vers ses
     #: destinations reste lisible à 0,00. Le refuser ici faisait tomber toute la

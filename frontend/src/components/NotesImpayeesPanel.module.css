@@ -236,3 +236,14 @@
     text-align: left;
   }
 }
+
+/* Ce que la note a déjà reçu, et où (banque, caisse). */
+.dejaRecu {
+  margin-top: 4px;
+  font-size: 0.75rem;
+  color: #1e3a8a;
+}
+
+.dejaRecu strong {
+  font-variant-numeric: tabular-nums;
+}
