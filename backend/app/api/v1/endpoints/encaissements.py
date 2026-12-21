@@ -10,7 +10,7 @@ from typing import Any
 
 import logging
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, status, Request, UploadFile
-from sqlalchemy import String, and_, case, cast, func, or_, select, update
+from sqlalchemy import String, and_, case, cast, func, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -50,7 +50,13 @@ from app.schemas.payment import AffecterBudgetPayload, EncaissementCancelPayload
 from app.services.document_sequences import generate_document_number
 from app.services.caisses import charger_caisse, mouvementer, solde as solde_caisse
 from app.services.entrees_caisse import list_entrees_internes_banque, list_entrees_internes_caisse
-from app.services.encaissement_flux import condition_caisse_note, condition_canal_note, condition_compte_note, normaliser_canal
+from app.services.encaissement_flux import (
+    condition_caisse_note,
+    condition_canal_note,
+    condition_compte_note,
+    condition_versement_ici,
+    normaliser_canal,
+)
 from app.services.report_cache import invalidate_report_summary_cache
 from app.services.recherche_documents import condition_numero
 from app.services.service_access import get_user_service_ids, has_module_menu_access
@@ -64,7 +70,11 @@ from app.services.client_receipt_email import (
     salutation_lignes,
     schedule_client_payment_email,
 )
-from app.services.encaissement_payments import record_encaissement_payment, cancel_encaissement_payment
+from app.services.encaissement_payments import (
+    cancel_encaissement_payment,
+    facteur_devise,
+    record_encaissement_payment,
+)
 from app.services.encaissement_ventilation import payes_par_article
 from app.services.report_creances import (
     annuler_reports_encaissement,
@@ -847,6 +857,60 @@ async def _encaissement_response(
         fonds_tiers_type=tiers_type,
         **kwargs,
     )
+
+
+async def _repartition_mixte(
+    db: AsyncSession,
+    encaissements: list[Encaissement],
+    condition_ici,
+) -> dict[uuid.UUID, tuple[list[dict[str, Any]], Decimal | None]]:
+    """Notes mixtes parmi `encaissements` : leurs destinations, et la part de
+    l'espace consulté (`condition_ici`, None sans filtre de lieu).
+
+    Une note n'est mixte que si ses versements actifs sont entrés par plus d'un
+    endroit (canal, caisse, compte). Les montants sont dans l'unité de la note
+    (des dollars pour une note perçue en francs), comme son payé.
+    """
+    if not encaissements:
+        return {}
+    par_id = {enc.id: enc for enc in encaissements}
+    ici = case((condition_ici, True), else_=False) if condition_ici is not None else literal(True)
+    rows = (
+        await db.execute(
+            select(
+                PaymentHistory.encaissement_id,
+                func.upper(func.coalesce(PaymentHistory.canal, "CAISSE")),
+                PaymentHistory.caisse_id,
+                PaymentHistory.compte_bancaire_id,
+                PaymentHistory.montant,
+                ici,
+            ).where(
+                PaymentHistory.encaissement_id.in_(list(par_id)),
+                PaymentHistory.statut == "ACTIF",
+            )
+        )
+    ).all()
+    destinations: dict[uuid.UUID, dict[tuple, Decimal]] = {}
+    parts_ici: dict[uuid.UUID, Decimal] = {}
+    for enc_id, canal, caisse_id, compte_id, montant, est_ici in rows:
+        facteur = facteur_devise(par_id[enc_id])
+        en_note = Decimal(str(montant or 0)) / facteur if facteur != 1 else Decimal(str(montant or 0))
+        cle = (canal, caisse_id if canal == "CAISSE" else None, compte_id if canal != "CAISSE" else None)
+        destinations.setdefault(enc_id, {})
+        destinations[enc_id][cle] = destinations[enc_id].get(cle, Decimal("0")) + en_note
+        if est_ici:
+            parts_ici[enc_id] = parts_ici.get(enc_id, Decimal("0")) + en_note
+    resultat: dict[uuid.UUID, tuple[list[dict[str, Any]], Decimal | None]] = {}
+    for enc_id, par_dest in destinations.items():
+        if len(par_dest) < 2:
+            continue
+        liste = [
+            {"canal": canal, "caisse_id": caisse_id, "compte_bancaire_id": compte_id, "montant": _clean_money(m)}
+            for (canal, caisse_id, compte_id), m in par_dest.items()
+        ]
+        part = _clean_money(parts_ici.get(enc_id, Decimal("0"))) if condition_ici is not None else None
+        resultat[enc_id] = (liste, part)
+    return resultat
 
 
 async def _payes_lignes(db: AsyncSession, encaissements: list[Encaissement]) -> dict[uuid.UUID, Decimal]:
@@ -1753,6 +1817,12 @@ async def list_encaissements(
     if isinstance(caisse_id, int):
         caisse_filtre = await charger_caisse(db, tenant_id, caisse_id, active=False)
         conditions.append(condition_caisse_note(caisse_filtre))
+    # Le lieu consulté : une note mixte n'y compte que pour sa part.
+    condition_ici = condition_versement_ici(
+        canal=canal_filtre,
+        compte_bancaire_id=compte_bancaire_id if isinstance(compte_bancaire_id, int) else None,
+        caisse=caisse_filtre if isinstance(caisse_id, int) else None,
+    )
     if expert_comptable_id:
         try:
             exp_uid = uuid.UUID(expert_comptable_id)
@@ -1876,6 +1946,17 @@ async def list_encaissements(
             for enc in encaissements
         ]
 
+    # Note mixte : ses destinations, et la part de l'espace consulté.
+    mixtes = await _repartition_mixte(
+        db,
+        [enc for enc, _ in rows] if include_expert else list(encaissements),
+        condition_ici,
+    )
+    for item in items:
+        mixte = mixtes.get(uuid.UUID(item["id"]))
+        if mixte:
+            item["versements_par_destination"], item["paye_ici"] = mixte
+
     # Une recette à identifier dit où son argent est parti.
     a_identifier = [uuid.UUID(item["id"]) for item in items if item.get("nature_mouvement") == "A_IDENTIFIER"]
     if a_identifier:
@@ -1905,6 +1986,29 @@ async def list_encaissements(
     totals_row = (await db.execute(sum_query)).first()
     total_montant_facture = Decimal(totals_row[0] or 0) if totals_row else Decimal("0")
     total_montant_paye = Decimal(totals_row[1] or 0) if totals_row else Decimal("0")
+    if condition_ici is not None:
+        # Notes mixtes du filtre : seule la part de l'espace consulté compte.
+        mixtes_query = select(Encaissement).where(
+            Encaissement.organisation_id == tenant_id,
+            (Encaissement.statut_operation.is_(None)) | (Encaissement.statut_operation == "ACTIVE"),
+            Encaissement.is_deleted.is_(False),
+            select(PaymentHistory.id)
+            .where(
+                PaymentHistory.encaissement_id == Encaissement.id,
+                PaymentHistory.statut == "ACTIF",
+                # NULL (versement sans compte, sans caisse) compte comme « ailleurs ».
+                ~func.coalesce(condition_ici, False),
+            )
+            .exists(),
+        )
+        if needs_expert_join:
+            mixtes_query = mixtes_query.outerjoin(ExpertComptable, Encaissement.expert_comptable_id == ExpertComptable.id)
+        if conditions:
+            mixtes_query = mixtes_query.where(*conditions)
+        notes_mixtes = list((await db.execute(mixtes_query)).scalars().all())
+        for enc_id, (_dest, part) in (await _repartition_mixte(db, notes_mixtes, condition_ici)).items():
+            enc_mixte = next(e for e in notes_mixtes if e.id == enc_id)
+            total_montant_paye -= Decimal(str(enc_mixte.montant_paye or 0)) - (part or Decimal("0"))
 
     return EncaissementsListResponse(
         items=items,

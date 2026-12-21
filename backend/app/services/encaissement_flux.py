@@ -270,6 +270,31 @@ def condition_caisse_note(caisse: CaisseCentrale):
     )
 
 
+def condition_versement_ici(
+    *,
+    canal: str | None = None,
+    compte_bancaire_id: int | None = None,
+    caisse: CaisseCentrale | None = None,
+):
+    """Condition sur `PaymentHistory` : ce versement est-il entré par l'espace
+    consulté (un canal, un compte, une caisse) ? `None` sans filtre de lieu.
+
+    Sert à n'attribuer à un espace que sa part d'une note mixte (acompte à la
+    banque, complément à la caisse) : sans elle, chaque espace affichait le
+    payé de toute la note.
+    """
+    canal_ph = func.upper(func.coalesce(PaymentHistory.canal, "CAISSE"))
+    conditions = []
+    if canal:
+        conditions.append(canal_ph == canal)
+    if compte_bancaire_id:
+        conditions.append(PaymentHistory.compte_bancaire_id == compte_bancaire_id)
+    if caisse is not None:
+        conditions.append(canal_ph == "CAISSE")
+        conditions.append(filtre_caisse(PaymentHistory.caisse_id, caisse))
+    return and_(*conditions) if conditions else None
+
+
 def nature_versement(rang: int, montant_total: Decimal, cumul: Decimal) -> str:
     """Nomme un versement : ce qu'il représente pour la note à sa date.
 

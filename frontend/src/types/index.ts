@@ -158,6 +158,10 @@ export interface Encaissement {
   montant: Money
   montant_total: Money
   montant_paye: Money
+  /** Note mixte (versements à plusieurs endroits) : ce que chaque destination a reçu. */
+  versements_par_destination?: { canal: 'CAISSE' | 'BANQUE'; caisse_id?: number | null; compte_bancaire_id?: number | null; montant: Money }[]
+  /** Liste filtrée sur un espace et note mixte : la part reçue par cet espace. */
+  paye_ici?: Money | null
   montant_percu: Money
   devise_perception: 'USD' | 'CDF'
   taux_change_applique: Money

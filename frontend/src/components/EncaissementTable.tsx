@@ -45,6 +45,38 @@ function StatutPaiementBadge({ enc }: { enc: Encaissement }) {
   )
 }
 
+/** Note réglée à plusieurs endroits : « Banque 100,00 · Caisse 100,00 ». */
+type FormatMontant = (amount: string | number | null | undefined) => string
+
+function repartitionMixte(enc: Encaissement, formatCurrency: FormatMontant): string | null {
+  const parts = enc.versements_par_destination || []
+  if (parts.length < 2) return null
+  return parts
+    .map((d) => `${d.canal === 'BANQUE' ? 'Banque' : 'Caisse'} ${formatCurrency(d.montant)}`)
+    .join(' · ')
+}
+
+/** Le payé affiché : dans un espace, la part de la note mixte reçue ici. */
+function PayeCellule({ enc, formatCurrency }: { enc: Encaissement; formatCurrency: FormatMontant }) {
+  const ici = enc.paye_ici !== undefined && enc.paye_ici !== null
+  const repartition = repartitionMixte(enc, formatCurrency)
+  return (
+    <>
+      <div style={{ fontWeight: 600, color: '#16a34a' }}>{formatCurrency(ici ? enc.paye_ici : enc.montant_paye || 0)}</div>
+      {ici && (
+        <div style={{ fontSize: '11px', color: '#475569', marginTop: '2px' }}>
+          reçu ici, sur {formatCurrency(enc.montant_paye || 0)} payés
+        </div>
+      )}
+      {repartition && (
+        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }} title="Réglée à plusieurs endroits">
+          {repartition}
+        </div>
+      )}
+    </>
+  )
+}
+
 /** « Transférée vers ND-2026-00012, ND-2026-00015 » sous le montant d'une recette soldée. */
 function NoteTransfert({ enc, className }: { enc: Encaissement; className: string }) {
   if (!estRecetteSoldee(enc)) return null
@@ -243,7 +275,7 @@ export default function EncaissementTable({
                   </td>
                   <td>
                     <div>
-                      <div style={{ fontWeight: 600, color: '#16a34a' }}>{formatCurrency(enc.montant_paye || 0)}</div>
+                      <PayeCellule enc={enc} formatCurrency={formatCurrency} />
                       {enc.statut_paiement === 'partiel' && (
                         <div style={{ fontSize: '11px', color: '#f59e0b', marginTop: '2px' }}>
                           Reste:{' '}
@@ -465,7 +497,7 @@ export default function EncaissementTable({
                   <div>
                     <div className={styles.cardLabel}>Payé</div>
                     <div className={styles.cardValueStrong}>
-                      {formatCurrency(enc.montant_paye || 0)}
+                      <PayeCellule enc={enc} formatCurrency={formatCurrency} />
                     </div>
                   </div>
                 </div>

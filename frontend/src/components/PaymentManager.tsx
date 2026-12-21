@@ -1,6 +1,8 @@
 import { useMemo, useState, useEffect } from 'react'
 import { getPaymentHistory, createPayment, cancelPayment, annulerResteDu, CanalPaiement, PaymentHistoryItem } from '../api/payments'
 import { listComptesBancaires } from '../api/banques'
+import { listCaissesEnCache, type Caisse } from '../api/caisses'
+import { useContexteTresorerie } from '../hooks/useContexteTresorerie'
 import { apiRequest } from '../lib/apiClient'
 import { Encaissement, EncaissementArticle, ModePaiement } from '../types'
 import type { CompteBancaire } from '../types/banque'
@@ -25,6 +27,7 @@ type Destination = {
   libelle: string
   canal: CanalPaiement
   compteId?: number
+  caisseId?: number
   mode: ModePaiement
 }
 
@@ -73,6 +76,14 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
   const deviseNote = ((encaissement as any).devise_perception || 'USD').toUpperCase()
   const canalNote: CanalPaiement = ((encaissement as any).canal || 'CAISSE') === 'BANQUE' ? 'BANQUE' : 'CAISSE'
   const [comptesBancaires, setComptesBancaires] = useState<CompteBancaire[]>([])
+  const [caisses, setCaisses] = useState<Caisse[]>([])
+  // Le choix par défaut attend les deux listes : fait plus tôt, il retombait
+  // sur la caisse (seule destination connue) et ne se refaisait plus.
+  const [comptesCharges, setComptesCharges] = useState(false)
+  const [caissesChargees, setCaissesChargees] = useState(false)
+  // L'espace où l'on travaille : son tiroir ou son compte est proposé d'abord,
+  // quel que soit l'endroit où la note a commencé.
+  const contexte = useContexteTresorerie()
 
   // Même libellé qu'à l'encaissement : la banque d'abord, puis l'intitulé et la
   // devise. Un compte doit se reconnaître d'un écran à l'autre sans hésitation.
@@ -113,7 +124,16 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
   // mais un virement reste encaissable.
   const destinations = useMemo<Destination[]>(() => {
     const items: Destination[] = []
-    if (!isCaisseClosed) {
+    const actives = caisses.filter((c) => c.is_active !== false)
+    if (actives.length > 1) {
+      // Plusieurs caisses : chacune ouverte est une destination, sinon l'argent
+      // irait toujours à la caisse par défaut.
+      actives
+        .filter((c) => c.est_ouverte)
+        .forEach((c) => {
+          items.push({ value: `CAISSE:${c.id}`, libelle: `Caisse ${c.nom} (espèces)`, canal: 'CAISSE', caisseId: c.id, mode: 'cash' })
+        })
+    } else if (!isCaisseClosed) {
       items.push({ value: 'CAISSE', libelle: 'Caisse (espèces)', canal: 'CAISSE', mode: 'cash' })
     }
     comptesEligibles.forEach((compte) => {
@@ -126,7 +146,7 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
       })
     })
     return items
-  }, [comptesEligibles, isCaisseClosed])
+  }, [comptesEligibles, isCaisseClosed, caisses])
 
   const destinationChoisie = destinations.find((d) => d.value === paymentData.destination) || null
 
@@ -139,21 +159,38 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
     listComptesBancaires({ active: true })
       .then(setComptesBancaires)
       .catch(() => setComptesBancaires([]))
+      .finally(() => setComptesCharges(true))
+    listCaissesEnCache()
+      .then((liste) => setCaisses(Array.isArray(liste) ? liste : []))
+      .catch(() => setCaisses([]))
+      .finally(() => setCaissesChargees(true))
   }, [])
 
-  // Par défaut, là où la note a commencé : c'est le cas courant, et le reste se
-  // choisit en un clic. Se tromper de compte de dépôt ne se rattrape qu'au
-  // rapprochement, donc aucune destination n'est devinée au-delà de celle-là.
+  // Par défaut : l'espace où l'on travaille (sa caisse, son compte), sinon là
+  // où la note a commencé. Une note commencée à la banque se solde ainsi à la
+  // caisse depuis la caisse, et inversement. Se tromper de compte de dépôt ne se
+  // rattrape qu'au rapprochement : rien n'est deviné au-delà de ces deux règles.
   useEffect(() => {
+    if (!comptesCharges || !caissesChargees) return
     if (destinations.length === 0) return
     if (destinations.some((d) => d.value === paymentData.destination)) return
     const compteNote = (encaissement as any).compte_bancaire_id
+    const caisseNote = (encaissement as any).caisse_id
+    const caisseVoulue = (id: unknown) =>
+      destinations.find((d) => d.canal === 'CAISSE' && (d.caisseId === undefined || d.caisseId === Number(id)))
+    const depuisEspace =
+      contexte.canal === 'CAISSE' && !contexte.tous
+        ? caisseVoulue(contexte.caisseId)
+        : contexte.canal === 'BANQUE' && !contexte.tous
+        ? destinations.find((d) => d.compteId === Number(contexte.compteId))
+        : undefined
     const defaut =
-      canalNote === 'BANQUE'
+      depuisEspace ||
+      (canalNote === 'BANQUE'
         ? destinations.find((d) => d.compteId === compteNote)
-        : destinations.find((d) => d.canal === 'CAISSE')
+        : caisseVoulue(caisseNote) || destinations.find((d) => d.canal === 'CAISSE'))
     setPaymentData((prev) => ({ ...prev, destination: (defaut || destinations[0]).value }))
-  }, [destinations, paymentData.destination, canalNote, encaissement])
+  }, [comptesCharges, caissesChargees, destinations, paymentData.destination, canalNote, encaissement, contexte.canal, contexte.caisseId, contexte.compteId, contexte.tous])
 
   const loadHistory = async () => {
     try {
@@ -202,6 +239,7 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
         mode_paiement: destinationChoisie.mode,
         canal: destinationChoisie.canal,
         compte_bancaire_id: destinationChoisie.compteId,
+        caisse_id: destinationChoisie.caisseId,
         reference: paymentData.reference || undefined,
         notes: paymentData.notes || undefined,
         // Envoyée seulement si la caisse a réparti elle-même : sinon le
@@ -284,7 +322,10 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
   // endroits : le lire sur la note effacerait justement ce qu'on cherche ici.
   const libelleDestination = (payment: PaymentHistoryItem) => {
     const canal = payment.canal || canalNote
-    if (canal !== 'BANQUE') return 'Caisse'
+    if (canal !== 'BANQUE') {
+      const nomCaisse = caisses.length > 1 ? caisses.find((c) => c.id === (payment as any).caisse_id)?.nom : undefined
+      return nomCaisse ? `Caisse ${nomCaisse}` : 'Caisse'
+    }
     const compte = comptesBancaires.find((c) => c.id === payment.compte_bancaire_id)
     return compte ? libelleCompte(compte) : 'Banque'
   }
@@ -368,6 +409,24 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
 
   const statut = getStatutLabel()
 
+  // Où l'argent est entré : par destination, versements actifs seulement ; les
+  // annulés à part. Utile surtout pour une note réglée à plusieurs endroits.
+  const regrouper = (liste: PaymentHistoryItem[]) => {
+    const groupes = new Map<string, { libelle: string; devise: string; montant: number }>()
+    for (const p of liste) {
+      const libelle = libelleDestination(p)
+      const devise = String(p.devise || 'USD')
+      const cle = `${libelle}|${devise}`
+      const g = groupes.get(cle) || { libelle, devise, montant: 0 }
+      g.montant = arrondir(g.montant + toNumber(p.montant))
+      groupes.set(cle, g)
+    }
+    return [...groupes.values()]
+  }
+  const parDestination = regrouper(history.filter((p) => p.statut !== 'ANNULE'))
+  const annules = regrouper(history.filter((p) => p.statut === 'ANNULE'))
+  const montrerRepartition = parDestination.length > 1 || annules.length > 0
+
   return (
     <div className={styles.modal}>
       <div className={styles.modalContent}>
@@ -435,6 +494,32 @@ export default function PaymentManager({ encaissement, onClose, onUpdate }: Paym
             </div>
           </div>
         </div>
+
+        {montrerRepartition && (
+          <div className={styles.repartition}>
+            {parDestination.length > 0 && (
+              <div>
+                <span className={styles.repartitionLabel}>Payé par</span>
+                {parDestination.map((g) => (
+                  <span key={`${g.libelle}-${g.devise}`} className={styles.repartitionPart}>
+                    {g.libelle} <strong>{formatCurrency(g.montant, g.devise)}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
+            {annules.length > 0 && (
+              <div className={styles.repartitionAnnule}>
+                <span className={styles.repartitionLabel}>Annulé</span>
+                {annules.map((g) => (
+                  <span key={`${g.libelle}-${g.devise}`} className={styles.repartitionPart}>
+                    {g.libelle} <s>{formatCurrency(g.montant, g.devise)}</s>
+                  </span>
+                ))}
+                <span className={styles.repartitionNote}>non compté dans le montant payé</span>
+              </div>
+            )}
+          </div>
+        )}
 
         {canCancel && !isCancelled && montantRestant > 0 && montantPaye > 0 && !showAddPayment && (
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '12px' }}>

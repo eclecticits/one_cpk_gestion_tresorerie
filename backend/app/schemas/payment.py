@@ -280,8 +280,23 @@ class EncaissementCancelPayload(DecimalBaseModel):
     motif_annulation: str = Field(min_length=3, max_length=2000)
 
 
+class DestinationVersement(DecimalBaseModel):
+    """Une destination des versements actifs d'une note mixte, dans l'unité de la note."""
+
+    canal: str
+    caisse_id: int | None = None
+    compte_bancaire_id: int | None = None
+    montant: Decimal
+
+
 class EncaissementResponse(EncaissementBase):
     id: UUID
+    #: Note mixte (versements sur plusieurs caisses ou comptes) : ce que chaque
+    #: destination a reçu. Vide pour une note entrée par un seul endroit.
+    versements_par_destination: list[DestinationVersement] = []
+    #: Liste filtrée sur un espace (canal, caisse ou compte) et note mixte : la
+    #: part reçue par cet espace. `None` : tout le payé de la note y est entré.
+    paye_ici: Decimal | None = None
     #: À la saisie, une note vaut plus que zéro ; à la lecture, zéro est un état
     #: légitime — une recette à identifier entièrement déplacée vers ses
     #: destinations reste lisible à 0,00. Le refuser ici faisait tomber toute la

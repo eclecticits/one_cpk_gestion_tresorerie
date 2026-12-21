@@ -41,6 +41,8 @@ export interface CreatePaymentRequest {
   // Vides = la destination de la note, comme avant le règlement mixte.
   canal?: CanalPaiement
   compte_bancaire_id?: number
+  /** Caisse visée en canal CAISSE ; absente = la caisse par défaut. */
+  caisse_id?: number
   reference?: string
   notes?: string
   /** Où va ce versement, ligne par ligne. Absent : la ligne la plus ancienne d'abord. */
