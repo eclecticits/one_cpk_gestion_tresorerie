@@ -3,12 +3,20 @@ import { useCallback, useEffect, useState } from 'react'
 import { format } from 'date-fns'
 import { getCaisseStatus, openCaisse, type CaisseStatus } from '../api/caisse'
 import { useToast } from '../hooks/useToast'
+import { SEUIL_ALERTE_HEURES, heuresDepuis, useMaintenant } from '../hooks/useCaisseNonCloturee'
+import styles from './CaisseSessionBanner.module.css'
 
 interface Props {
   /** Appelé après une ouverture réussie (pour rafraîchir la page parente). */
   onChanged?: () => void
   /** Caisse suivie ; absente = la caisse par défaut. */
   caisseId?: number | null
+  /**
+   * « bandeau » (par défaut) : bande pleine largeur, comme sur les pages
+   * Encaissements, Sorties et Clôture. « compact » : un état sur une ligne,
+   * posé dans la carte de la caisse de l'espace Trésorerie.
+   */
+  variante?: 'bandeau' | 'compact'
 }
 
 /**
@@ -16,7 +24,7 @@ interface Props {
  * fermée. Fermée, il propose de l'ouvrir (comptage du fond de caisse) — tant
  * qu'elle n'est pas ouverte, le backend refuse toute opération de caisse.
  */
-export default function CaisseSessionBanner({ onChanged, caisseId }: Props) {
+export default function CaisseSessionBanner({ onChanged, caisseId, variante = 'bandeau' }: Props) {
   const { notifySuccess, notifyError } = useToast()
   const [status, setStatus] = useState<CaisseStatus | null>(null)
   const [loading, setLoading] = useState(true)
@@ -45,6 +53,8 @@ export default function CaisseSessionBanner({ onChanged, caisseId }: Props) {
     window.addEventListener('cash-closure-updated', rafraichir)
     return () => window.removeEventListener('cash-closure-updated', rafraichir)
   }, [load])
+
+  const maintenant = useMaintenant()
 
   // Une seule caisse : le bandeau parle de « la caisse », comme avant.
   const plusieurs = (status?.caisses?.length ?? 0) > 1
@@ -87,16 +97,27 @@ export default function CaisseSessionBanner({ onChanged, caisseId }: Props) {
 
   if (loading || !status) return null
 
+  const compact = variante === 'compact'
+
   if (status.est_ouverte) {
+    const heuresOuverte = heuresDepuis(status.ouverte_le, maintenant)
+    const enRetard = heuresOuverte >= SEUIL_ALERTE_HEURES
+    const jours = Math.floor(heuresOuverte / 24)
     return (
-      <div style={{
-        display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-        background: '#ecfdf5', border: '1px solid #6ee7b7', color: '#065f46',
-        borderRadius: 12, padding: '10px 14px', marginBottom: 16, fontSize: 13, fontWeight: 600,
-      }}>
-        <span>● {plusieurs ? `${status?.nom} ouverte` : 'Caisse ouverte'}</span>
+      <div
+        className={`${compact ? styles.compact : styles.bandeau} ${enRetard ? styles.enRetard : styles.ouverte}`}
+        role="status"
+        title={enRetard ? `Caisse non clôturée depuis plus de ${SEUIL_ALERTE_HEURES} heures` : undefined}
+      >
+        <span className={styles.etat}>
+          <span className={styles.pastille} aria-hidden="true" />
+          {plusieurs ? `${status?.nom} ouverte` : 'Caisse ouverte'}
+        </span>
         {status.ouverte_le && (
-          <span style={{ fontWeight: 400 }}>depuis le {format(new Date(status.ouverte_le), 'dd/MM/yyyy HH:mm')}</span>
+          <span className={styles.detail}>depuis le {format(new Date(status.ouverte_le), 'dd/MM/yyyy HH:mm')}</span>
+        )}
+        {enRetard && (
+          <span className={styles.retard}>{jours} j sans clôture</span>
         )}
       </div>
     )
@@ -104,29 +125,26 @@ export default function CaisseSessionBanner({ onChanged, caisseId }: Props) {
 
   return (
     <>
-      <div style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap',
-        background: '#fff4dd', border: '1px solid #fcd34d', color: '#92400e',
-        borderRadius: 12, padding: '12px 16px', marginBottom: 16,
-      }}>
-        <div style={{ fontSize: 13.5, fontWeight: 600 }}>
-          ● {plusieurs ? `${status?.nom} fermée` : 'Caisse fermée'} — les opérations de caisse sont bloquées.
-          <span style={{ fontWeight: 400, marginLeft: 6 }}>Ouvrez la caisse pour opérer.</span>
+      <div className={`${compact ? styles.compact : styles.bandeau} ${styles.fermee}`} role="status">
+        <div className={styles.message}>
+          <span className={styles.etat}>
+            <span className={styles.pastille} aria-hidden="true" />
+            {plusieurs ? `${status?.nom} fermée` : 'Caisse fermée'} — les opérations de caisse sont bloquées.
+          </span>
+          {!compact && <span className={styles.detail}>Ouvrez la caisse pour opérer.</span>}
         </div>
-        {(
-          <button
-            type="button"
-            onClick={() => {
-              // Pré-remplir avec le solde attendu (report de la dernière clôture).
-              setUsd(status.solde_usd ? String(Number(status.solde_usd)) : '')
-              setCdf(status.solde_cdf ? String(Number(status.solde_cdf)) : '')
-              setShowModal(true)
-            }}
-            style={{ background: '#d97706', color: '#fff', border: 'none', borderRadius: 10, padding: '9px 16px', fontWeight: 700 }}
-          >
-            Ouvrir la caisse
-          </button>
-        )}
+        <button
+          type="button"
+          className={styles.ouvrir}
+          onClick={() => {
+            // Pré-remplir avec le solde attendu (report de la dernière clôture).
+            setUsd(status.solde_usd ? String(Number(status.solde_usd)) : '')
+            setCdf(status.solde_cdf ? String(Number(status.solde_cdf)) : '')
+            setShowModal(true)
+          }}
+        >
+          Ouvrir la caisse
+        </button>
       </div>
 
       {showModal && (

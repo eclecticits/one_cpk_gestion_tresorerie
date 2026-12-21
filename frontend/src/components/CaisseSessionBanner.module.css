@@ -1,0 +1,167 @@
+/* État de la caisse (ouverte / fermée).
+   Deux présentations : « bandeau » pleine largeur (pages Encaissements, Sorties,
+   Clôture hors espace) et « compact », posé dans la carte de la caisse de
+   l'espace Trésorerie. Une bordure 1px et un fond teinté suffisent : pas
+   d'ombre, pas de liseré coloré. */
+
+.bandeau,
+.compact {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.bandeau {
+  justify-content: space-between;
+  margin-bottom: 16px;
+  padding: 8px 12px;
+  border: 1px solid;
+  border-radius: var(--radius-sm, 8px);
+}
+
+/* Compact : une ligne de 36px, sans marge, alignée sur les soldes. */
+.compact {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid;
+  border-radius: var(--radius-sm, 8px);
+}
+
+.ouverte {
+  border-color: #a7f3d0;
+  background: #f0fdf4;
+  color: #166534; /* 6.9:1 sur #f0fdf4 */
+}
+
+.fermee {
+  border-color: #fcd34d;
+  background: #fffbeb;
+  color: #92400e; /* 6.4:1 sur #fffbeb */
+}
+
+/* Ouverte depuis plus de 72 h sans clôture : rouge, et l'encadré clignote
+   pour attirer l'oeil. Le texte « non clôturée depuis … » dit la même chose
+   sans dépendre de la couleur ni du mouvement. */
+.enRetard {
+  border-color: #dc2626;
+  background: #fef2f2;
+  color: #991b1b; /* 7.9:1 sur #fef2f2 */
+  animation: clignoteRetard 1.2s ease-in-out infinite;
+}
+
+.enRetard .pastille {
+  background: #dc2626;
+}
+
+.retard {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+@keyframes clignoteRetard {
+  0%,
+  100% {
+    border-color: #dc2626;
+    background: #fef2f2;
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
+  }
+  50% {
+    border-color: #b91c1c;
+    background: #fca5a5;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.25);
+  }
+}
+
+/* Mouvement réduit demandé : le rouge reste, le clignotement s'arrête. */
+@media (prefers-reduced-motion: reduce) {
+  .enRetard {
+    animation: none;
+  }
+}
+
+.message {
+  display: flex;
+  align-items: center;
+  gap: 4px 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.etat {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+/* Pastille dessinée en CSS : remplace le glyphe « ● » du texte. */
+.pastille {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ouverte .pastille {
+  background: #16a34a;
+}
+
+.fermee .pastille {
+  background: #d97706;
+}
+
+.detail {
+  font-weight: 400;
+}
+
+.ouvrir {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 6px;
+  background: #b45309; /* 5.0:1 avec le blanc ; #d97706 n'atteignait que 3.2:1 */
+  color: #fff;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition-fast, 150ms ease);
+}
+
+.ouvrir:hover {
+  background: #92400e;
+}
+
+.ouvrir:focus-visible {
+  outline: 2px solid #92400e;
+  outline-offset: 2px;
+}
+
+.compact .ouvrir {
+  min-height: 28px;
+}
+
+@media (max-width: 768px) {
+  .ouvrir {
+    min-height: var(--touch-target-min, 44px);
+  }
+
+  .compact .ouvrir {
+    min-height: var(--touch-target-min, 44px);
+  }
+
+  .compact {
+    padding: 4px 12px;
+  }
+}

@@ -5,22 +5,56 @@
   gap: 12px;
 }
 
-/* Couleurs de sens, partout sur la page : entrée en bleu, sortie en rouge. */
+/* Couleurs de sens, réservées aux montants : entrée en bleu, sortie en rouge.
+   Le rouge est foncé d'un cran (#c81e1e) pour rester ≥ 4.5:1 sur les fonds teintés. */
 .panneau {
   --entree: #1d4ed8;
-  --entree-fond: #eff6ff;
-  --sortie: #dc2626;
-  --sortie-fond: #fef2f2;
+  --sortie: #c81e1e;
+  /* Hauteur commune de tous les contrôles : celle de l'application (36 px en
+     bureau, 44 px au doigt), que le min-height global des boutons et champs impose. */
+  --ctrl-h: var(--control-h, 36px);
+  --ctrl-bord: #cbd5e1;
+  --ctrl-texte: #334155;
+  --marque: var(--tenant-primary, #1f6b5c);
 }
 
-/* Deux étages : à gauche ce qui choisit (période, filtres), à droite ce qui agit
-   (saisir, exporter). Sur un écran étroit, la droite passe sous la gauche. */
+/* La période à gauche, les exports à droite. Sur un écran étroit, la droite
+   passe sous la gauche. */
 .barre {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 16px;
+  gap: 8px 16px;
   flex-wrap: wrap;
+}
+
+/* Barre d'outils montée sur la ligne des onglets : une seule rangée en ≥ 1280 px. */
+.filtresOnglets {
+  /* Les variables de .panneau ne descendent pas jusqu'ici : le portail place ce
+     bloc dans le cadre de l'espace, hors du panneau. On les redéclare. */
+  --ctrl-h: var(--control-h, 36px);
+  --ctrl-bord: #cbd5e1;
+  --ctrl-texte: #334155;
+  --marque: var(--tenant-primary, #1f6b5c);
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  /* À côté des onglets : calée à droite. */
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+/* Repliée sous les onglets (attribut posé par l'espace sur la barre d'onglets) :
+   alignée à gauche, sous « Mouvements ». */
+:global([data-empile]) .filtresOnglets {
+  justify-content: flex-start;
+}
+
+@media (max-width: 1280px) {
+  .filtresOnglets {
+    flex-wrap: wrap;
+  }
 }
 
 .gauche,
@@ -41,76 +75,20 @@
   margin-left: auto;
 }
 
-.boutonEntree,
-.boutonSortie {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 9px 16px;
-  border: none;
-  border-radius: 8px;
-  color: #fff;
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  text-decoration: none;
-  box-shadow: var(--elev-1);
-  cursor: pointer;
-  transition: filter var(--transition-base, 150ms) ease;
-}
-
-.boutonEntree {
-  background: var(--entree);
-}
-
-.boutonSortie {
-  background: var(--sortie);
-}
-
-.boutonEntree:hover,
-.boutonSortie:hover {
-  filter: brightness(0.92);
-}
-
-.boutonEntree:focus-visible,
-.boutonSortie:focus-visible {
-  outline: 2px solid #0f172a;
-  outline-offset: 2px;
-}
-
-.segmentEntree,
-.segmentSortie,
-.segmentEntreeRepos,
-.segmentSortieRepos {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 11px;
-  border: none;
-  border-radius: 7px;
-  color: #fff;
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.segmentEntree {
-  background: var(--entree);
-}
-
-.segmentSortie {
-  background: var(--sortie);
-}
-
+/* Groupes segmentés (devise, période) : un cadre fin, le choix actif plein.
+   Hauteur totale = --ctrl-h : 1 px de bordure + 2 px de marge interne de chaque côté. */
 .periodes,
 .segment {
+  box-sizing: border-box;
   display: inline-flex;
+  align-items: stretch;
+  flex: 0 0 auto;
   gap: 2px;
-  padding: 3px;
-  border: 1px solid #e2e8f0;
-  border-radius: 9px;
-  background: #f8fafc;
+  height: var(--ctrl-h);
+  padding: 2px;
+  border: 1px solid var(--ctrl-bord);
+  border-radius: 8px;
+  background: #fff;
 }
 
 .puce,
@@ -120,32 +98,38 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 6px 11px;
+  /* Ils remplissent le cadre du segment (align-items: stretch) : le min-height
+     global des boutons les ferait déborder. */
+  min-height: 0;
+  padding: 0 10px;
   border: none;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: #475569;
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
 }
 
 .puce:hover,
 .segmentBouton:hover {
-  background: #eef2f7;
+  background: #f1f5f9;
+  color: #0f172a;
 }
 
 .puceActive,
 .segmentActif {
-  background: var(--tenant-primary, #3b82f6);
+  background: var(--marque);
   color: #fff;
 }
 
 .dates {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   color: #475569;
   font-size: 13px;
   font-weight: 600;
@@ -160,79 +144,248 @@
 .dates input,
 .select,
 .recherche {
-  padding: 6px 10px;
-  border: 1px solid #cbd5e1;
+  box-sizing: border-box;
+  height: var(--ctrl-h);
+  /* Les styles globaux des champs ajoutent une marge : on l'annule pour l'alignement. */
+  margin: 0;
+  padding: 0 10px;
+  border: 1px solid var(--ctrl-bord);
   border-radius: 8px;
   background: #fff;
   color: #0f172a;
   font-family: inherit;
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dates input:hover,
+.select:hover,
+.recherche:hover {
+  border-color: #94a3b8;
 }
 
 .boutonSecondaire {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
-  border: 1px solid #cbd5e1;
+  height: var(--ctrl-h);
+  padding: 0 12px;
+  border: 1px solid var(--ctrl-bord);
   border-radius: 8px;
   background: #fff;
-  color: #334155;
+  color: var(--ctrl-texte);
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
   text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
 }
 
 .boutonSecondaire:hover:not(:disabled) {
-  background: #f1f5f9;
+  border-color: #94a3b8;
+  background: #f8fafc;
 }
 
 .boutonSecondaire:disabled {
   opacity: 0.55;
-  cursor: default;
+  cursor: not-allowed;
 }
 
-.case {
+.bascule,
+.basculeActive {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  color: #334155;
+  flex: 0 0 auto;
+  height: var(--ctrl-h);
+  padding: 0 12px;
+  border: 1px solid var(--ctrl-bord);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ctrl-texte);
+  font-family: inherit;
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.bascule:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+/* Même teinte que la pastille « À valoir » des lignes. */
+.basculeActive {
+  border-color: #9f1239;
+  background: #9f1239;
+  color: #fff;
+}
+
+/* Un seul anneau de focus clavier pour tous les contrôles de la page. */
+.puce:focus-visible,
+.puceActive:focus-visible,
+.segmentBouton:focus-visible,
+.segmentActif:focus-visible,
+.bascule:focus-visible,
+.basculeActive:focus-visible,
+.boutonSecondaire:focus-visible,
+.effacer:focus-visible,
+.rechercheVider:focus-visible,
+.carteFiltre:focus-visible,
+.dates input:focus-visible,
+.select:focus-visible {
+  outline: 2px solid var(--marque);
+  outline-offset: 2px;
 }
 
 .recherche {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  flex: 1 1 220px;
-  max-width: 360px;
+  gap: 8px;
+  /* Place réservée à la croix « Vider » (22 px + 6 px) : son apparition ne change
+     pas la largeur du champ, donc ne replie pas la barre sous les onglets. */
+  padding-right: 32px;
+  flex: 1 1 260px;
+  max-width: 420px;
   color: #64748b;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.recherche input {
+/* Sur la ligne des onglets, l'emplacement de l'espace grandit (flex: 1) : la
+   recherche prend la place restante, bornée entre 200 et 300 px. Son point de
+   départ (200 px) décide si la barre tient à côté des onglets ; sinon l'espace
+   la replie, pleine largeur, sous les onglets. */
+.filtresOnglets .recherche {
+  flex: 1 1 200px;
+  min-width: 200px;
+  max-width: 300px;
+}
+
+/* Convention de l'application : un filtre posé est surligné à la couleur
+   d'accent (index.css, input[data-filtre-actif], en !important). Ici le champ
+   est nu dans un cadre : on reporte la marque sur le cadre et on neutralise le
+   champ — le !important est nécessaire pour battre celui de la règle globale. */
+.recherche input[data-filtre-actif] {
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.recherche:has(input[data-filtre-actif]) {
+  border-color: var(--tenant-accent, #d4a11f);
+  background: color-mix(in srgb, var(--tenant-accent, #d4a11f) 14%, #fff);
+}
+
+.recherche:focus-within {
+  border-color: var(--marque);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--marque) 16%, transparent);
+}
+
+.rechercheIcone {
+  flex: 0 0 auto;
+}
+
+/* Les styles globaux des champs (bordure, marge, hauteur) n'ont rien à faire ici. */
+.recherche input,
+.recherche input[type='search'] {
   flex: 1;
   min-width: 0;
+  /* Le min-height global (36 / 44 px) débordait du cadre de 1 px de chaque côté. */
+  min-height: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0;
   border: none;
+  border-radius: 0;
   outline: none;
+  box-shadow: none;
   background: transparent;
   font: inherit;
   color: #0f172a;
 }
 
-.effacer {
+/* #64748b sur blanc : 4.8:1, lisible (l'ancien #94a3b8 restait sous 3:1). */
+.recherche input::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+/* La croix native du champ « search » : remplacée par la nôtre, la même partout. */
+.recherche input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.rechercheVider {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  padding: 0;
   border: none;
+  border-radius: 50%;
+  background: #e2e8f0;
+  color: #475569;
+  cursor: pointer;
+}
+
+.rechercheVider:hover {
+  background: #cbd5e1;
+  color: #0f172a;
+}
+
+/* Action discrète, en lien : n'apparaît que lorsqu'un filtre est posé. */
+.effacer {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+  height: var(--ctrl-h, 34px);
+  padding: 0 6px;
+  border: none;
+  border-radius: 6px;
   background: none;
   color: #b91c1c;
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
+}
+
+.effacer:hover {
+  background: #fef2f2;
+}
+
+/* Le pointage (banque) garde la largeur de son texte : le `width: 100%` global
+   des champs l'étirait sur toute la ligne en écran étroit. */
+.select {
+  flex: 0 0 auto;
+  width: auto;
+  min-height: 0;
+}
+
+/* Case « Mouvements » : le lien « Effacer les filtres » se cale à droite du
+   nombre, en bas de la case, sans en changer la hauteur. */
+.carteMouvements .effacer {
+  position: absolute;
+  right: 6px;
+  bottom: 8px;
+  height: 28px;
+  min-height: 0;
+  font-size: 12.5px;
 }
 
 .erreur {
@@ -243,62 +396,117 @@
   font-size: 13px;
 }
 
+/* Cinq cases de même hauteur sur une rangée ; sous 1100 px, trois puis deux
+   (grille de 6 : les trois premières en prennent 2, les deux dernières 3). */
 .cartes {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 1100px) {
+  .cartes {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .cartes > * {
+    grid-column: span 2;
+  }
+
+  .cartes > :nth-child(n + 4) {
+    grid-column: span 3;
+  }
+}
+
+@media (max-width: 480px) {
+  .cartes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cartes > *,
+  .cartes > :nth-child(n + 4) {
+    grid-column: auto;
+  }
+
+  .cartes > :last-child {
+    grid-column: span 2;
+  }
 }
 
 .carte {
+  position: relative;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  justify-content: center;
   gap: 2px;
-  padding: 10px 14px;
+  min-width: 0;
+  min-height: 58px;
+  margin: 0;
+  padding: 9px 14px;
   border: 1px solid #e2e8f0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: #fff;
+  color: inherit;
   font-family: inherit;
   text-align: left;
 }
 
+/* Titres en gris neutre, icônes comprises : la couleur reste au montant. */
 .carte span {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: 100%;
   color: #64748b;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
-button.carte {
+/* Cartes Entrées / Sorties : ce sont des boutons de filtre. */
+.carteFiltre {
   cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s;
 }
 
-/* Le sens se lit à l'icône et au montant colorés, sans liseré. */
-.carteEntree span svg {
-  color: var(--entree);
+.carteFiltre:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
 }
 
-.carteSortie span svg {
-  color: var(--sortie);
+/* Choisie : bordure de marque doublée à l'intérieur (inset, sans décaler la
+   mise en page) et léger fond teinté. */
+.carteFiltre.carteChoisie {
+  border-color: var(--marque);
+  background: color-mix(in srgb, var(--marque) 5%, #fff);
+  box-shadow: inset 0 0 0 1px var(--marque);
 }
 
-.carteEntree.carteChoisie {
-  background: var(--entree-fond);
-  border-color: var(--entree);
-}
-
-.carteSortie.carteChoisie {
-  background: var(--sortie-fond);
-  border-color: var(--sortie);
+/* Croix discrète en haut à droite : rappelle qu'un second clic retire le filtre. */
+.carteRetirer {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  color: var(--marque);
 }
 
 .carte strong {
+  max-width: 100%;
+  overflow: hidden;
   color: #0f172a;
   font-size: 17px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (max-width: 1320px) and (min-width: 1101px) {
+  .carte strong {
+    font-size: 16px;
+  }
 }
 
 .carteEntree strong {
@@ -319,10 +527,13 @@ button.carte {
   max-height: 590px;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable both-edges;
-  border-radius: 12px;
+  /* Gouttière d'un seul côté : « both-edges » laissait une bande vide à gauche. */
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
   background: #fff;
-  box-shadow: var(--elev-2);
 }
 
 .tableau table {
@@ -331,34 +542,27 @@ button.carte {
   border-collapse: separate;
   border-spacing: 0;
   table-layout: fixed;
-  font-size: 12px;
+  font-size: 12.5px;
 }
 
-/* Ligne des titres de colonnes : à la couleur du thème, comme les autres listes. */
-.tableau thead {
-  background: var(--tenant-primary, #1f6b5c);
-}
-
+/* Titres de colonnes sur la couleur de marque, texte blanc. Figés en haut pendant le défilement. */
 .tableau th {
   position: sticky;
   top: 0;
   z-index: 3;
-  padding: 10px 6px;
+  padding: 9px 10px;
   overflow: hidden;
-  border-bottom: 2px solid color-mix(in srgb, var(--tenant-primary, #1f6b5c) 75%, #000000);
+  border-bottom: 1px solid color-mix(in srgb, var(--tenant-primary, #1f6b5c) 75%, #000000);
   background: var(--tenant-primary, #1f6b5c);
-  box-shadow: 0 8px 14px -14px rgba(15, 23, 42, 0.55);
   color: #fff;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.3px;
   text-align: left;
   text-overflow: ellipsis;
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
-.colDate { width: 84px; }
+.colDate { width: 100px; }
 .colLibelle { width: auto; }
 .colTiers { width: 170px; }
 .colReference { width: 120px; }
@@ -366,9 +570,9 @@ button.carte {
 .colPointe { width: 70px; }
 
 .tableau td {
-  padding: 6px 6px;
+  padding: 7px 10px;
   overflow: hidden;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid #eef2f6;
   background: #fff;
   color: #334155;
   text-overflow: ellipsis;
@@ -459,6 +663,10 @@ button.carte {
   color: #be185d;
 }
 
+.tableau tbody tr:last-child td {
+  border-bottom: none;
+}
+
 .vide {
   padding: 24px !important;
   color: #64748b !important;
@@ -472,23 +680,4 @@ button.carte {
   gap: 12px;
   color: #475569;
   font-size: 13px;
-}
-
-/* Au repos, Entrées et Sorties gardent leur couleur ; choisis, ils se remplissent. */
-.segmentEntreeRepos {
-  background: var(--entree-fond);
-  color: var(--entree);
-}
-
-.segmentSortieRepos {
-  background: var(--sortie-fond);
-  color: var(--sortie);
-}
-
-.segmentEntreeRepos:hover {
-  background: #dbeafe;
-}
-
-.segmentSortieRepos:hover {
-  background: #fee2e2;
 }

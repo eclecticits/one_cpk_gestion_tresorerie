@@ -1,14 +1,18 @@
-/* Espace Trésorerie : même gabarit que la page Encaissements, qu'il remplace. */
+/* Espace Trésorerie : en-tête, carte de la caisse (ou du compte), onglets.
+   Registre sobre : bordures 1px, fonds neutres, une seule couleur de marque
+   (l'onglet ouvert). Espacements sur une grille de 4/8 px. */
 .page {
   width: 100%;
   max-width: 100%;
-  padding: 0 16px;
+  /* Pas de marge latérale propre : .main (Layout) pose déjà 28px. Les 16px
+     d'avant ajoutaient 32px de chrome et décalaient les gauches. */
+  padding: 0;
 }
 
 .headerActions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -16,84 +20,71 @@
 .secondaryBtn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  padding: 10px 18px;
-  border: none;
-  border-radius: 8px;
+  min-height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-sm, 8px);
   font-family: inherit;
   font-size: 14px;
   font-weight: 600;
+  line-height: 1;
   text-decoration: none;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background var(--transition-base) var(--ease-out), box-shadow var(--transition-base) var(--ease-out);
+  transition: background var(--transition-fast, 150ms ease), border-color var(--transition-fast, 150ms ease);
 }
 
 .primaryBtn {
-  background: linear-gradient(135deg, var(--tenant-sidebar, #1e40af) 0%, var(--tenant-primary, #3b82f6) 100%);
+  border: 1px solid var(--tenant-primary, #1d4ed8);
+  background: var(--tenant-primary, #1d4ed8);
   color: #fff;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), var(--elev-2);
+}
+
+.primaryBtn:hover {
+  background: color-mix(in srgb, var(--tenant-primary, #1d4ed8) 88%, #000);
 }
 
 .secondaryBtn {
-  background: #e2e8f0;
+  border: 1px solid var(--color-border-strong, #cbd5e1);
+  background: var(--color-surface, #fff);
   color: #334155;
-  box-shadow: var(--elev-1);
 }
 
 .secondaryBtn:hover {
-  background: #cbd5e1;
-}
-
-/* Bascule Caisse / Banque */
-.switcher {
-  display: inline-flex;
-  gap: 4px;
-  padding: 4px;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
+  border-color: #94a3b8;
   background: #f8fafc;
+  color: var(--color-title, #0f172a);
 }
 
-.switch,
-.switchActive {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 12px;
-  border-radius: 7px;
-  color: #475569;
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: none;
+.primaryBtn:focus-visible,
+.secondaryBtn:focus-visible,
+.liens a:focus-visible,
+.tab:focus-visible,
+.tabActive:focus-visible,
+.selectWrap select:focus-visible {
+  outline: 2px solid var(--tenant-primary, #1d4ed8);
+  outline-offset: 2px;
 }
 
-.switch:hover {
-  background: #eef2f7;
-}
-
-.switchActive {
-  background: var(--tenant-primary, #3b82f6);
-  color: #fff;
-}
-
-/* Bandeau compact de la caisse ou du compte choisi */
+/* Carte de la caisse ou du compte : identité | soldes | état | Journal.
+   Une ligne de 60px en large ; les groupes passent à la ligne en étroit. */
 .contextBar {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 12px 24px;
   flex-wrap: wrap;
   margin-bottom: 16px;
   padding: 12px 16px;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  background: #fff;
-  box-shadow: var(--elev-1);
+  border: 1px solid var(--color-border, #dbe3ee);
+  border-radius: var(--radius-md, 12px);
+  background: var(--color-surface, #fff);
 }
 
 .identity {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -103,118 +94,292 @@
   place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--tenant-primary, #3b82f6) 12%, #fff);
-  color: var(--tenant-primary, #3b82f6);
+  border: 1px solid var(--color-border, #dbe3ee);
+  border-radius: var(--radius-sm, 8px);
+  background: #f8fafc;
+  color: #475569;
 }
 
 .identityText {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
 
 .identityText strong {
   overflow: hidden;
-  color: #0f172a;
+  color: var(--color-title, #0f172a);
   font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* #475569 plutôt que --color-text-muted : 7.6:1 contre 4.8:1 sur blanc,
+   pour des libellés de 12px. */
 .identityText span,
 .selectWrap span,
 .soldes span {
-  color: #64748b;
+  color: #475569;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 1.3;
 }
 
 .selectWrap {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 
 .selectWrap select {
-  min-width: 200px;
-  padding: 6px 10px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  background: #fff;
-  color: #0f172a;
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.soldes {
-  display: flex;
-  gap: 24px;
-  flex-wrap: wrap;
-}
-
-.soldes div {
-  display: flex;
-  flex-direction: column;
-}
-
-.soldes strong {
-  color: #0f172a;
-  font-size: 18px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.liens {
-  display: flex;
-  gap: 16px;
-  margin-left: auto;
-}
-
-.liens a {
-  color: var(--tenant-primary, #3b82f6);
-  font-size: 13px;
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.liens a:hover {
-  text-decoration: underline;
-}
-
-/* Onglets Encaissements / Sorties */
-.tabs {
-  display: flex;
-  gap: 4px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid #e2e8f0;
-}
-
-.tab,
-.tabActive {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: -1px;
-  padding: 10px 16px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: none;
-  color: #64748b;
+  min-width: 220px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border-strong, #cbd5e1);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--color-surface, #fff);
+  color: var(--color-title, #0f172a);
   font-family: inherit;
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
 }
 
+.selectWrap select:hover {
+  border-color: #94a3b8;
+}
+
+/* Soldes séparés de l'identité par un filet vertical, pas par une ombre. */
+.soldes {
+  display: flex;
+  gap: 8px 32px;
+  flex-wrap: wrap;
+  padding-left: 24px;
+  border-left: 1px solid var(--color-border, #dbe3ee);
+}
+
+.soldes div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.soldes strong {
+  color: var(--color-title, #0f172a);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.session {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.liens {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* Journal : lien d'action discret, même gabarit que le bouton secondaire. */
+.liens a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border-strong, #cbd5e1);
+  border-radius: var(--radius-sm, 8px);
+  background: var(--color-surface, #fff);
+  color: #334155;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background var(--transition-fast, 150ms ease), border-color var(--transition-fast, 150ms ease);
+}
+
+.liens a:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+  color: var(--color-title, #0f172a);
+}
+
+/* Onglets : à gauche la liste, à droite les filtres de l'onglet ouvert
+   (Mouvements, par portail dans .tabsOutils). Le filet du bas est porté par
+   chaque partie et non par la nav : quand les filtres passent sous les
+   onglets, le soulignement de l'onglet ouvert reste posé sur le filet. */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  /* Pas d'écart entre la liste et les filtres : leurs filets se rejoignent
+     en une seule ligne ; l'écart est porté par le padding des filtres. */
+  gap: 0;
+  margin-bottom: 16px;
+}
+
+.tabList {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-end;
+  gap: 4px;
+  min-width: 0;
+  /* Filet en ombre intérieure et non en bordure : avec overflow-x, une
+     bordure rognerait le soulignement de l'onglet ouvert, qui doit la couvrir.
+     L'ombre du parent est peinte sous les enfants, le soulignement passe dessus. */
+  box-shadow: inset 0 -1px 0 var(--color-border, #dbe3ee);
+  /* Plus d'onglets que de place (tablette) : défilement horizontal plutôt
+     qu'un retour à la ligne qui détacherait l'onglet ouvert du filet. */
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabList::-webkit-scrollbar {
+  display: none;
+}
+
+.tabsOutils {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 0 6px 16px;
+  /* Prolonge le filet des onglets sous les filtres, à la même hauteur. */
+  box-shadow: inset 0 -1px 0 var(--color-border, #dbe3ee);
+}
+
+.tabsOutils:empty {
+  display: none;
+}
+
+.tab,
+.tabActive {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: #475569; /* 7.6:1 sur blanc */
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--transition-fast, 150ms ease), border-color var(--transition-fast, 150ms ease);
+}
+
 .tab:hover {
-  color: #0f172a;
+  border-bottom-color: var(--color-border-strong, #cbd5e1);
+  color: var(--color-title, #0f172a);
 }
 
 .tabActive {
-  border-bottom-color: var(--tenant-primary, #3b82f6);
-  color: var(--tenant-primary, #3b82f6);
+  border-bottom-color: var(--tenant-primary, #1d4ed8);
+  color: var(--tenant-primary, #1d4ed8);
+  font-weight: 600;
+}
+
+.tab:focus-visible,
+.tabActive:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Encaissements (bleu) et Sorties (rouge) : leur couleur, toujours visible.
+   La flèche dans une pastille teintée ; ouvert, l'onglet prend un fond léger
+   et le soulignement de sa couleur. Mêmes bleu et rouge qu'avant (#1d4ed8, #dc2626). */
+.tab[data-ton='entree'],
+.tabActive[data-ton='entree'] {
+  --ton: #1d4ed8;
+  --ton-clair: #eff6ff;
+  --ton-pastille: #dbeafe;
+}
+
+.tab[data-ton='sortie'],
+.tabActive[data-ton='sortie'] {
+  --ton: #dc2626;
+  --ton-clair: #fef2f2;
+  --ton-pastille: #fee2e2;
+}
+
+.tab[data-ton],
+.tabActive[data-ton] {
+  gap: 6px;
+  padding: 0 10px;
+  color: var(--ton);
+  font-weight: 600;
+  border-radius: 8px 8px 0 0;
+}
+
+.tab[data-ton]:hover {
+  border-bottom-color: color-mix(in srgb, var(--ton) 45%, #fff);
+  background: var(--ton-clair);
+  color: var(--ton);
+}
+
+.tabActive[data-ton] {
+  border-bottom: 3px solid var(--ton);
+  background: var(--ton-clair);
+  font-weight: 700;
+}
+
+/* Clôture en retard (caisse ouverte depuis plus de 72 h) : l'onglet clignote
+   en rouge, comme l'état « Caisse ouverte » de la carte. */
+.tabAlerte,
+.tabAlerte:hover {
+  border-radius: 8px 8px 0 0;
+  border-bottom-color: #dc2626;
+  color: #b91c1c;
+  font-weight: 700;
+  animation: clignoteOnglet 1.2s ease-in-out infinite;
+}
+
+@keyframes clignoteOnglet {
+  0%,
+  100% {
+    background: #fef2f2;
+  }
+  50% {
+    background: #fca5a5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabAlerte {
+    animation: none;
+    background: #fef2f2;
+  }
+}
+
+.tabPastille {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: var(--ton-pastille);
+  color: var(--ton);
+  transition: background-color var(--transition-fast, 150ms ease), color var(--transition-fast, 150ms ease);
+}
+
+.tabActive[data-ton] .tabPastille {
+  background: var(--ton);
+  color: #fff;
 }
 
 .empty,
@@ -225,19 +390,19 @@
   gap: 12px;
   margin-bottom: 16px;
   padding: 16px;
-  border-radius: 10px;
+  border-radius: var(--radius-sm, 8px);
   font-size: 14px;
 }
 
 .empty {
   flex-wrap: wrap;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--color-border-strong, #cbd5e1);
   background: #f8fafc;
   color: #475569;
 }
 
 .empty strong {
-  color: #0f172a;
+  color: var(--color-title, #0f172a);
 }
 
 .empty span {
@@ -245,44 +410,74 @@
 }
 
 .loading {
+  border: 1px solid var(--color-border, #dbe3ee);
   background: #f8fafc;
-  color: #64748b;
+  color: #475569;
 }
 
 .error {
+  border: 1px solid #fecaca;
   background: #fef2f2;
   color: #b91c1c;
 }
 
-@media (max-width: 720px) {
+/* Filtres repliés sous les onglets (data-empile, posé par la page quand ils
+   ne tiennent plus sur la même ligne : ~1280px avec la barre latérale pour la
+   caisse, plus large pour la banque qui a un onglet de plus). Ils prennent
+   toute la largeur, alignés à gauche sous le filet, sans filet propre. */
+.tabs[data-empile] {
+  row-gap: 8px;
+}
+
+.tabs[data-empile] .tabList {
+  flex-basis: 100%;
+}
+
+.tabs[data-empile] .tabsOutils {
+  flex-basis: 100%;
+  justify-content: flex-start;
+  padding: 0;
+  box-shadow: none;
+}
+
+/* Tablette : la carte se range en deux lignes (identité + Journal, puis
+   soldes + état). */
+@media (max-width: 1024px) {
+  .soldes {
+    padding-left: 0;
+    border-left: none;
+  }
+}
+
+@media (max-width: 768px) {
   .contextBar {
-    gap: 14px;
+    gap: 12px 16px;
+    padding: 12px;
   }
 
-  .liens {
-    margin-left: 0;
+  .secondaryBtn,
+  .primaryBtn,
+  .liens a,
+  .selectWrap select,
+  .tab,
+  .tabActive {
+    min-height: var(--touch-target-min, 44px);
+  }
+
+  .identity {
+    flex: 1 1 100%;
+  }
+
+  .selectWrap {
+    flex: 1 1 auto;
   }
 
   .selectWrap select {
     min-width: 0;
     width: 100%;
   }
-}
 
-/* Sens des onglets : Encaissements en bleu, Sorties en rouge, ouverts ou non,
-   comme dans les Mouvements. L'onglet ouvert se souligne de sa couleur. */
-.tabEntree {
-  color: #1d4ed8;
-}
-
-.tabSortie {
-  color: #dc2626;
-}
-
-.tabEntree.tabActive {
-  border-bottom-color: #1d4ed8;
-}
-
-.tabSortie.tabActive {
-  border-bottom-color: #dc2626;
+  .liens {
+    margin-left: 0;
+  }
 }

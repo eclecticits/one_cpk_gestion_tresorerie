@@ -1,6 +1,6 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowDownLeft, ArrowRightLeft, ArrowUpRight, FileQuestion, HandCoins, Landmark, ListOrdered, LockKeyhole, Plus, Wallet } from 'lucide-react'
+import { ArrowDownLeft, ArrowRightLeft, ArrowUpRight, BookOpen, FileQuestion, HandCoins, Landmark, ListOrdered, LockKeyhole, Plus, Wallet } from 'lucide-react'
 import { getTreasuryBalances } from '../api/treasury'
 import { toNumber } from '../utils/amount'
 import { lazyWithRetry } from '../utils/lazyWithRetry'
@@ -11,6 +11,8 @@ import { CONTEXTE_TOUS } from '../hooks/useContexteTresorerie'
 import { useNotification } from '../contexts/NotificationContext'
 import PageHeader from '../components/PageHeader'
 import CaisseSessionBanner from '../components/CaisseSessionBanner'
+import { SEUIL_ALERTE_HEURES, useCaisseNonCloturee } from '../hooks/useCaisseNonCloturee'
+import { ID_EMPLACEMENT_FILTRES_ONGLETS } from '../components/tresorerie/emplacementFiltres'
 import { finNumeroCompte, libelleCompteBancaire } from '../utils/compteBancaire'
 import TransfertModal from '../components/tresorerie/TransfertModal'
 import styles from './TresorerieWorkspace.module.css'
@@ -148,6 +150,8 @@ export default function TresorerieWorkspace() {
   const query = `?${new URLSearchParams({ canal: kind, ...(idCourant && !tous ? { [cleAncienne]: idCourant } : {}) }).toString()}`
 
   const caisse = kind === 'CAISSE' ? caisses.find((c) => String(c.id) === idCourant) : undefined
+  // Caisse ouverte depuis plus de 72 h sans clôture : l'onglet Clôture clignote en rouge.
+  const clotureEnRetard = useCaisseNonCloturee(caisse ? caisse.id : null)
   const compte = kind === 'BANQUE' ? comptes.find((c) => String(c.id) === idCourant) : undefined
   const deviseCompte = String(compte?.devise || 'USD').toUpperCase()
   const vide = data && ids.length === 0
@@ -160,6 +164,36 @@ export default function TresorerieWorkspace() {
 
   const choisir = (id: string) => navigate(chemin(id, onglet))
   const changerOnglet = (ong: Onglet) => navigate(chemin(idCourant, ong))
+
+  // Filtres de l'onglet sur la ligne des onglets quand ils y tiennent, dessous
+  // sinon. La largeur dépend du contenu (onglets permis, filtres de l'onglet),
+  // pas seulement de l'écran : on constate le retour à la ligne et on le
+  // signale à la feuille de style (data-empile), qui range alors les filtres
+  // pleine largeur sous le filet des onglets. Affichage seulement.
+  const navOngletsRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const nav = navOngletsRef.current
+    const liste = nav?.firstElementChild as HTMLElement | null | undefined
+    const outils = nav?.querySelector<HTMLElement>(`#${ID_EMPLACEMENT_FILTRES_ONGLETS}`)
+    if (!nav || !liste || !outils) return
+    const mesurer = () => {
+      // Mesure sans l'état empilé, puis le repose si les filtres passent dessous.
+      delete nav.dataset.empile
+      if (outils.childElementCount > 0 && outils.offsetTop > liste.offsetTop + 1) nav.dataset.empile = ''
+    }
+    mesurer()
+    const taille = new ResizeObserver(mesurer)
+    taille.observe(nav)
+    taille.observe(outils)
+    // Les filtres arrivent par portail, après ce premier passage.
+    const contenu = new MutationObserver(mesurer)
+    contenu.observe(outils, { childList: true, subtree: true })
+    return () => {
+      taille.disconnect()
+      contenu.disconnect()
+      delete nav.dataset.empile
+    }
+  }, [onglet, pret, onglets.length])
 
   // L'espace demandé n'est pas ouvert à ce rôle : l'autre, s'il l'est (la route
   // n'admet que les rôles qui ont l'un des deux).
@@ -174,29 +208,20 @@ export default function TresorerieWorkspace() {
         subtitle={kind === 'CAISSE'
           ? 'Encaissements et sorties de la caisse, avec son ouverture et sa clôture'
           : 'Encaissements et sorties du compte bancaire'}
-        actions={
+        // La bascule Caisse / Banque qui suivait ce bouton doublait les entrées
+        // « Caisse » et « Banque » de la barre latérale (et de la barre mobile),
+        // sous les mêmes permissions : elle est retirée, elles restent.
+        actions={peutTransferer && (kind === 'CAISSE' || voitLaBanque) ? (
           <div className={styles.headerActions}>
-            {peutTransferer && (kind === 'CAISSE' || voitLaBanque) && (
-              <button
-                type="button"
-                className={styles.secondaryBtn}
-                onClick={() => setTransfert(idCourant && !tous ? { source: { type: kind, id: Number(idCourant) } } : {})}
-              >
-                <ArrowRightLeft size={15} /> Transfert
-              </button>
-            )}
-            {accesCaisse && accesBanque && (
-              <div className={styles.switcher} aria-label="Espace de trésorerie">
-                <Link className={kind === 'CAISSE' ? styles.switchActive : styles.switch} to="/tresorerie/caisse">
-                  <Wallet size={15} /> Caisse
-                </Link>
-                <Link className={kind === 'BANQUE' ? styles.switchActive : styles.switch} to="/tresorerie/banque">
-                  <Landmark size={15} /> Banque
-                </Link>
-              </div>
-            )}
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={() => setTransfert(idCourant && !tous ? { source: { type: kind, id: Number(idCourant) } } : {})}
+            >
+              <ArrowRightLeft size={16} aria-hidden="true" /> Transfert
+            </button>
           </div>
-        }
+        ) : undefined}
       />
 
       {error && <div className={styles.error}>{error}</div>}
@@ -212,7 +237,7 @@ export default function TresorerieWorkspace() {
       {(caisse || compte || tous) && (
         <section className={styles.contextBar} aria-label={kind === 'CAISSE' ? 'Caisse' : 'Compte bancaire'}>
           <div className={styles.identity}>
-            <span className={styles.identityIcon}>{kind === 'CAISSE' ? <Wallet size={18} /> : <Landmark size={18} />}</span>
+            <span className={styles.identityIcon} aria-hidden="true">{kind === 'CAISSE' ? <Wallet size={18} /> : <Landmark size={18} />}</span>
             {ids.length > 1 ? (
               <label className={styles.selectWrap}>
                 <span>{kind === 'CAISSE' ? 'Caisse' : 'Compte'}</span>
@@ -261,80 +286,92 @@ export default function TresorerieWorkspace() {
             )}
           </div>
 
+          {/* L'état de la caisse vit dans sa carte : une bande de moins au-dessus des onglets. */}
+          {kind === 'CAISSE' && pret && !tous && (
+            <div className={styles.session}>
+              <CaisseSessionBanner key={idCourant} variante="compact" caisseId={Number(idCourant)} onChanged={() => void charger()} />
+            </div>
+          )}
+
           <div className={styles.liens}>
-            <Link to={`/rapports/journal${query}`}>Journal</Link>
-            {caisse && !onglets.includes('cloture') && hasPermission('cloture_caisse') && (
-              <Link to={`/cloture-caisse?caisse_id=${caisse.id}`}>Ouverture / clôture</Link>
-            )}
+            {/* Le lien « Ouverture / clôture » qui suivait ne s'affichait que sans
+                onglet Clôture, or une caisse précise avec la permission a toujours
+                cet onglet : l'onglet est l'unique accès à la clôture. */}
+            <Link to={`/rapports/journal${query}`}><BookOpen size={16} aria-hidden="true" /> Journal</Link>
           </div>
         </section>
       )}
 
-      {kind === 'CAISSE' && pret && !tous && <CaisseSessionBanner key={idCourant} caisseId={Number(idCourant)} onChanged={() => void charger()} />}
-
       {pret && onglets.length > 0 && (
         <>
-          <nav className={styles.tabs} aria-label="Opérations">
-            {onglets.includes('mouvements') && (
-              <button
-                type="button"
-                className={onglet === 'mouvements' ? styles.tabActive : styles.tab}
-                aria-current={onglet === 'mouvements' ? 'page' : undefined}
-                onClick={() => changerOnglet('mouvements')}
-              >
-                <ListOrdered size={15} /> Mouvements
-              </button>
-            )}
-            {onglets.includes('encaissements') && (
-              <button
-                type="button"
-                className={`${onglet === 'encaissements' ? styles.tabActive : styles.tab} ${styles.tabEntree}`}
-                aria-current={onglet === 'encaissements' ? 'page' : undefined}
-                onClick={() => changerOnglet('encaissements')}
-              >
-                <ArrowDownLeft size={15} /> Encaissements
-              </button>
-            )}
-            {onglets.includes('sorties') && (
-              <button
-                type="button"
-                className={`${onglet === 'sorties' ? styles.tabActive : styles.tab} ${styles.tabSortie}`}
-                aria-current={onglet === 'sorties' ? 'page' : undefined}
-                onClick={() => changerOnglet('sorties')}
-              >
-                <ArrowUpRight size={15} /> Sorties
-              </button>
-            )}
-            {onglets.includes('fonds-tiers') && (
-              <button
-                type="button"
-                className={onglet === 'fonds-tiers' ? styles.tabActive : styles.tab}
-                aria-current={onglet === 'fonds-tiers' ? 'page' : undefined}
-                onClick={() => changerOnglet('fonds-tiers')}
-              >
-                <HandCoins size={15} /> Fonds de tiers
-              </button>
-            )}
-            {onglets.includes('recettes-a-identifier') && (
-              <button
-                type="button"
-                className={onglet === 'recettes-a-identifier' ? styles.tabActive : styles.tab}
-                aria-current={onglet === 'recettes-a-identifier' ? 'page' : undefined}
-                onClick={() => changerOnglet('recettes-a-identifier')}
-              >
-                <FileQuestion size={15} /> Recettes à identifier
-              </button>
-            )}
-            {onglets.includes('cloture') && (
-              <button
-                type="button"
-                className={onglet === 'cloture' ? styles.tabActive : styles.tab}
-                aria-current={onglet === 'cloture' ? 'page' : undefined}
-                onClick={() => changerOnglet('cloture')}
-              >
-                <LockKeyhole size={15} /> Clôture
-              </button>
-            )}
+          <nav ref={navOngletsRef} className={styles.tabs} aria-label="Opérations">
+            <div className={styles.tabList}>
+              {onglets.includes('mouvements') && (
+                <button
+                  type="button"
+                  className={onglet === 'mouvements' ? styles.tabActive : styles.tab}
+                  aria-current={onglet === 'mouvements' ? 'page' : undefined}
+                  onClick={() => changerOnglet('mouvements')}
+                >
+                  <ListOrdered size={16} aria-hidden="true" /> Mouvements
+                </button>
+              )}
+              {onglets.includes('encaissements') && (
+                <button
+                  type="button"
+                  className={onglet === 'encaissements' ? styles.tabActive : styles.tab}
+                  data-ton="entree"
+                  aria-current={onglet === 'encaissements' ? 'page' : undefined}
+                  onClick={() => changerOnglet('encaissements')}
+                >
+                  <span className={styles.tabPastille} aria-hidden="true"><ArrowDownLeft size={14} strokeWidth={2.4} /></span> Encaissements
+                </button>
+              )}
+              {onglets.includes('sorties') && (
+                <button
+                  type="button"
+                  className={onglet === 'sorties' ? styles.tabActive : styles.tab}
+                  data-ton="sortie"
+                  aria-current={onglet === 'sorties' ? 'page' : undefined}
+                  onClick={() => changerOnglet('sorties')}
+                >
+                  <span className={styles.tabPastille} aria-hidden="true"><ArrowUpRight size={14} strokeWidth={2.4} /></span> Sorties
+                </button>
+              )}
+              {onglets.includes('fonds-tiers') && (
+                <button
+                  type="button"
+                  className={onglet === 'fonds-tiers' ? styles.tabActive : styles.tab}
+                  aria-current={onglet === 'fonds-tiers' ? 'page' : undefined}
+                  onClick={() => changerOnglet('fonds-tiers')}
+                >
+                  <HandCoins size={16} aria-hidden="true" /> Fonds de tiers
+                </button>
+              )}
+              {onglets.includes('recettes-a-identifier') && (
+                <button
+                  type="button"
+                  className={onglet === 'recettes-a-identifier' ? styles.tabActive : styles.tab}
+                  aria-current={onglet === 'recettes-a-identifier' ? 'page' : undefined}
+                  onClick={() => changerOnglet('recettes-a-identifier')}
+                >
+                  <FileQuestion size={16} aria-hidden="true" /> Recettes à identifier
+                </button>
+              )}
+              {onglets.includes('cloture') && (
+                <button
+                  type="button"
+                  className={`${onglet === 'cloture' ? styles.tabActive : styles.tab}${clotureEnRetard ? ` ${styles.tabAlerte}` : ''}`}
+                  aria-current={onglet === 'cloture' ? 'page' : undefined}
+                  title={clotureEnRetard ? `Caisse non clôturée depuis plus de ${SEUIL_ALERTE_HEURES} heures` : undefined}
+                  onClick={() => changerOnglet('cloture')}
+                >
+                  <LockKeyhole size={16} aria-hidden="true" /> Clôture
+                </button>
+              )}
+            </div>
+            {/* Les filtres de l'onglet Mouvements montent ici, sur la ligne des onglets. */}
+            {onglet === 'mouvements' && <div id={ID_EMPLACEMENT_FILTRES_ONGLETS} className={styles.tabsOutils} />}
           </nav>
 
           <Suspense fallback={<div className={styles.loading}>Chargement…</div>}>
@@ -348,8 +385,6 @@ export default function TresorerieWorkspace() {
                 compteId={compte ? compte.id : undefined}
                 deviseCompte={compte ? deviseCompte : undefined}
                 nomCompte={tous ? (kind === 'CAISSE' ? 'Toutes les caisses' : 'Tous les comptes') : caisse ? caisse.nom : libelleCompteBancaire(compte, { numero: false })}
-                lienEncaissements={onglets.includes('encaissements') ? chemin(idCourant, 'encaissements') : undefined}
-                lienSorties={onglets.includes('sorties') ? chemin(idCourant, 'sorties') : undefined}
               />
             )}
             {onglet === 'encaissements' && <Encaissements key={`enc-${kind}-${idCourant}`} embedded />}

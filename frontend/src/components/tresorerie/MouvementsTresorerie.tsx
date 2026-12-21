@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { createPortal } from 'react-dom'
 import { ArrowDownLeft, ArrowUpRight, FileDown, FileSpreadsheet, Search, X } from 'lucide-react'
+import { ID_EMPLACEMENT_FILTRES_ONGLETS } from './emplacementFiltres'
 import { format } from 'date-fns'
 import { apiRequest } from '../../lib/apiClient'
 import { useAuth } from '../../contexts/AuthContext'
@@ -71,12 +72,10 @@ type Props = {
   deviseCompte?: string
   nomCompte: string
   /** Listes des encaissements et des sorties de l'espace : on y crée aussi. */
-  lienEncaissements?: string
-  lienSorties?: string
 }
 
 export default function MouvementsTresorerie({
-  canal, caisseId, compteId, deviseCompte, nomCompte, lienEncaissements, lienSorties,
+  canal, caisseId, compteId, deviseCompte, nomCompte,
 }: Props) {
   const { user } = useAuth()
   // Les dates sont toujours modifiables ; un raccourci de période les remplit.
@@ -131,11 +130,11 @@ export default function MouvementsTresorerie({
   }, [charger])
   useEffect(() => { setPage(1) }, [sens, pointage, aValoirSeul, recherche, dateDebut, dateFin, devise])
 
-  const lignes = useMemo(() => {
+  // Tous les filtres sauf le sens : les cartes Entrées et Sorties, qui portent ce
+  // filtre, gardent ainsi leurs deux totaux quand l'une des deux est choisie.
+  const lignesHorsSens = useMemo(() => {
     const mots = sansAccents(recherche).split(/\s+/).filter(Boolean)
     return (donnees?.lignes || []).filter((ligne) => {
-      if (sens === 'entrees' && !(toNumber(ligne.entree) > 0)) return false
-      if (sens === 'sorties' && !(toNumber(ligne.sortie) > 0)) return false
       if (pointage === 'pointes' && !ligne.is_reconciled) return false
       if (pointage === 'non_pointes' && ligne.is_reconciled) return false
       if (aValoirSeul && !ligne.a_valoir && !ligne.retour_a_valoir) return false
@@ -147,9 +146,19 @@ export default function MouvementsTresorerie({
       }
       return true
     })
-  }, [aValoirSeul, donnees, pointage, recherche, sens])
+  }, [aValoirSeul, donnees, pointage, recherche])
 
-  const filtre = sens !== 'tous' || pointage !== 'tous' || aValoirSeul || recherche.trim() !== ''
+  const lignes = useMemo(() => lignesHorsSens.filter((ligne) => {
+    if (sens === 'entrees') return toNumber(ligne.entree) > 0
+    if (sens === 'sorties') return toNumber(ligne.sortie) > 0
+    return true
+  }), [lignesHorsSens, sens])
+
+  const filtreHorsSens = pointage !== 'tous' || aValoirSeul || recherche.trim() !== ''
+  const filtre = sens !== 'tous' || filtreHorsSens
+  const carteEntrees = lignesHorsSens.reduce((t, l) => t + toNumber(l.entree), 0)
+  const carteSorties = lignesHorsSens.reduce((t, l) => t + toNumber(l.sortie), 0)
+  // Les exports, eux, suivent tous les filtres, sens compris (inchangé).
   const totalEntrees = lignes.reduce((t, l) => t + toNumber(l.entree), 0)
   const totalSorties = lignes.reduce((t, l) => t + toNumber(l.sortie), 0)
   const nbPages = Math.max(1, Math.ceil(lignes.length / TAILLE_PAGE))
@@ -250,12 +259,24 @@ export default function MouvementsTresorerie({
     setRecherche('')
   }
 
+  // L'espace de trésorerie réserve une place à droite de ses onglets ; ailleurs, les
+  // filtres restent dans le panneau.
+  const [emplacementFiltres, setEmplacementFiltres] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    setEmplacementFiltres(document.getElementById(ID_EMPLACEMENT_FILTRES_ONGLETS))
+  }, [])
+  const boutonEffacer = filtre ? (
+    <button type="button" className={styles.effacer} onClick={effacer}><X size={13} aria-hidden="true" /> Effacer les filtres</button>
+  ) : null
+  const placerFiltres = (contenu: JSX.Element) =>
+    emplacementFiltres ? createPortal(contenu, emplacementFiltres) : <div className={styles.barre}>{contenu}</div>
+
   const ligneTon = (l: ReportJournalLine) =>
     l.a_valoir ? styles.ligneAValoir : l.retour_a_valoir ? styles.ligneRetour : undefined
 
   return (
     <section className={styles.panneau} aria-label="Mouvements">
-      {/* Étage 1 — à gauche la période, à droite la saisie : entrée en bleu, sortie en rouge. */}
+      {/* Étage 1 — à gauche la période (dates et raccourcis), à droite les exports. */}
       <div className={styles.barre}>
         <div className={styles.gauche}>
           <div className={styles.dates}>
@@ -268,6 +289,7 @@ export default function MouvementsTresorerie({
                 key={p.valeur}
                 type="button"
                 className={periodeCourante === p.valeur ? styles.puceActive : styles.puce}
+                aria-pressed={periodeCourante === p.valeur}
                 onClick={() => choisirPeriode(p.valeur)}
               >
                 {p.libelle}
@@ -275,68 +297,11 @@ export default function MouvementsTresorerie({
             ))}
           </div>
         </div>
-        {(lienEncaissements || lienSorties) && (
-          <div className={styles.droite}>
-            {lienEncaissements && (
-              <Link to={lienEncaissements} className={styles.boutonEntree}>
-                <ArrowDownLeft size={16} /> Encaissements
-              </Link>
-            )}
-            {lienSorties && (
-              <Link to={lienSorties} className={styles.boutonSortie}>
-                <ArrowUpRight size={16} /> Sorties
-              </Link>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Étage 2 — à gauche les filtres, à droite les exports (ils suivent les filtres). */}
-      <div className={styles.barre}>
-        <div className={styles.gauche}>
-          {!deviseCompte && (
-            <div className={styles.segment} role="group" aria-label="Devise">
-              {(['USD', 'CDF'] as const).map((d) => (
-                <button key={d} type="button" className={deviseCaisse === d ? styles.segmentActif : styles.segmentBouton} onClick={() => setDeviseCaisse(d)}>
-                  {d}
-                </button>
-              ))}
-            </div>
-          )}
-          <div className={styles.segment} role="group" aria-label="Sens">
-            <button type="button" className={sens === 'tous' ? styles.segmentActif : styles.segmentBouton} onClick={() => setSens('tous')}>Tous</button>
-            <button type="button" className={sens === 'entrees' ? styles.segmentEntree : styles.segmentEntreeRepos} onClick={() => setSens('entrees')}>
-              <ArrowDownLeft size={13} /> Entrées
-            </button>
-            <button type="button" className={sens === 'sorties' ? styles.segmentSortie : styles.segmentSortieRepos} onClick={() => setSens('sorties')}>
-              <ArrowUpRight size={13} /> Sorties
-            </button>
-          </div>
-          {canal === 'BANQUE' && (
-            <select className={styles.select} value={pointage} onChange={(e) => setPointage(e.target.value as Pointage)} aria-label="Pointage">
-              <option value="tous">Pointées ou non</option>
-              <option value="pointes">Pointées</option>
-              <option value="non_pointes">Non pointées</option>
-            </select>
-          )}
-          <label className={styles.case}>
-            <input type="checkbox" checked={aValoirSeul} onChange={(e) => setAValoirSeul(e.target.checked)} /> À valoir
-          </label>
-          <div className={styles.recherche}>
-            <Search size={14} aria-hidden="true" />
-            <input
-              type="search"
-              value={recherche}
-              onChange={(e) => setRecherche(e.target.value)}
-              placeholder="Libellé, tiers, référence…"
-              aria-label="Rechercher un mouvement"
-            />
-          </div>
-          {filtre && (
-            <button type="button" className={styles.effacer} onClick={effacer}><X size={13} /> Effacer les filtres</button>
-          )}
-        </div>
+        {/* Les exports suivent la période et les filtres. Les listes Encaissements et
+            Sorties s'ouvrent par leurs onglets, juste au-dessus : pas de doublon ici. */}
         <div className={styles.droite}>
+          {/* Sans synthèse à afficher, « Effacer » se replie ici. */}
+          {emplacementFiltres && !donnees && boutonEffacer}
           <button type="button" className={styles.boutonSecondaire} onClick={() => void exporterExcel()} disabled={!donnees || export_ !== ''}>
             <FileSpreadsheet size={14} /> {export_ === 'xlsx' ? 'Export…' : 'Excel'}
           </button>
@@ -346,36 +311,106 @@ export default function MouvementsTresorerie({
         </div>
       </div>
 
+      {/* Étage 2 — les filtres. Dans l'espace de trésorerie, ils montent sur la ligne
+          des onglets, à droite de « Mouvements » (emplacement prévu par l'espace).
+          Le sens (entrées / sorties) n'y figure plus : il se choisit sur les cartes
+          de synthèse, plus bas, pour ne pas répéter les mêmes mots trois fois. */}
+      {placerFiltres(
+        <div className={emplacementFiltres ? styles.filtresOnglets : styles.gauche}>
+          {!deviseCompte && (
+            <div className={styles.segment} role="group" aria-label="Devise">
+              {(['USD', 'CDF'] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  className={deviseCaisse === d ? styles.segmentActif : styles.segmentBouton}
+                  aria-pressed={deviseCaisse === d}
+                  onClick={() => setDeviseCaisse(d)}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+          )}
+          {canal === 'BANQUE' && (
+            <select className={styles.select} value={pointage} onChange={(e) => setPointage(e.target.value as Pointage)} aria-label="Pointage">
+              <option value="tous">Pointées ou non</option>
+              <option value="pointes">Pointées</option>
+              <option value="non_pointes">Non pointées</option>
+            </select>
+          )}
+          {/* Bouton à bascule, à la hauteur des segments voisins (et non une case brute). */}
+          <button
+            type="button"
+            className={aValoirSeul ? styles.basculeActive : styles.bascule}
+            aria-pressed={aValoirSeul}
+            onClick={() => setAValoirSeul((v) => !v)}
+          >
+            À valoir
+          </button>
+          <div className={styles.recherche}>
+            <Search size={15} aria-hidden="true" className={styles.rechercheIcone} />
+            <input
+              type="search"
+              value={recherche}
+              onChange={(e) => setRecherche(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') setRecherche('') }}
+              placeholder="Libellé, tiers, référence…"
+              aria-label="Rechercher un mouvement"
+            />
+            {recherche && (
+              <button type="button" className={styles.rechercheVider} onClick={() => setRecherche('')} aria-label="Vider la recherche" title="Vider la recherche">
+                <X size={14} />
+              </button>
+            )}
+          </div>
+          {!emplacementFiltres && boutonEffacer}
+        </div>,
+      )}
+
       {!periodeValide && <div className={styles.erreur}>La date de début doit précéder la date de fin.</div>}
       {erreur && <div className={styles.erreur}>{erreur}</div>}
 
       {donnees && (
         <div className={styles.cartes}>
           <div className={styles.carte}><span>Solde au {jourFr(dateDebut)}</span><strong>{montant(donnees.solde_initial)}</strong></div>
-          {/* Un clic sur la carte n'affiche que ses mouvements ; un second clic les remet tous. */}
+          {/* Ces deux cartes portent le filtre de sens : un clic n'affiche que leurs
+              mouvements, un second clic les remet tous. Leurs montants ignorent le
+              sens choisi, pour que l'autre carte ne tombe pas à zéro. */}
           <button
             type="button"
-            className={`${styles.carte} ${styles.carteEntree} ${sens === 'entrees' ? styles.carteChoisie : ''}`}
+            className={`${styles.carte} ${styles.carteFiltre} ${styles.carteEntree} ${sens === 'entrees' ? styles.carteChoisie : ''}`}
             onClick={() => setSens(sens === 'entrees' ? 'tous' : 'entrees')}
             aria-pressed={sens === 'entrees'}
             title={sens === 'entrees' ? 'Afficher tous les mouvements' : 'Afficher les entrées seulement'}
           >
-            <span><ArrowDownLeft size={13} /> Entrées{filtre ? ' (sélection)' : ''}</span><strong>{montant(totalEntrees)}</strong>
+            <span><ArrowDownLeft size={13} aria-hidden="true" /> Entrées{filtreHorsSens ? ' (sélection)' : ''}</span>
+            <strong>{montant(carteEntrees)}</strong>
+            {sens === 'entrees' && <X size={14} aria-hidden="true" className={styles.carteRetirer} />}
           </button>
           <button
             type="button"
-            className={`${styles.carte} ${styles.carteSortie} ${sens === 'sorties' ? styles.carteChoisie : ''}`}
+            className={`${styles.carte} ${styles.carteFiltre} ${styles.carteSortie} ${sens === 'sorties' ? styles.carteChoisie : ''}`}
             onClick={() => setSens(sens === 'sorties' ? 'tous' : 'sorties')}
             aria-pressed={sens === 'sorties'}
             title={sens === 'sorties' ? 'Afficher tous les mouvements' : 'Afficher les sorties seulement'}
           >
-            <span><ArrowUpRight size={13} /> Sorties{filtre ? ' (sélection)' : ''}</span><strong>{montant(totalSorties)}</strong>
+            <span><ArrowUpRight size={13} aria-hidden="true" /> Sorties{filtreHorsSens ? ' (sélection)' : ''}</span>
+            <strong>{montant(carteSorties)}</strong>
+            {sens === 'sorties' && <X size={14} aria-hidden="true" className={styles.carteRetirer} />}
           </button>
           <div className={styles.carte}>
             <span>Solde au {jourFr(dateFin)}</span>
             <strong className={toNumber(donnees.solde_final) < 0 ? styles.negatif : undefined}>{montant(donnees.solde_final)}</strong>
           </div>
-          <div className={styles.carte}><span>Mouvements</span><strong>{lignes.length}</strong></div>
+          {/* « Effacer les filtres » loge dans cette case quand les filtres sont montés
+              sur la ligne des onglets : son apparition ne décale ni la barre des
+              onglets ni la rangée période (les cartes ne bougent pas sous le clic). */}
+          <div className={`${styles.carte} ${styles.carteMouvements}`}>
+            <span>Mouvements</span>
+            <strong>{lignes.length}</strong>
+            {emplacementFiltres && boutonEffacer}
+          </div>
         </div>
       )}
 
