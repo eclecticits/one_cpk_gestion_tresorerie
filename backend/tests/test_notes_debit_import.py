@@ -1655,3 +1655,74 @@ async def test_le_tableau_lit_la_cotisation_dans_la_situation_des_notes(db_sessi
     assert _cotisation_effective(experts["ec"].numero_ordre, False, cotisations) is True
     assert _cotisation_effective(experts["sal"].numero_ordre, True, cotisations) is False
     assert _cotisation_effective(experts["sec"].numero_ordre, True, cotisations) is True
+
+
+@pytest.mark.asyncio
+async def test_creer_la_fiche_d_un_membre_du_tableau_en_evitant_le_doublon(db_session):
+    from fastapi import HTTPException
+
+    from app.api.v1.endpoints.experts import create_expert
+    from app.api.v1.endpoints.notes_debit import fiche_proposee_membre, situation_membres
+    from app.schemas.expert import ExpertComptableCreate
+
+    db = db_session
+    org, user, _, _, _ = await _contexte(db)
+    imp = TableauImport(
+        organisation_id=org.id, user_id=user.id, exercice="2026", date_situation=date(2026, 9, 1),
+        source_type="tableau", file_name="base.xlsx", status="completed",
+    )
+    ancienne = ExpertComptable(
+        numero_ordre="EC/98.00357", nom_denomination="MUSULUBYLA KIONI Christian", type_ec="EC", active=False,
+    )
+    # La société du membre, même téléphone : ce n'est pas un doublon.
+    societe = ExpertComptable(
+        numero_ordre="SEC/98.00001", nom_denomination="KIONI SARL", type_ec="SEC", telephone="+243970796421", active=True,
+    )
+    db.add_all([imp, ancienne, societe])
+    await db.flush()
+    db.add_all(
+        TableauDossier(
+            organisation_id=org.id, import_id=imp.id, exercice="2026", numero_ordre=numero, nom=nom,
+            categorie="EC Cabinet", cabinet="CABINET XYZ", sexe="Masculin", email=email, telephone="0970796421",
+        )
+        for numero, nom, email in (
+            ("EC/97.00367", "Christian MUSULUBILA KIONI", "c@ex.com"), ("EC/97.00466", "PAYPAY MULINDU Pascal", None),
+        )
+    )
+    await db.flush()
+
+    async def proposer(numero):
+        return await fiche_proposee_membre(numero_ordre=numero, annee=2026, tenant_id=org.id, user=user, db=db)
+
+    async def situation():
+        return await situation_membres(
+            annee=2026, q="EC/97", type_client=None, statut="toutes", attestation=None,
+            limit=25, offset=0, tenant_id=org.id, user=user, db=db,
+        )
+
+    # Le référentiel est national : un conseil provincial voit le message, pas le bouton.
+    assert (await situation())["peut_creer_fiche"] is False
+    with pytest.raises(HTTPException) as refus:
+        await proposer("EC/97.00367")
+    assert refus.value.status_code == 403
+
+    user.role = "super_admin"
+    vue = await situation()
+    assert vue["peut_creer_fiche"] is True and all("source" not in i for i in vue["items"])
+    proposition = await proposer("EC/97.00367")
+    fiche = proposition["fiche"]
+    assert (fiche["categorie"], fiche["cabinet_attache"], fiche["sexe"]) == ("En Cabinet", "CABINET XYZ", "M")
+    # L'ordre des mots et une faute de frappe ne cachent pas la fiche existante, même inactive.
+    assert [(r["numero_ordre"], r["active"]) for r in proposition["ressemblances"]] == [("EC/98.00357", False)]
+    assert (await proposer("EC/97.00466"))["ressemblances"] == []
+
+    saisie = ExpertComptableCreate(numero_ordre="EC/97.00466", nom_denomination="PAYPAY MULINDU Pascal")
+    creee = await create_expert(saisie, user=user, db=db)
+    assert next(i for i in (await situation())["items"] if "PAYPAY" in i["expert"]["nom"])["expert"]["id"] == creee["id"]
+    # Le même numéro écrit autrement ne crée pas une seconde fiche.
+    with pytest.raises(HTTPException) as doublon:
+        await create_expert(saisie.model_copy(update={"numero_ordre": "ec 97-00466"}), user=user, db=db)
+    assert doublon.value.status_code == 409
+    with pytest.raises(HTTPException) as absent:
+        await proposer("EC/97.00466")
+    assert absent.value.status_code == 404

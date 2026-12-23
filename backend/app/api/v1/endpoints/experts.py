@@ -763,6 +763,15 @@ async def create_expert(
     existing = res.scalar_one_or_none()
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="numero_ordre déjà existant")
+    # « EC/16.00174 » et « ec 16-00174 » désignent le même membre : pas deux fiches.
+    from app.services.notes_debit_import import cle_numero_ordre
+
+    cle = cle_numero_ordre(numero_ordre)
+    for autre in (await db.execute(select(ExpertComptable.numero_ordre))).scalars():
+        if cle and cle_numero_ordre(autre) == cle:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=f"numero_ordre déjà existant, écrit « {autre} »",
+            )
 
     saisie = _clean_saisie(payload.model_dump())
     expert = ExpertComptable(

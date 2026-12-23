@@ -1,4 +1,5 @@
 import { apiRequest } from '../lib/apiClient'
+import type { ExpertFormValues } from '../utils/ficheExpert'
 
 /** Importer des notes de débit : émettre des créances en nombre. */
 export const PERMISSION_IMPORT_NOTES_DEBIT = 'treso.experts_comptables.import_notes_debit'
@@ -121,6 +122,8 @@ export interface SituationNotesDebit {
   rattachements?: Partial<Record<ColonneSituation, Array<{ categorie_membre: string; code: string; libelle: string | null }>>>
   /** Année de l'exercice budgétaire en cours : le N par défaut. */
   exercice_courant: number
+  /** Droit d'ajouter une fiche au référentiel national. */
+  peut_creer_fiche?: boolean
   items: SituationMembre[]
   total: number
   totaux: Omit<
@@ -142,6 +145,22 @@ export const situationNotesDebit = (params: {
     params: Object.fromEntries(
       Object.entries(params).filter(([, v]) => v !== undefined && v !== '' && v !== null),
     ),
+  })
+
+/** Une fiche du référentiel qui pourrait être celle du même membre. */
+export interface FicheRessemblante {
+  id: string
+  numero_ordre: string
+  nom: string
+  statut_professionnel: string | null
+  active: boolean
+  raisons: string[]
+}
+
+/** Membre du Tableau sans fiche : celle à créer, pré-remplie, et celles qui lui ressemblent. */
+export const ficheProposee = (numeroOrdre: string, annee?: number) =>
+  apiRequest<{ fiche: Partial<ExpertFormValues>; ressemblances: FicheRessemblante[] }>('GET', '/notes-debit/fiche-proposee', {
+    params: { numero_ordre: numeroOrdre, ...(annee ? { annee } : {}) },
   })
 
 /** Attester (ou retirer) « en ordre de cotisation » pour l'exercice, un membre ou plusieurs. */

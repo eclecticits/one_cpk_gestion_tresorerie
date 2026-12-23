@@ -708,7 +708,7 @@ async def situation_membres(
             continue
         resultat.append(
             {
-                **{k: v for k, v in groupe.items() if k != "restes"},
+                **{k: v for k, v in groupe.items() if k not in ("restes", "source")},
                 "statut": etat,
                 "attestation": (
                     {
@@ -758,7 +758,38 @@ async def situation_membres(
         "total": len(resultat),
         "totaux": totaux,
         "rattachements": await poste_par_colonne(db, tenant_id),
+        "peut_creer_fiche": await _peut_creer_fiche(user, db),
     }
+
+
+async def _peut_creer_fiche(user: User, db: AsyncSession) -> bool:
+    """Le référentiel est national : même droit que l'ajout depuis la page des experts."""
+    from app.api.v1.endpoints.experts import require_expert_admin
+
+    try:
+        await require_expert_admin(user=user, db=db)
+    except HTTPException:
+        return False
+    return True
+
+
+@router.get("/fiche-proposee")
+async def fiche_proposee_membre(
+    numero_ordre: str = Query(min_length=1, max_length=50),
+    annee: int | None = Query(default=None, ge=2000, le=2100),
+    tenant_id: int = Depends(get_current_tenant_id),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Membre du Tableau sans fiche au référentiel : la fiche à créer, et celles qui lui ressemblent."""
+    from app.services.fiches_referentiel import fiche_proposee
+
+    if not await _peut_creer_fiche(user, db):
+        raise HTTPException(status_code=403, detail="Action réservée au Conseil National (CN).")
+    proposition = await fiche_proposee(db, tenant_id, annee or await _exercice_de_travail(db, tenant_id), numero_ordre)
+    if proposition is None:
+        raise HTTPException(status_code=404, detail="Ce membre a déjà une fiche, ou n'est plus au Tableau.")
+    return proposition
 
 
 class AttestationsIn(BaseModel):

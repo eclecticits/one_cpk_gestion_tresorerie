@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { format } from 'date-fns'
-import { BadgeCheck, Ban, Banknote, Columns3, FileSpreadsheet, FileText, History, LayoutDashboard, List, Printer, Search, Settings2, Upload, UsersRound, X } from 'lucide-react'
+import { BadgeCheck, Ban, Banknote, Columns3, FileSpreadsheet, FileText, History, LayoutDashboard, List, Printer, Search, Settings2, Upload, UserPlus, UsersRound, X } from 'lucide-react'
 import {
   attesterCotisations,
   documentsNotesDebit,
@@ -21,6 +21,7 @@ import {
   type StatutSituationMembre,
   type StatutNotes,
 } from '../api/notesDebit'
+import CreerFicheMembreModal from '../components/CreerFicheMembreModal'
 import NoteDebitFiche from '../components/NoteDebitFiche'
 import NotesDebitImport from '../components/NotesDebitImport'
 import NotesDebitTableauDeBord, { type FiltreListe } from '../components/NotesDebitTableauDeBord'
@@ -242,6 +243,8 @@ function SituationMembres({ onVoirNotes }: { onVoirNotes: (numeroOrdre: string) 
   const peutAttester = hasPermission(PERMISSION_ATTESTER_COTISATION)
   const [selection, setSelection] = useState<Set<string>>(new Set())
   const [attestationEnCours, setAttestationEnCours] = useState(false)
+  // N° d'ordre du membre du Tableau dont on crée la fiche au référentiel.
+  const [ficheACreer, setFicheACreer] = useState<string | null>(null)
   const [rechargement, setRechargement] = useState(0)
   useEffect(() => setSelection(new Set()), [annee, rechercheStable, typeClient, statut, attestation, page])
   const [donnees, setDonnees] = useState<SituationNotesDebit | null>(null)
@@ -650,6 +653,14 @@ function SituationMembres({ onVoirNotes }: { onVoirNotes: (numeroOrdre: string) 
                             En ordre — attesté compta
                           </span>
                         )}
+                        {!membreId && (
+                          <span
+                            className={`${styles.badge} ${styles.badgeWarn} ${styles.badgeAttestation}`}
+                            title={`Ce membre est au Tableau, mais pas au référentiel des experts : on ne peut ni l'attester ni lui émettre une note.${donnees.peut_creer_fiche ? '' : ' Sa fiche se crée au Conseil National.'}`}
+                          >
+                            Pas de fiche au référentiel
+                          </span>
+                        )}
                       </td>
                       <td className={styles.actionsCellule}>
                         {peutAttester && membreId && (
@@ -667,6 +678,11 @@ function SituationMembres({ onVoirNotes }: { onVoirNotes: (numeroOrdre: string) 
                             {ligne.attestation ? 'Retirer l’attestation' : 'En ordre (compta)'}
                           </button>
                         )}{' '}
+                        {!membreId && donnees.peut_creer_fiche && (
+                          <button type="button" className={styles.btnLigne} onClick={() => setFicheACreer(ligne.expert.numero_ordre)}>
+                            <UserPlus size={13} aria-hidden /> Créer la fiche
+                          </button>
+                        )}
                         {ligne.nb_notes > 0 && (
                           <button type="button" className={styles.btnLigne} onClick={() => onVoirNotes(ligne.expert.numero_ordre)}>
                             Voir les notes
@@ -688,6 +704,18 @@ function SituationMembres({ onVoirNotes }: { onVoirNotes: (numeroOrdre: string) 
           </nav>
         )}
       </section>
+      {ficheACreer && (
+        <CreerFicheMembreModal
+          numeroOrdre={ficheACreer}
+          annee={n ?? undefined}
+          onClose={() => setFicheACreer(null)}
+          onCreee={(nom) => {
+            setFicheACreer(null)
+            notifySuccess('Fiche créée', `${nom} est au référentiel : on peut l'attester et lui émettre une note.`)
+            setRechargement((v) => v + 1)
+          }}
+        />
+      )}
     </div>
   )
 }

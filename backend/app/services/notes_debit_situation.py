@@ -252,16 +252,17 @@ async def membres_tableau_sans_note(db: AsyncSession, organisation_id: int, anne
     if not exercice:
         return []
     a_completer, _ = await list_membres_a_completer(db, [organisation_id], exercice)
-    # (n° d'ordre, nom, catégorie, personne morale)
-    inscrits: list[tuple[str | None, str, str | None, bool]] = [
+    # (n° d'ordre, nom, catégorie, personne morale, ligne du Tableau)
+    inscrits: list[tuple[str | None, str, str | None, bool, Any]] = [
         (
             d.numero_ordre,
             " ".join(p for p in (d.nom, d.prenom) if p and p.strip()),
             d.categorie,
             d.categorie in CATEGORIES_MORALES,
+            d,
         )
         for d in await list_base_tableau(db, [organisation_id], exercice)
-    ] + [(m.numero_ordre, m.nom, m.categorie, m.genre == "PM" or m.categorie in CATEGORIES_MORALES) for m in a_completer]
+    ] + [(m.numero_ordre, m.nom, m.categorie, m.genre == "PM" or m.categorie in CATEGORIES_MORALES, m) for m in a_completer]
     if not inscrits:
         return []
 
@@ -294,7 +295,7 @@ async def membres_tableau_sans_note(db: AsyncSession, organisation_id: int, anne
     zero = Decimal("0.00")
     membres: list[dict[str, Any]] = []
     vus: set[str] = set()
-    for numero, nom, categorie, personne_morale in inscrits:
+    for numero, nom, categorie, personne_morale, source in inscrits:
         cle = cle_numero_ordre(numero)
         if not cle or cle in vus:
             continue
@@ -318,6 +319,8 @@ async def membres_tableau_sans_note(db: AsyncSession, organisation_id: int, anne
                 ),
                 "nb_notes": 0,
                 "autres_details": [],
+                # Ce que le Tableau sait du membre : pour pré-remplir sa fiche s'il n'en a pas.
+                "source": source,
             }
         )
     return membres
