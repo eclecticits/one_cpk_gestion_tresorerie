@@ -66,7 +66,7 @@ from app.utils.hierarchie_fonctions import RANG_ASSISTANT, rang_fonction
 
 from . import verdict as verdict_engine
 from .audit import record_tableau_audit
-from .bilan_forco import CLE_MODE, MODE_HISTORIQUE, MODE_RETENUES
+from .bilan_forco import CLE_MODE, MODE_HISTORIQUE, MODE_RETENUES, nombre as heures_lues
 from .models import TableauDossier, TableauImport, TableauReleve, TableauReleveLot
 from .service import _norm_numero_ordre, get_base_tableau, reglages_conseil
 from .sorties import est_morale
@@ -253,6 +253,19 @@ def _qualite_total(detail: dict[str, Any] | None) -> str:
     return "validées"
 
 
+#: Quand une année compte moins d'heures retenues que validées.
+def _note_retenues(par_an: float | None, total_min: float | None) -> str | None:
+    """Sur quelles heures se vérifie chaque minimum ; seulement ceux qui sont réglés."""
+    if par_an and total_min:
+        return (
+            "Le minimum de chaque année se vérifie sur les heures validées ; "
+            "le total exigé, sur les heures retenues."
+        )
+    if par_an:
+        return "Le minimum de chaque année se vérifie sur les heures validées."
+    return "Le total exigé se vérifie sur les heures retenues." if total_min else None
+
+
 def detail_formation(
     membre: dict[str, Any], reglages: verdict_engine.TableauReglages, exercice_annee: int | None,
 ) -> dict[str, Any] | None:
@@ -270,7 +283,18 @@ def detail_formation(
     if not palier or not palier["colonnes"]:
         return None
     colonnes = verdict_engine.COLONNES_BILAN_FORCO
-    par_an = palier.get("par_an_min")
+    # Un minimum vide ou nul n'exige rien : il ne s'affiche pas.
+    par_an = palier.get("par_an_min") or None
+    # Mode 2 : Σ totalise les heures retenues, c'est à elles qu'il se compare.
+    mode = MODE_RETENUES if bilan.get(CLE_MODE) == MODE_RETENUES else MODE_HISTORIQUE
+
+    def autres_heures(colonne: str) -> dict[str, float | None]:
+        """Déclarées et retenues de la même année ; None : le fichier ne les donne pas."""
+        return {
+            "declarees": heures_lues(bilan.get(f"Hd{colonne[-1]}")),
+            "retenues": heures_lues(bilan.get(f"Hr{colonne[-1]}")) if mode == MODE_RETENUES else None,
+        }
+
     annees = []
     for colonne in palier["colonnes"]:
         heures = verdict_engine._heures_colonne(bilan.get(colonne))
@@ -280,9 +304,8 @@ def detail_formation(
             "heures": heures,
             "minimum": float(par_an) if par_an is not None else None,
             "conforme": heures >= par_an if par_an is not None else None,
+            **autres_heures(colonne),
         })
-    # Mode 2 : Σ totalise les heures retenues, c'est à elles qu'il se compare.
-    mode = MODE_RETENUES if bilan.get(CLE_MODE) == MODE_RETENUES else MODE_HISTORIQUE
     sommees = ("Hr1", "Hr2", "Hr3") if mode == MODE_RETENUES else colonnes
     somme = sum(verdict_engine._heures_colonne(bilan.get(colonne)) for colonne in sommees)
     # Les années du bilan que le palier ne juge pas (nouveau membre, retour) : leurs
@@ -294,7 +317,7 @@ def detail_formation(
         heures = verdict_engine._heures_colonne(bilan.get(colonne))
         recul = len(colonnes) - 1 - colonnes.index(colonne)
         if heures > 0:
-            ecartees.append({"annee": str(exercice_annee - recul) if exercice_annee else colonne, "heures": heures})
+            ecartees.append({"annee": str(exercice_annee - recul) if exercice_annee else colonne, "heures": heures, **autres_heures(colonne)})
     retour = reglages.annee_retour(membre.get("numero_ordre"), exercice_annee)
     inscription = verdict_engine.annee_ordre(membre.get("numero_ordre"))
     origine = f"de retour en {retour}" if retour is not None else (f"inscrit en {inscription}" if inscription else None)
@@ -302,10 +325,19 @@ def detail_formation(
     # Le total jugé, comme la règle : Σ dès que le palier juge plusieurs années ;
     # une seule année, ses heures à elle, et non le Σ des trois.
     total = verdict_engine._heures_formation({**membre, "heures_forco": nhv}, palier)
-    total_min = reglages.total_palier(palier, membre.get("categorie"))
+    total_min = reglages.total_palier(palier, membre.get("categorie")) or None
+    plusieurs = len(annees) > 1
+    declarees = [a["declarees"] for a in annees if a["declarees"] is not None]
+    reduites = any(a["retenues"] is not None and a["retenues"] < a["heures"] for a in annees)
     return {
         "annees": annees,
         "total": total,
+        "total_declarees": sum(declarees) if declarees else None,
+        # Le total jugé est celui des retenues en mode 2, celui des validées sinon.
+        "total_validees": sum(a["heures"] for a in annees) if plusieurs and mode == MODE_RETENUES else total,
+        "total_retenues": None if mode != MODE_RETENUES else (total if plusieurs else annees[0]["retenues"]),
+        # Des heures validées ne sont pas toutes retenues : dire laquelle des deux compte, et où.
+        "note_retenues": _note_retenues(par_an, total_min) if plusieurs and reduites else None,
         "total_min": total_min,
         "total_conforme": total >= total_min if total is not None and total_min is not None else None,
         "somme_colonnes": somme,
@@ -341,15 +373,38 @@ def _note_annees_ecartees(
     )
 
 
-def texte_detail_formation(detail: dict[str, Any]) -> str:
-    """« 2024 : 30 h · 2025 : 10 h (moins de 20 h) · 2026 : 50 h » : le détail sur
-    une ligne, l'année sous le minimum annuel signalée comme telle."""
-    def annee(a: dict[str, Any]) -> str:
-        texte = f"{a['annee']} : {_heures(a['heures'])} h"
+def lignes_detail_formation(detail: dict[str, Any]) -> list[str]:
+    """Le détail des heures en texte, une année par ligne :
+
+    « 2026 : 47 h déclarées · 83 h validées · 83 h retenues »
+    « 2025 : aucune heure déclarée (minimum de 20 h non atteint) »
+
+    Les retenues n'existent que dans un bilan du mode 2. Un bilan sans heures
+    déclarées ni retenues tient sur une seule ligne : « 2024 : 30 h · 2025 : 20 h ».
+    """
+    annees = detail["annees"]
+    if all(a["declarees"] is None and a["retenues"] is None for a in annees):
+        def courte(a: dict[str, Any]) -> str:
+            texte = f"{a['annee']} : {_heures(a['heures'])} h"
+            if a["conforme"] is False and a["minimum"] is not None:
+                texte += f" (moins de {_heures(a['minimum'])} h)"
+            return texte
+        return [" · ".join(courte(a) for a in annees)]
+
+    def ligne(a: dict[str, Any]) -> str:
+        if a["declarees"] == 0 and a["heures"] == 0 and not a["retenues"]:
+            texte = "aucune heure déclarée"
+        else:
+            parts = [(a["declarees"], "déclarées"), (a["heures"], "validées"), (a["retenues"], "retenues")]
+            texte = " · ".join(f"{_heures(valeur)} h {nom}" for valeur, nom in parts if valeur is not None)
         if a["conforme"] is False and a["minimum"] is not None:
-            texte += f" (moins de {_heures(a['minimum'])} h)"
-        return texte
-    return " · ".join(annee(a) for a in detail["annees"])
+            texte += f" (minimum de {_heures(a['minimum'])} h non atteint)"
+        return f"{a['annee']} : {texte}"
+    return [ligne(a) for a in annees]
+
+
+def _notes_formation(detail: dict[str, Any]) -> list[str]:
+    return [note for note in (detail.get("note_retenues"), detail.get("note")) if note]
 
 
 def _plancher_annuel(
@@ -365,15 +420,25 @@ def _plancher_annuel(
 
 
 def _exigence_formation(
-    membre: dict[str, Any], reglages: verdict_engine.TableauReglages, exercice_annee: int | None, minimum: float,
+    membre: dict[str, Any], reglages: verdict_engine.TableauReglages, exercice_annee: int | None,
 ) -> str:
-    """« 120 h, dont au moins 20 h chaque année » : le total, et le plancher annuel
-    quand le palier juge plusieurs années. Une seule année : son minimum suffit."""
+    """« 120 h, dont au moins 20 h chaque année » : les seuls chiffres saisis dans
+    « Ce qui est exigé » pour l'ancienneté du membre, jamais un total déduit.
+
+    Total sans minimum annuel : « 40 h » ; l'inverse : « 20 h chaque année » ;
+    aucun chiffre : rien. Une seule année jugée : le plus exigeant des deux."""
     palier = reglages.palier_formation(membre.get("numero_ordre"), exercice_annee)
-    par_an = palier.get("par_an_min") if palier else None
-    if par_an and len(palier["colonnes"]) > 1:
-        return f"{_heures(minimum)} h, dont au moins {_heures(float(par_an))} h chaque année"
-    return f"{_heures(minimum)} h"
+    if not palier or not palier["colonnes"]:
+        return f"{_heures(reglages.heures_min(membre.get('categorie')))} h"
+    total = float(reglages.total_palier(palier, membre.get("categorie")) or 0)
+    par_an = float(palier.get("par_an_min") or 0)
+    if len(palier["colonnes"]) == 1:
+        total, par_an = max(total, par_an), 0.0
+    if total and par_an:
+        return f"{_heures(total)} h, dont au moins {_heures(par_an)} h chaque année"
+    if par_an:
+        return f"{_heures(par_an)} h chaque année"
+    return f"{_heures(total)} h" if total else ""
 
 
 def criteres_releve(
@@ -410,8 +475,8 @@ def criteres_releve(
             if etat == "non_requis":
                 texte = "non requise (nouveau membre)"
             elif nhv is not None:
-                exigence = _exigence_formation(membre, reglages, exercice_annee, minimum)
-                texte = f"{_heures(float(nhv))} h {_qualite_total(detail)}{periode} (minimum requis : {exigence})"
+                exigence = _exigence_formation(membre, reglages, exercice_annee)
+                texte = f"{_heures(float(nhv))} h {_qualite_total(detail)}{periode}" + (f" (minimum requis : {exigence})" if exigence else "")
                 if conforme is None:
                     conforme = float(nhv) >= minimum
             else:
@@ -516,9 +581,19 @@ def _motif_formation(
     periode = _periode_formation(membre, reglages, exercice_annee)
     if nhv is None:
         if etat == "insuffisant":
-            return f"Formation insuffisante : le minimum requis est de {_heures(minimum)} h{periode}{plancher}.{tranche}"
+            exigence = _exigence_formation(membre, reglages, exercice_annee)
+            if not exigence:
+                return "Formation insuffisante." + tranche
+            return f"Formation insuffisante : le minimum requis est de {exigence}{'' if 'dont' in exigence or 'chaque' in exigence else periode}.{tranche}"
         return "Formation : aucune heure validée n'est enregistrée à votre dossier."
     if float(nhv) < minimum:
+        palier = reglages.palier_formation(membre.get("numero_ordre"), exercice_annee)
+        if palier and len(palier["colonnes"]) > 1 and not reglages.total_palier(palier, membre.get("categorie")):
+            # Seul un minimum annuel est réglé : ne pas annoncer un total que personne n'a fixé.
+            return (
+                f"Formation insuffisante : {_heures(float(nhv))} h validées{periode}, "
+                f"pour au moins {_heures(float(palier['par_an_min']))} h exigées chaque année.{tranche}"
+            )
         return (
             f"Formation insuffisante : {_heures(float(nhv))} h validées sur {_heures(minimum)} h requises"
             f"{periode}{plancher}, soit {_heures(minimum - float(nhv))} h à compléter.{tranche}"
@@ -925,9 +1000,8 @@ def composer_corps(releve: Releve) -> str:
     for label, valeur in releve.criteres:
         corps.append(f"- {label} : {valeur}")
         if label == LIBELLE_FORMATION and releve.formation_detail:
-            corps.append(f"  {texte_detail_formation(releve.formation_detail)}")
-            if releve.formation_detail.get("note"):
-                corps.append(f"  {releve.formation_detail['note']}")
+            corps += [f"  {ligne}" for ligne in lignes_detail_formation(releve.formation_detail)]
+            corps += [f"  {note}" for note in _notes_formation(releve.formation_detail)]
     corps += ["", f"Conclusion : {releve.conclusion_libelle}"]
     if releve.motifs:
         corps += [f"{_titre_motifs(releve)} :", *(f"- {motif}" for motif in releve.motifs)]
@@ -1005,10 +1079,9 @@ def variables_whatsapp(releve: Releve) -> dict[str, str]:
         "message": releve.annonce,
         "resume": "".join(
             f"▸ {_libelle_whatsapp(label)} : {valeur}\n"
-            + (f"   {texte_detail_formation(releve.formation_detail)}\n"
+            + ("".join(f"   {ligne}\n" for ligne in lignes_detail_formation(releve.formation_detail))
+               + "".join(f"   _{note}_\n" for note in _notes_formation(releve.formation_detail))
                if label == LIBELLE_FORMATION and releve.formation_detail else "")
-            + (f"   _{releve.formation_detail['note']}_\n"
-               if label == LIBELLE_FORMATION and releve.formation_detail and releve.formation_detail.get("note") else "")
             for label, valeur in releve.criteres
         ).rstrip("\n"),
         "conclusion": releve.conclusion_libelle,

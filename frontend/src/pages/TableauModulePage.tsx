@@ -1012,6 +1012,8 @@ export default function TableauModulePage() {
   const [rapportFormation, setRapportFormation] = useState<'heures' | 'oui_non'>('heures')
   // Projet par défaut : le définitif se coche à chaque fois, il n'est jamais retenu.
   const [rapportDefinitif, setRapportDefinitif] = useState(false)
+  // Excel : heures du bilan Forco année par année, seulement à la demande.
+  const [rapportDetailsForco, setRapportDetailsForco] = useState(false)
   // Mêmes filtres que le tableau de bord, et même défaut : personnes physiques actives.
   const [rapportPersonne, setRapportPersonne] = useState<StatsPersonne>(FILTRE_STATS_DEFAUT.personne)
   // Par défaut, la liste du Tableau à imprimer : en exercice, et les membres revenus cette année.
@@ -1222,6 +1224,9 @@ export default function TableauModulePage() {
     }
   }
 
+  // Les sociétés n'ont pas d'heures de formation : le détail Forco ne les concerne pas.
+  const rapportSansFormation = rapportPersonne === 'morale' || rapportCategorie === 'Société'
+
   const handleRapportComplet = async (format: 'pdf' | 'xlsx') => {
     if (!selectedImport) return
     setActionLoading(`rapport-${format}`)
@@ -1236,6 +1241,7 @@ export default function TableauModulePage() {
         personne: rapportPersonne,
         actif: rapportActif,
         definitif: rapportDefinitif,
+        detailsForco: format === 'xlsx' && rapportDetailsForco && !rapportSansFormation,
       })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de la génération du rapport complet.')
@@ -2992,7 +2998,7 @@ export default function TableauModulePage() {
                 {canExport && <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '8px', padding: '16px', flex: 1, minWidth: '280px' }}>
                   <h3 style={{ fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Rapport complet (PDF et Excel)</h3>
                   <p style={{ fontSize: '12px', color: '#6b7280', marginBottom: '8px' }}>
-                    La synthèse graphique en tête, puis la liste des membres. L'Excel détaille aussi le bilan Forco de chacun, année par année.
+                    La synthèse graphique en tête, puis la liste des membres.
                   </p>
                   <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
                     <label style={{ flex: 1, fontSize: '12px', color: '#4b5563' }}>
@@ -3060,16 +3066,39 @@ export default function TableauModulePage() {
                     </select>
                   </label>
                   <label style={{ display: 'block', fontSize: '12px', color: '#4b5563', marginBottom: '8px' }}>
-                    Colonne NHV
+                    Colonne Heures (Σ)
                     <select
                       value={rapportFormation}
                       onChange={e => setRapportFormation(e.target.value as 'heures' | 'oui_non')}
                       disabled={Boolean(actionLoading?.startsWith('rapport-'))}
                       style={{ border: '1px solid #d1d5db', borderRadius: '5px', padding: '7px 10px', fontSize: '13px', width: '100%', marginTop: '4px' }}
                     >
-                      <option value="heures">Heures validées (chiffres)</option>
+                      <option value="heures">Total des heures (chiffres)</option>
                       <option value="oui_non">OUI / NON</option>
                     </select>
+                  </label>
+                  <label
+                    style={{
+                      display: 'flex', gap: '8px', alignItems: 'flex-start', fontSize: '12px', marginBottom: '8px',
+                      padding: '8px 10px', borderRadius: '6px', border: '1px solid #d1d5db', color: '#374151',
+                      cursor: rapportSansFormation ? 'not-allowed' : 'pointer', opacity: rapportSansFormation ? 0.6 : 1,
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={rapportDetailsForco && !rapportSansFormation}
+                      onChange={e => setRapportDetailsForco(e.target.checked)}
+                      disabled={rapportSansFormation || Boolean(actionLoading?.startsWith('rapport-'))}
+                      style={{ marginTop: '2px' }}
+                    />
+                    <span>
+                      <strong>Détails du bilan Forco (Excel seulement)</strong>
+                      <span style={{ display: 'block', color: '#6b7280', marginTop: '2px' }}>
+                        {rapportSansFormation
+                          ? "Sans objet : les sociétés n'ont pas d'heures de formation."
+                          : "Ajoute, par année, les heures déclarées, validées et, en mode 2, retenues, puis les heures manquantes."}
+                      </span>
+                    </span>
                   </label>
                   <label
                     style={{

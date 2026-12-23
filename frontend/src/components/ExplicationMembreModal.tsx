@@ -55,6 +55,14 @@ export default function ExplicationMembreModal({
   }, [numeroOrdre, exercice])
 
   const detail = explication?.formation_detail
+  // Déclarées et retenues : seulement si le bilan importé les donne.
+  const avecDeclarees = !!detail?.annees.some(a => a.declarees != null)
+  const avecRetenues = !!detail?.annees.some(a => a.retenues != null)
+  // Plusieurs années jugées en mode 2 : le total exigé porte sur les heures retenues.
+  const surRetenues = avecRetenues && !!detail && detail.annees.length > 1
+  // Seuls les minimums réglés dans « Ce qui est exigé » s'affichent.
+  const avecMinimum = !!detail && (!!detail.total_min || detail.annees.some(a => !!a.minimum))
+  const couleurTotal = detail?.total_conforme === false ? COULEUR.non : detail?.total_conforme ? COULEUR.oui : undefined
   const deliberation = explication?.deliberation
   const regle = explication?.regle_deliberation
   const couleurConclusion = !explication ? COULEUR.inconnu
@@ -125,22 +133,39 @@ export default function ExplicationMembreModal({
                     </tr>
                   </thead>
                   <tbody>
+                    {avecDeclarees && (
+                      <tr style={{ color: '#6b7280' }}>
+                        <td style={{ ...cellule, textAlign: 'left' }}>Heures déclarées</td>
+                        {detail.ecartees.map(a => <td key={`e${a.annee}`} style={{ ...cellule, color: '#9ca3af' }}>{heures(a.declarees)}</td>)}
+                        {detail.annees.map(a => <td key={a.annee} style={cellule}>{heures(a.declarees)}</td>)}
+                        <td style={cellule}>{heures(detail.total_declarees)}</td>
+                      </tr>
+                    )}
                     <tr>
                       <td style={{ ...cellule, textAlign: 'left' }}>Heures validées</td>
                       {detail.ecartees.map(a => <td key={`e${a.annee}`} style={{ ...cellule, color: '#9ca3af' }} title="Année non retenue">{heures(a.heures)}</td>)}
                       {detail.annees.map(a => (
                         <td key={a.annee} style={{ ...cellule, fontWeight: 600, color: a.conforme === false ? COULEUR.non : a.conforme ? COULEUR.oui : undefined }}>{heures(a.heures)}</td>
                       ))}
-                      <td style={{ ...cellule, fontWeight: 700, color: detail.total_conforme === false ? COULEUR.non : detail.total_conforme ? COULEUR.oui : undefined }}>{heures(detail.total)}</td>
+                      <td style={{ ...cellule, fontWeight: surRetenues ? 400 : 700, color: surRetenues ? undefined : couleurTotal }}>{heures(surRetenues ? detail.total_validees : detail.total)}</td>
                     </tr>
-                    <tr style={{ color: '#6b7280' }}>
+                    {avecRetenues && (
+                      <tr>
+                        <td style={{ ...cellule, textAlign: 'left' }}>Heures retenues</td>
+                        {detail.ecartees.map(a => <td key={`e${a.annee}`} style={{ ...cellule, color: '#9ca3af' }}>{heures(a.retenues)}</td>)}
+                        {detail.annees.map(a => <td key={a.annee} style={cellule}>{heures(a.retenues)}</td>)}
+                        <td style={{ ...cellule, fontWeight: surRetenues ? 700 : 400, color: surRetenues ? couleurTotal : undefined }}>{heures(detail.total_retenues)}</td>
+                      </tr>
+                    )}
+                    {avecMinimum && <tr style={{ color: '#6b7280' }}>
                       <td style={{ ...cellule, textAlign: 'left' }}>Minimum exigé</td>
                       {detail.ecartees.map(a => <td key={`e${a.annee}`} style={cellule}>non retenue</td>)}
-                      {detail.annees.map(a => <td key={a.annee} style={cellule}>{heures(a.minimum)}</td>)}
-                      <td style={cellule}>{heures(detail.total_min)}</td>
-                    </tr>
+                      {detail.annees.map(a => <td key={a.annee} style={cellule}>{a.minimum ? heures(a.minimum) : ''}</td>)}
+                      <td style={cellule}>{detail.total_min ? heures(detail.total_min) : ''}</td>
+                    </tr>}
                   </tbody>
                 </table>
+                {detail.note_retenues && <p style={{ margin: '6px 0 0', color: '#4b5563' }}>{detail.note_retenues}</p>}
                 {detail.note && <p style={{ margin: '6px 0 0', color: '#4b5563' }}>{detail.note}</p>}
               </section>
             )}

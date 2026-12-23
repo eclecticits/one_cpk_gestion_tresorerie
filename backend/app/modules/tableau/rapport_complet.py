@@ -37,7 +37,7 @@ MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août
 
 CRITERES = [
     ("cotisation", "Cotisation"),
-    ("formation", "Formation (NHV)"),
+    ("formation", "Formation (heures Σ)"),
     ("assurance", "Assurance"),
     ("chiffre_affaires", "Chiffre d'affaires"),
     ("nif", "NIF (EC indépendants)"),
@@ -64,9 +64,11 @@ TITRE_SYNTHESE = "Synthèse graphique"
 # Profil : la marque, une teinte moyenne, puis le gris des non renseignés. Validé pour les
 # daltonismes (ΔE ≥ 12) ; les valeurs sont toujours écrites à côté.
 TEINTES_PROFIL = ["1F6B5C", "5FA392", "C3C2B7"]
+#: La colonne des heures de formation dans les listes exportées (le NHV de l'écran).
+COLONNE_HEURES = "Heures (Σ)"
 CRITERES_TABLEAU_DE_BORD = {
     "cotisation": ("Cotisation à jour", "à jour", "en défaut"),
-    "formation": ("Formation (NHV) atteinte", "atteinte", "insuffisante"),
+    "formation": ("Formation (heures Σ) atteinte", "atteinte", "insuffisante"),
     "assurance": ("Assurance valide", "valide", "non valide"),
     "chiffre_affaires": ("Chiffre d'affaires déclaré", "déclaré", "non déclaré"),
     "nif": ("NIF renseigné (EC indépendants)", "renseigné", "manquant"),
@@ -91,8 +93,10 @@ class ContexteRapport:
     # Par défaut un projet : titre « Projet de… », filigrane, pas de signature.
     # Seul le rapport coché « définitif » porte le titre officiel et la signature.
     definitif: bool = False
-    # Une seule colonne formation : « heures » affiche le NHV chiffré, « oui_non » l'état (OUI/NON/N/A).
+    # Une seule colonne formation : « heures » affiche le total Σ, « oui_non » l'état (OUI/NON/N/A).
     formation: str = "heures"
+    # Excel seulement, au choix : les heures du bilan Forco année par année (voir `_bilan_excel`).
+    details_forco: bool = False
     # Mêmes filtres que le tableau de bord : « toutes » / « physique » / « morale »,
     # et « tous » / « oui » / « non » / « inconnu » pour le statut Actif.
     personne: str = "toutes"
@@ -278,7 +282,13 @@ def _bilan_excel(groupe: list[dict[str, Any]], ctx: ContexteRapport, avec_sigma:
         lignes.append(ligne)
         etats.append(etat + [None] * (len(ligne) - len(etat)))
     source = LIBELLES_MODES[presents[0]] if len(presents) == 1 else "modes 1 et 2, voir la dernière colonne du bilan"
-    legende = f"Bilan Forco — {source}. Rouge : année sous le minimum annuel. Gris : année non jugée pour ce membre."
+    # La légende n'explique que ce que la feuille montre : sans minimum annuel réglé, pas de rouge.
+    presentes = {e for etat in etats for e in etat}
+    legende = f"Bilan Forco — {source}."
+    if "court" in presentes:
+        legende += " Rouge : année sous le minimum annuel."
+    if "hors" in presentes:
+        legende += " Gris : année non jugée pour ce membre."
     manquantes = entetes.index("Heures manquantes")
     if any(
         ligne[manquantes] not in ("—", 0) and classe_conclusion(d.get("conclusion")) == verdict_engine.INSCRIT
@@ -325,9 +335,9 @@ def _section(categorie: str, titre: str, feuille: str, groupe: list[dict[str, An
     if "assurance" in criteres:
         colonnes.append(("Assurance valide", lambda d: _oui_non(d.get("assurance")), False))
     if "formation" in criteres:
-        # Une seule colonne, toujours nommée NHV : l'auteur choisit les heures ou OUI/NON.
+        # Une seule colonne, toujours nommée « Heures (Σ) » : l'auteur choisit les heures ou OUI/NON.
         lire_nhv = formation_txt if ctx.formation == "oui_non" else (lambda d: d.get("heures_forco"))
-        colonnes.append(("NHV", lire_nhv, False))
+        colonnes.append((COLONNE_HEURES, lire_nhv, False))
     if "chiffre_affaires" in criteres:
         colonnes.append(("Chiffre d'affaires", lambda d: _oui_non(d.get("chiffre_affaires")), False))
     colonnes.append(("Conclusion", lambda d: verdict_engine.libelle_conclusion(classe_conclusion(d.get("conclusion"))), False))
@@ -336,8 +346,8 @@ def _section(categorie: str, titre: str, feuille: str, groupe: list[dict[str, An
     entetes = ["N°"] + [libelle for libelle, _, _ in colonnes]
     lignes = [[index] + [lire(d) for _, lire, _ in colonnes] for index, d in enumerate(groupe, 1)]
     return {"categorie": categorie, "titre": titre, "feuille": feuille, "total": len(groupe), "entetes": entetes, "lignes": lignes,
-            # Le NHV est déjà le Σ du bilan ; affiché en OUI/NON, Σ s'ajoute au détail.
-            "bilan": _bilan_excel(groupe, ctx, ctx.formation == "oui_non") if "formation" in criteres else None}
+            # La colonne des heures est déjà le Σ du bilan ; affichée en OUI/NON, Σ s'ajoute au détail.
+            "bilan": _bilan_excel(groupe, ctx, ctx.formation == "oui_non") if ctx.details_forco and "formation" in criteres else None}
 
 
 def _conclusions(groupe: list[dict[str, Any]]) -> dict[str, int]:
@@ -506,7 +516,7 @@ def _section_retours(membres: list[dict[str, Any]], ctx: ContexteRapport) -> dic
         "total": len(groupe),
         "entetes": entetes,
         "lignes": lignes,
-        "bilan": _bilan_excel(groupe, ctx, avec_sigma=True),
+        "bilan": _bilan_excel(groupe, ctx, avec_sigma=True) if ctx.details_forco else None,
     }
 
 
@@ -546,6 +556,9 @@ def nom_fichier(ctx: ContexteRapport, extension: str, perimetre: str) -> str:
         "oui": "En_exercice", "oui_retour": "En_exercice_et_retours", "retour": "De_retour",
         "non": "Inactifs", "inconnu": "Exercice_non_renseigne",
     }.get(ctx.actif, ""))
+    # Les deux versions de l'Excel se distinguent dans un dossier de téléchargements.
+    if ctx.details_forco and extension == "xlsx":
+        morceaux.append("Details_Forco")
     morceaux.append(perimetre)
     brut = "_".join(m for m in morceaux if m)
     ascii_ = unicodedata.normalize("NFKD", brut).encode("ascii", "ignore").decode()
@@ -787,7 +800,7 @@ def build_excel(d: dict[str, Any]) -> bytes:
         matrice(ws, ligne + 2, ["Rubrique", "Valeur", "Effectif", "Part"], lignes, formats={4: "0.0%"})
 
     # Ensuite, la liste : une feuille par section, comme le Tableau publié.
-    tailles = {"N°": 6, "N° d'ordre": 15, "E-mail": 30, "N° téléphone": 18, "Sexe": 6, "En exercice": 12, "NHV": 8}
+    tailles = {"N°": 6, "N° d'ordre": 15, "E-mail": 30, "N° téléphone": 18, "Sexe": 6, "En exercice": 12, COLONNE_HEURES: 10}
     larges = {"Nom, post-noms et prénoms", "Dénomination", "Raison sociale", "Cabinet d'attache", "Employeur", "Associé gérant"}
     tailles |= {entete: 10 for section in sections_a_lister(d) if section.get("bilan") for entete in section["bilan"]["entetes"]}
     tailles |= {"Heures manquantes": 12, "Mode du bilan": 10, "Catégorie": 16, "Année du retour": 14, "Régularisation": 38, "Conclusion": 16}
@@ -795,8 +808,8 @@ def build_excel(d: dict[str, Any]) -> bytes:
         ws = feuille(section["feuille"], section["titre"], f"{ctx.organisation} · {section['total']} membres")
         entetes, lignes, bilan = section["entetes"], section["lignes"], section.get("bilan")
         if bilan:
-            # Le détail suit le NHV ; sans cette colonne, il précède la conclusion.
-            place = entetes.index("NHV") + 1 if "NHV" in entetes else len(entetes) - 1
+            # Le détail suit le total des heures ; sans cette colonne, il précède la conclusion.
+            place = entetes.index(COLONNE_HEURES) + 1 if COLONNE_HEURES in entetes else len(entetes) - 1
             entetes = [*entetes[:place], *bilan["entetes"], *entetes[place:]]
             lignes = [[*l[:place], *b, *l[place:]] for l, b in zip(lignes, bilan["lignes"])]
         matrice(ws, 4, entetes, lignes, tableau=True)
@@ -1221,7 +1234,7 @@ def build_pdf(d: dict[str, Any]) -> bytes:
     # Ensuite la liste : chaque section ouvre sa page.
     tailles = {
         "N°": 7, "N° d'ordre": 20, "En exercice": 17, "Cotisation": 15, "Assurance valide": 15, "Chiffre d'affaires": 14,
-        "Conclusion": 21, "NHV": 12, "NIF": 18, "Catégorie": 24, "Année du retour": 16, "Régularisation": 44,
+        "Conclusion": 21, COLONNE_HEURES: 15, "NIF": 18, "Catégorie": 24, "Année du retour": 16, "Régularisation": 44,
     }
     for section in sections_a_lister(d):
         S.append(PageBreak())

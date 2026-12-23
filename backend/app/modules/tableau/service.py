@@ -3459,11 +3459,14 @@ async def export_rapport_complet(
     personne: str = "toutes",
     actif: str = "tous",
     definitif: bool = False,
+    details_forco: bool = False,
 ) -> tuple[bytes, str]:
     """Génère le rapport complet (PDF ou Excel) de l'analyse. Renvoie (octets, nom_fichier).
 
     `categorie` (« EC Cabinet »…) limite le rapport à une catégorie : tableau de bord et liste.
     `definitif` : sans lui, c'est un projet (titre, filigrane, sans signature, fichier « Projet_… »).
+    `details_forco` : ajoute à l'Excel les heures du bilan Forco année par année (sans effet
+    pour les sociétés, que la formation ne concerne pas).
     """
     # Import différé : le service des journaux dépend d'endpoints qui importent des services.
     from app.services.journaux_annexes import _identite
@@ -3596,6 +3599,7 @@ async def export_rapport_complet(
         actif=actif,
         signature=await signature_commission(db, organisation_id, identite.nom),
         definitif=definitif,
+        details_forco=details_forco and format_sortie == "xlsx" and categorie != "Société" and personne != "morale",
     )
     donnees = rapport_complet.construire_donnees(dossiers, contexte)
     # Le périmètre clôt le nom : la base, ou le fichier importé (sans extension, raccourci).

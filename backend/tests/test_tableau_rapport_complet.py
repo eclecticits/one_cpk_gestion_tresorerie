@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import re
 from datetime import date
 from types import SimpleNamespace
 
@@ -451,8 +452,8 @@ def test_assurance_et_ca_reserves_aux_societes_et_aux_independants():
     for categorie in ("EC Cabinet", "EC Salarié"):
         assert "Assurance valide" not in sections[categorie]["entetes"]
         assert "Chiffre d'affaires" not in sections[categorie]["entetes"]
-    assert "NHV" not in sections["Société"]["entetes"]
-    assert {"Assurance valide", "NHV", "Chiffre d'affaires"} <= set(sections["EC Indépendant"]["entetes"])
+    assert "Heures (Σ)" not in sections["Société"]["entetes"]
+    assert {"Assurance valide", "Heures (Σ)", "Chiffre d'affaires"} <= set(sections["EC Indépendant"]["entetes"])
 
     classeur = openpyxl.load_workbook(io.BytesIO(R.build_excel(donnees)))
     feuille = classeur["EC EN CABINET"]
@@ -520,8 +521,8 @@ def test_une_seule_colonne_formation_au_choix_de_l_auteur():
     dossiers = [_dossier(1, "EC/16.00001", heures_forco=120.0), _dossier(2, "EC/16.00002", heures_forco=0.0)]
     for formation, attendu in (("heures", [120.0, 0.0]), ("oui_non", ["OUI", "NON"])):
         section = _donnees(dossiers, formation=formation)["sections"][0]
-        assert section["entetes"].count("NHV") == 1 and "H.Formation" not in section["entetes"]
-        assert [ligne[section["entetes"].index("NHV")] for ligne in section["lignes"]] == attendu
+        assert section["entetes"].count("Heures (Σ)") == 1 and "NHV" not in section["entetes"] and "H.Formation" not in section["entetes"]
+        assert [ligne[section["entetes"].index("Heures (Σ)")] for ligne in section["lignes"]] == attendu
 
 
 def test_filtres_personne_et_statut_du_rapport():
@@ -601,6 +602,7 @@ _MODE_2 = {"Hd1": None, "Hv1": 60, "Hr1": 60, "Hv2": 60, "Hr2": 60, "Hv3": 30, "
 
 
 def _feuille_ec(dossiers, **ctx):
+    ctx = {"details_forco": True, **ctx}
     classeur = openpyxl.load_workbook(io.BytesIO(R.build_excel(_donnees(dossiers, **ctx))))
     ws = classeur["EC EN CABINET"]
     entetes = [c.value for c in ws[4]]
@@ -609,15 +611,23 @@ def _feuille_ec(dossiers, **ctx):
 
 def test_excel_detaille_le_bilan_du_mode_1():
     ws, entetes, (ligne,) = _feuille_ec([_dossier(1, "EC/16.00001", heures_forco=108.5, heures_bilan=_MODE_1)])
-    debut = entetes.index("NHV")
+    debut = entetes.index("Heures (Σ)")
     assert entetes[debut:debut + 8] == [
-        "NHV", "HD 2024", "HV 2024", "HD 2025", "HV 2025", "HD 2026", "HV 2026", "Heures manquantes",
+        "Heures (Σ)", "HD 2024", "HV 2024", "HD 2025", "HV 2025", "HD 2026", "HV 2026", "Heures manquantes",
     ]
     assert (ligne["HV 2024"], ligne["HV 2025"], ligne["Heures manquantes"]) == (60, 38.5, 11.5)
     assert "Mode 1" in ws["A3"].value and "admis par délibération" in ws["A3"].value
     # 10 h en 2026, sous les 20 h exigées chaque année : seule cette cellule est en rouge.
     rouges = [entetes[c.column - 1] for c in ws[5] if c.fill.fgColor.rgb == "00FDE2E2"]
     assert rouges == ["HV 2026"]
+    assert "Rouge" in ws["A3"].value and "Gris" not in ws["A3"].value
+    # Sans minimum annuel réglé, ni rouge ni légende du rouge.
+    sans = V.TableauReglages.from_dict({"formation_paliers": [
+        {"anciennete": 0, "colonnes": []}, {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "cumul": True},
+    ]})
+    ws, _, _ = _feuille_ec([_dossier(1, "EC/16.00001", heures_forco=108.5, heures_bilan=_MODE_1)], reglages=sans)
+    assert "minimum annuel" not in ws["A3"].value
+    assert not [c for c in ws[5] if c.fill.fgColor.rgb == "00FDE2E2"]
 
 
 def test_excel_ajoute_hr_en_mode_2_et_dit_le_mode_quand_ils_se_melangent():
@@ -645,3 +655,22 @@ def test_excel_bilan_nouveau_membre_oui_non_et_sans_bilan():
     # Sans aucun bilan, la liste reste celle d'avant ; le PDF n'a jamais ces colonnes.
     assert not [e for e in _feuille_ec([_dossier(1, "EC/16.00001")])[1] if e.startswith(("HD", "HV", "HR"))]
     assert "HV 2024" not in " ".join(_texte_pdf(_donnees([_dossier(1, "EC/16.00001", heures_bilan=_MODE_1)])))
+
+
+def test_les_details_forco_sont_facultatifs():
+    dossiers = [_dossier(1, "EC/16.00001", heures_forco=108.5, heures_bilan=_MODE_1)]
+    _, entetes, _ = _feuille_ec(dossiers, details_forco=False)
+    assert "Heures (Σ)" in entetes and "Heures manquantes" not in entetes and "HV 2024" not in entetes
+    # Par défaut, sans détail ; le nom du fichier dit lequel des deux on a téléchargé.
+    assert _ctx().details_forco is False
+    assert R.nom_fichier(_ctx(details_forco=True), "xlsx", "Base") == "Projet_Rapport_Tableau_2027_Complet_Details_Forco_Base.xlsx"
+    assert R.nom_fichier(_ctx(), "xlsx", "Base") == "Projet_Rapport_Tableau_2027_Complet_Base.xlsx"
+
+
+def test_les_exports_ne_parlent_plus_de_nhv():
+    donnees = _donnees([_dossier(1, "EC/16.00001", heures_bilan=_MODE_2)], details_forco=True)
+    texte = " ".join(_texte_pdf(donnees))
+    # pdfplumber rend le Σ de la police Symbol par « S » ; à l'écran, c'est bien un Σ.
+    assert "NHV" not in texte and re.search(r"Heures \([ΣS]\)", texte)
+    classeur = openpyxl.load_workbook(io.BytesIO(R.build_excel(donnees)))
+    assert not [c.value for ws in classeur for l in ws.iter_rows() for c in l if "NHV" in str(c.value)]

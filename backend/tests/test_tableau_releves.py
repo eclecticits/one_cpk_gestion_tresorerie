@@ -166,7 +166,7 @@ def test_periode_de_formation_selon_l_anciennete():
         return dict(r.criteres)["Formation (NHV)"]
 
     assert formation("EC/25.00001") == "15 h validées sur la dernière année (minimum requis : 20 h)"
-    assert formation("EC/24.00001") == "15 h validées sur les 2 dernières années (minimum requis : 40 h, dont au moins 20 h chaque année)"
+    assert formation("EC/24.00001") == "15 h validées sur les 2 dernières années (minimum requis : 20 h chaque année)"
     assert formation("EC/16.00001") == "15 h validées sur les 3 dernières années (minimum requis : 120 h)"
 
 
@@ -650,6 +650,71 @@ def test_un_membre_d_un_an_ne_voit_que_son_annee():
     assert _releve(_membre()).formation_detail is None
 
 
+def test_le_message_donne_par_annee_les_heures_declarees_validees_et_retenues():
+    r = _releve(_membre(nhv=118.0, heures_bilan={
+        "Hd1": 35, "Hv1": 35, "Hr1": 35, "Hd2": 0, "Hv2": 0, "Hr2": 0, "Hd3": 47, "Hv3": 83, "Hr3": 83, "Σ": 118, "__mode": 2,
+    }))
+    lignes = [
+        "2024 : 35 h déclarées · 35 h validées · 35 h retenues",
+        "2025 : aucune heure déclarée (minimum de 20 h non atteint)",
+        "2026 : 47 h déclarées · 83 h validées · 83 h retenues",
+    ]
+    assert "118 h retenues sur les 3 dernières années" in r.corps
+    assert "\n  " + "\n  ".join(lignes) + "\n" in r.corps
+    assert "\n   " + "\n   ".join(lignes) in variables_whatsapp(r)["resume"]
+    html_ = html_releve(r)
+    rangs = [html_.index(t) for t in ("Heures déclarées", "Heures validées", "Heures retenues", "Minimum exigé")]
+    assert rangs == sorted(rangs)
+    d = r.formation_detail
+    assert (d["total_declarees"], d["total_validees"], d["total_retenues"]) == (82, 118, 118)
+    # Tout ce qui est validé est retenu : rien à expliquer.
+    assert d["note_retenues"] is None
+
+
+def test_des_heures_validees_non_retenues_sont_expliquees():
+    r = _releve(_membre(nhv=120.0, formation_etat="atteint", heures_bilan={
+        "Hd1": 109, "Hv1": 109, "Hr1": 80, "Hd2": 38, "Hv2": 38, "Hr2": 0, "Hd3": 72, "Hv3": 72, "Hr3": 40, "Σ": 120, "__mode": 2,
+    }))
+    note = "Le minimum de chaque année se vérifie sur les heures validées ; le total exigé, sur les heures retenues."
+    assert "  2025 : 38 h déclarées · 38 h validées · 0 h retenues\n" in r.corps
+    assert note in r.corps and note in html_releve(r) and f"_{note}_" in variables_whatsapp(r)["resume"]
+    assert (r.formation_detail["total_validees"], r.formation_detail["total_retenues"]) == (219, 120)
+
+
+def test_un_bilan_du_mode_1_n_affiche_pas_d_heures_retenues():
+    r = _releve(_membre(nhv=100.0, heures_bilan={"Hd1": "45.00", "Hv1": "30.00", "Hd2": 20, "Hv2": 20, "Hd3": 50, "Hv3": 50, "__mode": 1}))
+    assert "  2024 : 45 h déclarées · 30 h validées\n" in r.corps
+    assert "retenues" not in r.corps and "Heures retenues" not in html_releve(r)
+
+
+@pytest.mark.parametrize("ligne, exigence, minima, total_min, note", [
+    ({"par_an_min": 20}, " (minimum requis : 20 h chaque année)", [20, 20], None,
+     "Le minimum de chaque année se vérifie sur les heures validées."),
+    ({"total_min": 40}, " (minimum requis : 40 h)", [None, None], 40, "Le total exigé se vérifie sur les heures retenues."),
+    ({"par_an_min": 20, "total_min": 60}, " (minimum requis : 60 h, dont au moins 20 h chaque année)", [20, 20], 60,
+     "Le minimum de chaque année se vérifie sur les heures validées ; le total exigé, sur les heures retenues."),
+    ({}, "", [None, None], None, None),
+])
+def test_un_minimum_ne_s_affiche_que_s_il_est_regle_pour_l_anciennete(ligne, exigence, minima, total_min, note):
+    reglages = _reglages_releve(formation_paliers=[
+        {"anciennete": 0, "colonnes": []},
+        {"anciennete": 2, "colonnes": ["Hv2", "Hv3"], **ligne},
+        {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": 20, "cumul": True},
+    ])
+    membre = _membre(numero_ordre="EC/24.00001", nhv=70.0, formation_etat="atteint", heures_bilan={
+        "Hd2": 50, "Hv2": 50, "Hr2": 40, "Hd3": 30, "Hv3": 30, "Hr3": 30, "Σ": 70, "__mode": 2})
+    r = construire_releve(membre, exercice="2026", reglages=reglages, organisation="")
+    assert dict(r.criteres)["Formation (NHV)"] == f"70 h retenues sur les 2 dernières années{exigence}"
+    assert [a["minimum"] for a in r.formation_detail["annees"]] == minima
+    assert r.formation_detail["total_min"] == total_min and r.formation_detail["note_retenues"] == note
+    assert ("Minimum exigé" in html_releve(r)) is bool(exigence)
+
+
+def test_le_motif_sans_bilan_ne_cite_pas_un_total_non_regle():
+    motifs = _releve(_membre(numero_ordre="EC/24.00001", nhv=15.0)).motifs
+    assert motifs[-1] == "Formation insuffisante : 15 h validées sur les 2 dernières années, pour au moins 20 h exigées chaque année."
+
+
 def _reglages_releve(**donnees):
     return verdict_engine.TableauReglages.from_dict(donnees)
 
@@ -672,7 +737,10 @@ def test_un_membre_d_un_an_est_juge_sur_les_heures_de_son_annee_pas_sur_sigma():
     assert f"  2026 : 0 h (moins de 20 h)\n  {note}\n" in r.corps
     assert note in html_releve(r) and f"_{note}_" in variables_whatsapp(r)["resume"]
     assert r.formation_detail["origine"] == "inscrit en 2025"
-    assert r.formation_detail["ecartees"] == [{"annee": "2024", "heures": 60.0}, {"annee": "2025", "heures": 35.0}]
+    assert r.formation_detail["ecartees"] == [
+        {"annee": "2024", "heures": 60.0, "declarees": None, "retenues": None},
+        {"annee": "2025", "heures": 35.0, "declarees": None, "retenues": None},
+    ]
     assert r.formation_detail["total"] == 0 and r.avertissements == []
     assert r.motifs[-1].startswith("Formation insuffisante en 2026 : 0 h validées")
 

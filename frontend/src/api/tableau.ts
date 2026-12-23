@@ -632,17 +632,24 @@ export const getDeliberationMembre = (numeroOrdre: string, exercice?: string) =>
 }
 
 export interface TableauFormationDetail {
-  annees: Array<{ annee: string; heures: number; minimum: number | null; conforme: boolean | null }>
+  /** `heures` : validées. Déclarées et retenues : null si le bilan importé ne les donne pas. */
+  annees: Array<{ annee: string; heures: number; declarees?: number | null; retenues?: number | null; minimum: number | null; conforme: boolean | null }>
   /** Heures retenues par la règle (Σ quand le palier juge plusieurs années). */
   total: number | null
   total_min: number | null
   total_conforme: boolean | null
+  total_declarees?: number | null
+  total_validees?: number | null
+  /** Mode 2 seulement ; c'est lui que juge le total exigé quand plusieurs années comptent. */
+  total_retenues?: number | null
+  /** Pourquoi des heures validées ne sont pas toutes retenues. */
+  note_retenues?: string | null
   somme_colonnes: number
   /** Mode de l'import du bilan : 2 = le total compte les heures retenues. */
   mode?: BilanMode
   ecart: boolean
   /** Années du bilan que le palier ne juge pas, avec leurs heures. */
-  ecartees: Array<{ annee: string; heures: number }>
+  ecartees: Array<{ annee: string; heures: number; declarees?: number | null; retenues?: number | null }>
   /** « inscrit en 2025 », « de retour en 2024 ». */
   origine: string | null
   /** La phrase du relevé qui explique les années écartées. */
@@ -1186,7 +1193,7 @@ export const downloadTableauExport = async (import_id: number, scope: 'import' |
 
 /** Même nom que le serveur (`rapport_complet.nom_fichier`), si son en-tête n'est pas lisible. */
 const nomRapportComplet = (
-  options: { format: 'pdf' | 'xlsx'; scope: 'import' | 'base'; exercice: string; categorie?: string; personne?: StatsPersonne; actif?: RapportActif; definitif?: boolean },
+  options: { format: 'pdf' | 'xlsx'; scope: 'import' | 'base'; exercice: string; categorie?: string; personne?: StatsPersonne; actif?: RapportActif; definitif?: boolean; detailsForco?: boolean },
   import_id: number,
 ): string => {
   const annee = options.exercice.match(/(?:19|20)\d{2}/)?.[0]
@@ -1201,6 +1208,7 @@ const nomRapportComplet = (
     annee ? String(Number(annee) + 1) : options.exercice,
     options.categorie ? (categories[options.categorie] ?? options.categorie) : (personnes[options.personne ?? ''] ?? 'Complet'),
     statuts[options.actif ?? ''] ?? '',
+    options.detailsForco ? 'Details_Forco' : '',
     options.scope === 'base' ? 'Base' : `Fichier_${import_id}`,
   ]
   const nom = morceaux.filter(Boolean).join('_').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^0-9A-Za-z_-]+/g, '_').replace(/_+/g, '_')
@@ -1210,10 +1218,11 @@ const nomRapportComplet = (
 /** Télécharge le rapport complet (PDF ou Excel), pour toutes les catégories ou pour une seule. */
 export const downloadTableauRapportComplet = async (
   import_id: number,
-  options: { format: 'pdf' | 'xlsx'; scope: 'import' | 'base'; exercice: string; categorie?: string; formation?: 'heures' | 'oui_non'; personne?: StatsPersonne; actif?: RapportActif; definitif?: boolean },
+  options: { format: 'pdf' | 'xlsx'; scope: 'import' | 'base'; exercice: string; categorie?: string; formation?: 'heures' | 'oui_non'; personne?: StatsPersonne; actif?: RapportActif; definitif?: boolean; detailsForco?: boolean },
 ): Promise<void> => {
   const qs = new URLSearchParams({ format: options.format, scope: options.scope })
   if (options.definitif) qs.set('definitif', 'true')
+  if (options.detailsForco) qs.set('details_forco', 'true')
   if (options.categorie) qs.set('categorie', options.categorie)
   if (options.formation) qs.set('formation', options.formation)
   if (options.personne) qs.set('personne', options.personne)

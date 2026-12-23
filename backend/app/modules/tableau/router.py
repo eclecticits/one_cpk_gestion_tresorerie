@@ -644,7 +644,7 @@ async def export_rapport_complet_tableau(
         default=None, description="Limite le rapport à une catégorie ; absent : toutes.",
     ),
     formation: Literal["heures", "oui_non"] = Query(
-        default="heures", description="Colonne formation : NHV chiffré (heures) ou OUI/NON (oui_non).",
+        default="heures", description="Colonne « Heures (Σ) » : total chiffré (heures) ou OUI/NON (oui_non).",
     ),
     personne: Literal["toutes", "physique", "morale"] = Query(default="toutes"),
     actif: Literal["tous", "oui_retour", "oui", "retour", "non", "inconnu"] = Query(
@@ -655,13 +655,16 @@ async def export_rapport_complet_tableau(
     definitif: bool = Query(
         default=False, description="Rapport définitif, signé ; absent : projet (filigrane, sans signature).",
     ),
+    details_forco: bool = Query(
+        default=False, description="Excel : ajoute les heures du bilan Forco, année par année.",
+    ),
     db: AsyncSession = Depends(get_db),
     tenant_id: int = Depends(get_current_tenant_id),
 ) -> StreamingResponse:
     """Télécharge le rapport complet : le tableau de bord, puis la liste des membres."""
     content, fname = await export_rapport_complet(
         db, tenant_id, import_id, format_sortie=format, scope=scope, categorie=categorie, formation=formation, personne=personne, actif=actif,
-        definitif=definitif,
+        definitif=definitif, details_forco=details_forco,
     )
     media_type = (
         "application/pdf" if format == "pdf"
