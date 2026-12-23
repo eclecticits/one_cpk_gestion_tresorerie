@@ -470,6 +470,9 @@ async def engagements_recettes(
             {
                 "requisition_id": str(req.id),
                 "numero": req.numero_requisition or str(req.id),
+                # Espèces ou banque : la sortie s'ouvre dans l'espace d'où elle sera payée.
+                "mode_paiement": req.mode_paiement,
+                "compte_bancaire_id": req.compte_bancaire_id,
                 "statut": (req.status or "").upper(),
                 "montant": str(reste),
             }

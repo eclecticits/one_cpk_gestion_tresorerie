@@ -50,6 +50,24 @@ const aujourdhui = () => new Date().toISOString().slice(0, 10)
 
 type Filtre = 'ouvertes' | 'toutes'
 
+/**
+ * L'argent est sur un compte : la note s'émet dans l'espace de ce compte. Sans
+ * lui, l'adresse mènerait à la caisse par défaut, qui refuse la recette.
+ */
+const lienIdentifier = (r: RecetteAIdentifier) =>
+  r.compte_bancaire_id
+    ? `/tresorerie/banque/${r.compte_bancaire_id}/encaissements/nouveau?identifier=${r.id}`
+    : `/encaissements/nouveau?canal=BANQUE&identifier=${r.id}`
+
+/** Le remboursement se paie d'où la réquisition approuvée le prévoit : la caisse en espèces, sinon le compte. */
+const lienPayerRemboursement = (r: RecetteAIdentifier) => {
+  const type = 'type_sortie=remboursement_recette_a_identifier'
+  const requisition = r.reservations_detail?.find((d) => STATUTS_REMBOURSEMENT_PAYABLE.includes(d.statut))
+  if (requisition?.mode_paiement === 'cash') return `/sorties-fonds/nouvelle?canal=CAISSE&${type}`
+  const compte = requisition?.compte_bancaire_id ?? r.compte_bancaire_id
+  return compte ? `/tresorerie/banque/${compte}/sorties/nouvelle?${type}` : `/sorties-fonds/nouvelle?canal=BANQUE&${type}`
+}
+
 const RAISON_LABELS: Record<PisteIdentification['raison'], string> = {
   recherche: 'Recherche',
   montant: 'Même montant',
@@ -308,7 +326,7 @@ export default function RecettesAIdentifier({ embedded = false }: RecettesAIdent
                         <div className={styles.actions}>
                           {peutIdentifier && disponible > 0 && (
                             <Link
-                              to={`/encaissements/nouveau?identifier=${r.id}`}
+                              to={lienIdentifier(r)}
                               className={styles.primaryLink}
                               title="Le payeur est connu mais n'a pas encore de note : émettre sa note et son reçu à partir de ce versement, sans nouveau mouvement en banque. Le client reçoit un courriel lui confirmant que son virement a été identifié."
                             >
@@ -327,7 +345,7 @@ export default function RecettesAIdentifier({ embedded = false }: RecettesAIdent
                           )}
                           {peutPayer && remboursementPayable && (
                             <Link
-                              to="/sorties-fonds/nouvelle?type_sortie=remboursement_recette_a_identifier"
+                              to={lienPayerRemboursement(r)}
                               className={styles.secondaryBtn}
                             >
                               Payer le remboursement

@@ -64,6 +64,8 @@ export interface ReservationRecette {
   numero: string
   statut: string
   montant: Money
+  mode_paiement?: string | null
+  compte_bancaire_id?: number | null
 }
 
 /** Où en est la réquisition de remboursement, dit en termes d'action. */

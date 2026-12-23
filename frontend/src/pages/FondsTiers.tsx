@@ -516,7 +516,7 @@ export default function FondsTiers({ embedded = false }: FondsTiersProps = {}) {
                     {(op.statut === 'OUVERT' || op.statut === 'PARTIELLEMENT_REMBOURSE') && (
                       <div className={styles.rowActions}>
                         <Link
-                          to={`/sorties-fonds/nouvelle?type_sortie=remboursement_fonds_tiers&fonds_tiers_operation_id=${op.id}`}
+                          to={`${lienReverser}?type_sortie=remboursement_fonds_tiers&fonds_tiers_operation_id=${op.id}`}
                           className={styles.primaryLink}
                         >
                           Rembourser

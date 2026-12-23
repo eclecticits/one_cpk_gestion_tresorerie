@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useId, useRef } from 'react'
 import { format, subMonths } from 'date-fns'
 import { AlertTriangle, Lock, Unlock, Check, ListFilter, Loader2, Search, SearchX } from 'lucide-react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { apiRequest } from '../lib/apiClient'
 import { ExpertComptable, ModePaiement, NatureMouvement, TypeClient, Service } from '../types'
 import { toNumber } from '../utils/amount'
@@ -305,6 +305,7 @@ export default function EncaissementForm({
   // Identification d'une recette reçue en banque sans payeur connu : la note
   // reprend le versement déjà en banque — même compte, même devise, même mode —
   // et n'y fait rien entrer de plus.
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const identifierId = isPage ? searchParams.get('identifier') : null
   const [recetteSource, setRecetteSource] = useState<RecetteAIdentifier | null>(null)
@@ -338,9 +339,18 @@ export default function EncaissementForm({
               source.compte_bancaire_id &&
               String(source.compte_bancaire_id) !== String(destinationContext.compteBancaireId)))
         ) {
+          // Le compte est connu : on ouvre son espace plutôt que de renvoyer
+          // l'agent le chercher (ancienne adresse, favori, autre compte choisi).
+          if (source.compte_bancaire_id) {
+            navigate(
+              `/tresorerie/banque/${source.compte_bancaire_id}/encaissements/nouveau?identifier=${source.id}`,
+              { replace: true },
+            )
+            return
+          }
           onError(
-            'Recette reçue ailleurs',
-            "Cette recette a été reçue sur un autre compte : identifiez-la depuis l'espace Banque de ce compte.",
+            'Compte inconnu',
+            "Le compte qui a reçu cette recette n'est pas renseigné : identifiez-la depuis l'espace Banque.",
           )
           return
         }

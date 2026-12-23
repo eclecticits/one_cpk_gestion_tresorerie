@@ -1059,6 +1059,8 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
 
   const form = (
     <EncaissementForm
+      // Changer d'espace repart d'un formulaire neuf : la destination est lue à l'ouverture.
+      key={`${workspaceCanal}-${workspaceCompteId}-${workspaceCaisseId}`}
       user={user}
       services={services}
       projetsActivites={projetsActivites}
@@ -1081,7 +1083,10 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
           : caisses.find((c) => String(c.id) === workspaceCaisseId)?.nom || 'Caisse',
       } : undefined}
       onClose={() => {
-        if (isCreatePage) navigate(`${listPath}${location.search}`)
+        // Venu identifier une recette : retour à la liste des recettes du compte.
+        if (isCreatePage && espaceBanque && searchParams.has('identifier')) {
+          navigate(`/tresorerie/banque/${workspaceCompteId}/recettes-a-identifier`)
+        } else if (isCreatePage) navigate(`${listPath}${location.search}`)
         else setShowForm(false)
       }}
       onSuccess={(message, details) => {
