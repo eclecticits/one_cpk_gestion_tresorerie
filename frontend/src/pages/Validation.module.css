@@ -766,7 +766,7 @@
 }
 
 .downloadBtn:hover {
-  background: #f5f3ff;
+  background: #ede9fe;
   border-color: #7c3aed;
 }
 
@@ -1732,6 +1732,22 @@
   box-shadow: inset 4px 0 0 #f59e0b;
 }
 
+/* Première validation faite, la seconde manque : violet, pour ne pas la
+   confondre avec l'ambre de celles que personne n'a encore validées. */
+.rowVisa td {
+  background: #ede9fe;
+}
+
+.rowVisa td:first-child {
+  box-shadow: inset 4px 0 0 #7c3aed;
+}
+
+.rowVisa .badgeAttente,
+.cardVisa .badgeAttente {
+  background: #7c3aed;
+  color: #ffffff;
+}
+
 .rowUrgente td {
   background: #fff1f0;
   animation: attenteRowPulse 2.4s ease-in-out infinite;
@@ -1776,6 +1792,11 @@
   background: #ef4444;
 }
 
+.rowVisa .attenteDot,
+.cardVisa .attenteDot {
+  background: #ffffff;
+}
+
 .attenteDepuis {
   font-size: 10px;
   color: var(--color-warning-text, #9a3412);
@@ -1790,6 +1811,11 @@
 .card.cardAttente {
   border-left-color: #f59e0b;
   background: #fffbeb;
+}
+
+.card.cardVisa {
+  border-left-color: #7c3aed;
+  background: #ede9fe;
 }
 
 .card.cardUrgente {

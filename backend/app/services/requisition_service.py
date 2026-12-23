@@ -1247,12 +1247,18 @@ async def vise_requisition_logic(
     if not req:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Requisition not found")
 
+    if req.status in {"APPROUVEE", "EN_DECAISSEMENT", "PAYEE"}:
+        # Un collègue est passé entre-temps : ce n'est ni un refus ni un manque de droit.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cette réquisition a déjà reçu sa validation finale.",
+        )
     if req.status not in {"AUTORISEE"}:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Réquisition non autorisée")
     if req.validee_par and req.validee_par == user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Une autre personne doit viser cette réquisition",
+            detail="Vous avez fait la première validation : la seconde revient à une autre personne.",
         )
 
     old_status = req.status

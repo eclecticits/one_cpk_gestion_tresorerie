@@ -44,7 +44,8 @@ import styles from './Validation.module.css'
 // page s'ouvre sur le filtre « En attente », tout le tableau clignoterait.
 const DELAI_URGENT_HEURES = 72
 
-type Attente = 'attente' | 'urgente' | null
+// « visa » : première validation faite, il manque la seconde.
+type Attente = 'attente' | 'visa' | 'urgente' | null
 
 const libelleAttente = (createdAt: string): string => {
   const heures = Math.max(0, differenceInHours(new Date(), new Date(createdAt)))
@@ -332,15 +333,26 @@ export default function Validation() {
     setShowActionModal(true)
   }
 
+  const annoncerApprobation = (requisition: Requisition) =>
+    showSuccess(
+      'Réquisition approuvée',
+      `La réquisition ${requisition.numero_requisition} est approuvée.\n\nElle attend maintenant le paiement ; aucun fonds n'est encore sorti.`
+    )
+
   const handleAuthorizeImmediate = async (requisition: Requisition) => {
     setActionLoadingId(requisition.id)
     try {
-      await apiRequest('POST', `/requisitions/${requisition.id}/validate`)
+      const validee = await apiRequest<{ status?: string | null }>('POST', `/requisitions/${requisition.id}/validate`)
 
-      showSuccess(
-        'Réquisition validée (1/2)',
-        `La réquisition ${requisition.numero_requisition} a été validée (1/2).\n\nElle attend la validation finale (2/2).`
-      )
+      // Le circuit peut ne prévoir qu'une validation : c'est le serveur qui dit où en est la réquisition.
+      if (String(validee?.status || '').toUpperCase() === 'APPROUVEE') {
+        annoncerApprobation(requisition)
+      } else {
+        showSuccess(
+          'Réquisition validée (1/2)',
+          `La réquisition ${requisition.numero_requisition} est validée (1/2).\n\nUne autre personne doit faire la validation finale (2/2).`
+        )
+      }
 
       loadRequisitions()
       loadDossiers()
@@ -357,10 +369,7 @@ export default function Validation() {
     try {
       await apiRequest('POST', `/requisitions/${requisition.id}/vise`)
 
-      showSuccess(
-        'Réquisition validée (2/2)',
-        `La réquisition ${requisition.numero_requisition} a été validée (2/2).\n\nStatut : Validation 2/2.`
-      )
+      annoncerApprobation(requisition)
 
       loadRequisitions()
       loadDossiers()
@@ -598,11 +607,20 @@ export default function Validation() {
   // signée attend quelqu'un d'autre, elle n'a pas à attirer son regard.
   const getAttente = (req: any): Attente => {
     const statusValue = String(req.status ?? req.statut ?? '').toUpperCase()
-    if (!authorizeStatuses.has(statusValue)) return null
+    const visa = viseStatuses.has(statusValue)
+    if (!visa && !authorizeStatuses.has(statusValue)) return null
     if (req.validee_par && user?.id && String(req.validee_par) === String(user.id)) return null
-    const heures = differenceInHours(new Date(), new Date(req.created_at))
-    return heures >= DELAI_URGENT_HEURES ? 'urgente' : 'attente'
+    const heures = differenceInHours(new Date(), new Date(debutAttente(req)))
+    if (heures >= DELAI_URGENT_HEURES) return 'urgente'
+    return visa ? 'visa' : 'attente'
   }
+
+  // La seconde validation attend depuis la première, pas depuis la création.
+  const debutAttente = (req: any): string =>
+    (viseStatuses.has(String(req.status ?? req.statut ?? '').toUpperCase()) && req.validee_le) || req.created_at
+
+  const classeLigne = { attente: styles.rowAttente, visa: styles.rowVisa, urgente: styles.rowUrgente }
+  const classeCarte = { attente: styles.cardAttente, visa: styles.cardVisa, urgente: styles.cardUrgente }
 
   const resumeAttente = filteredRequisitions.reduce(
     (acc, req) => {
@@ -1071,7 +1089,7 @@ export default function Validation() {
               return (
                 <tr
                   key={req.id}
-                  className={attente === 'urgente' ? styles.rowUrgente : attente === 'attente' ? styles.rowAttente : undefined}
+                  className={attente ? classeLigne[attente] : undefined}
                 >
                     <td className={styles.colNumero}>
                       <div className={styles.numeroCell}>
@@ -1145,7 +1163,7 @@ export default function Validation() {
                       {format(new Date(req.created_at), 'dd/MM/yyyy HH:mm')}
                       {attente && (
                         <div className={attente === 'urgente' ? styles.attenteDepuisUrgent : styles.attenteDepuis}>
-                          {libelleAttente(req.created_at)}
+                          {libelleAttente(debutAttente(req))}
                         </div>
                       )}
                     </td>
@@ -1209,7 +1227,7 @@ export default function Validation() {
             return (
               <div
                 key={`card-${req.id}`}
-                className={`${styles.card} ${attente === 'urgente' ? styles.cardUrgente : attente === 'attente' ? styles.cardAttente : ''}`}
+                className={`${styles.card} ${attente ? classeCarte[attente] : ''}`}
                 data-statut={String(statusValue || 'EN_ATTENTE_COMMISSION').toLowerCase()}
                 role="button"
                 tabIndex={0}
@@ -1228,7 +1246,7 @@ export default function Validation() {
                       {format(new Date(req.created_at), 'dd/MM/yyyy HH:mm')}
                       {attente && (
                         <span className={attente === 'urgente' ? styles.attenteDepuisUrgent : styles.attenteDepuis}>
-                          {' · '}{libelleAttente(req.created_at)}
+                          {' · '}{libelleAttente(debutAttente(req))}
                         </span>
                       )}
                     </div>

@@ -143,7 +143,7 @@ async def _notify_requisition_approuvee_whatsapp(
     tenant_id: int,
     validateur: User | None,
 ) -> None:
-    """Annonce le visa final d'une réquisition au Bureau, par WhatsApp.
+    """Annonce l'approbation finale d'une réquisition au Bureau, par WhatsApp.
 
     Remplace le bloc artisanal qui vivait dans `vise_requisition`. Deux écarts
     voulus :
@@ -158,7 +158,8 @@ async def _notify_requisition_approuvee_whatsapp(
       comportement — tant que les téléphones du Bureau ne sont pas renseignés.
 
     Ne lève jamais : à appeler après le `commit()`, qui est fait par
-    `vise_requisition_logic`.
+    `vise_requisition_logic`, ou par `validate_requisition_logic` quand une
+    seule validation suffit.
     """
     try:
         ns = await get_system_settings(db, tenant_id)
@@ -2076,6 +2077,17 @@ async def validate_requisition(
         tenant_id=tenant_id,
         request=request,
     )
+
+    # Une seule validation prévue par le circuit : elle vaut approbation, le
+    # Bureau est prévenu comme il l'est au visa.
+    if req.status == "APPROUVEE":
+        await _notify_requisition_approuvee_whatsapp(
+            db,
+            background_tasks,
+            req=req,
+            tenant_id=tenant_id,
+            validateur=user,
+        )
 
     return _requisition_out(req)
 

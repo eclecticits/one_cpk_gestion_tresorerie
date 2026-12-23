@@ -14,6 +14,7 @@ import uuid
 from decimal import Decimal
 
 import pytest
+from fastapi import BackgroundTasks, HTTPException
 
 import app.main as app_main
 from app.models.ligne_requisition import LigneRequisition
@@ -198,3 +199,35 @@ def test_le_demarrage_accepte_un_dossier_inscriptible(monkeypatch, caplog, tmp_p
 
     assert "UPLOAD_DIR non accessible" not in caplog.text
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("visa", [False, True])
+async def test_le_bureau_est_prevenu_une_fois_a_l_approbation(db_session, monkeypatch, visa):
+    """Par la seule validation prévue, ou par la seconde ; jamais à la première de deux."""
+    from app.api.v1.endpoints import requisitions as routes
+
+    annonces = []
+
+    async def _annoncer(db, background_tasks, *, req, tenant_id, validateur):
+        annonces.append(validateur.prenom)
+
+    monkeypatch.setattr(routes, "_notify_requisition_approuvee_whatsapp", _annoncer)
+    org, service, (alice, bruno) = await _contexte(db_session)
+    req = await _requisition(db_session, org, service, alice, visa=visa)
+
+    async def appeler(route, user):
+        return await route(str(req.id), BackgroundTasks(), _FakeRequest(), db_session, user, org.id)
+
+    premiere = await appeler(routes.validate_requisition, alice)
+    assert premiere["status"] == ("AUTORISEE" if visa else "APPROUVEE")
+    assert annonces == ([] if visa else ["Alice"])
+    if visa:
+        with pytest.raises(HTTPException) as meme:
+            await appeler(routes.vise_requisition, alice)
+        assert meme.value.status_code == 403 and "Vous avez fait la première validation" in meme.value.detail
+        assert (await appeler(routes.vise_requisition, bruno))["status"] == "APPROUVEE"
+        assert annonces == ["Bruno"]
+    with pytest.raises(HTTPException) as deja:
+        await appeler(routes.vise_requisition, bruno)
+    assert deja.value.detail == "Cette réquisition a déjà reçu sa validation finale."
