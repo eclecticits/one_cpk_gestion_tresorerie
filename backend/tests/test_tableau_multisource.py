@@ -1452,7 +1452,7 @@ async def test_le_nhv_de_la_base_vient_du_cumul_du_bilan_forco(db_session, admin
         ),
         "personnes_physiques", "2026", date(2026, 10, 31),
     )
-    colonnes = ["N° ordre", "Membre", "Province", "Hv3", "Σ", "%120H"]
+    colonnes = ["N° ordre", "Membre", "Province", "Hv3", "Σ", "%120H", "Hv1", "Hv2"]
     await import_source_snapshot(
         db_session, admin_isole, org, "forco-1.xlsx",
         _xlsx(colonnes, [

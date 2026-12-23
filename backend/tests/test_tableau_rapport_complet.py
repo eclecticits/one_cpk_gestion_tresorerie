@@ -592,3 +592,56 @@ class TestRapportEtPvSurLaBase:
         )
         assert reponse.status_code == 200
         assert reponse.json()["status"] == "completed"
+
+
+# --- Détail du bilan Forco dans l'Excel ---------------------------------------
+
+_MODE_1 = {"Hd1": "70.00", "Hv1": "60.00", "Hd2": 40, "Hv2": "38.50", "Hd3": 12, "Hv3": 10, "Σ": "108.50", "__mode": 1}
+_MODE_2 = {"Hd1": None, "Hv1": 60, "Hr1": 60, "Hv2": 60, "Hr2": 60, "Hv3": 30, "Hr3": 0, "Σ": 120, "__mode": 2}
+
+
+def _feuille_ec(dossiers, **ctx):
+    classeur = openpyxl.load_workbook(io.BytesIO(R.build_excel(_donnees(dossiers, **ctx))))
+    ws = classeur["EC EN CABINET"]
+    entetes = [c.value for c in ws[4]]
+    return ws, entetes, [dict(zip(entetes, ligne)) for ligne in ws.iter_rows(min_row=5, values_only=True)]
+
+
+def test_excel_detaille_le_bilan_du_mode_1():
+    ws, entetes, (ligne,) = _feuille_ec([_dossier(1, "EC/16.00001", heures_forco=108.5, heures_bilan=_MODE_1)])
+    debut = entetes.index("NHV")
+    assert entetes[debut:debut + 8] == [
+        "NHV", "HD 2024", "HV 2024", "HD 2025", "HV 2025", "HD 2026", "HV 2026", "Heures manquantes",
+    ]
+    assert (ligne["HV 2024"], ligne["HV 2025"], ligne["Heures manquantes"]) == (60, 38.5, 11.5)
+    assert "Mode 1" in ws["A3"].value and "admis par délibération" in ws["A3"].value
+    # 10 h en 2026, sous les 20 h exigées chaque année : seule cette cellule est en rouge.
+    rouges = [entetes[c.column - 1] for c in ws[5] if c.fill.fgColor.rgb == "00FDE2E2"]
+    assert rouges == ["HV 2026"]
+
+
+def test_excel_ajoute_hr_en_mode_2_et_dit_le_mode_quand_ils_se_melangent():
+    _, entetes, (ligne,) = _feuille_ec([_dossier(1, "EC/16.00001", heures_forco=120.0, heures_bilan=_MODE_2)])
+    assert [e for e in entetes if e.endswith("2026")] == ["HD 2026", "HV 2026", "HR 2026"]
+    # HD absente : « — », jamais 0 ; un 0 retenu reste 0.
+    assert (ligne["HD 2024"], ligne["HR 2026"], ligne["Heures manquantes"]) == ("—", 0, 0)
+    assert "Mode du bilan" not in entetes
+
+    _, entetes, lignes = _feuille_ec([
+        _dossier(1, "EC/16.00001", heures_forco=108.5, heures_bilan=_MODE_1),
+        _dossier(2, "EC/16.00002", heures_forco=120.0, heures_bilan=_MODE_2),
+        _dossier(3, "EC/16.00003", heures_forco=130.0),
+    ])
+    assert [l["Mode du bilan"] for l in lignes] == [1, 2, "—"]
+    assert [l["HR 2024"] for l in lignes] == ["—", 60, "—"]
+
+
+def test_excel_bilan_nouveau_membre_oui_non_et_sans_bilan():
+    ws, entetes, (ligne,) = _feuille_ec(
+        [_dossier(1, "EC/26.00001", heures_forco=0.0, heures_bilan={"Hv3": 5, "Σ": 5, "__mode": 1})], formation="oui_non",
+    )
+    assert (ligne["Σ"], ligne["Heures manquantes"]) == (5, "—")
+    assert not [c for c in ws[5] if c.fill.fgColor.rgb == "00FDE2E2"]
+    # Sans aucun bilan, la liste reste celle d'avant ; le PDF n'a jamais ces colonnes.
+    assert not [e for e in _feuille_ec([_dossier(1, "EC/16.00001")])[1] if e.startswith(("HD", "HV", "HR"))]
+    assert "HV 2024" not in " ".join(_texte_pdf(_donnees([_dossier(1, "EC/16.00001", heures_bilan=_MODE_1)])))

@@ -60,6 +60,7 @@ from .service import (
     export_tableau,
     get_base_tableau,
     get_stats_tableau,
+    apercu_bilan_forco,
     import_source_snapshot,
     get_reglages,
     import_excel,
@@ -136,6 +137,7 @@ async def upload_excel(
     exercice: str = Form(...),
     date_situation: date = Form(...),
     source_type: str = Form(default="tableau"),
+    bilan_mode: int | None = Form(default=None, description="BilanForco : 1 (HD, HV) ou 2 (HD, HV, HR)"),
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -148,7 +150,7 @@ async def upload_excel(
         outcome = await import_excel(db, user, tenant_id, file.filename, content, exercice, date_situation=date_situation)
     else:
         outcome = await import_source_snapshot(
-            db, user, tenant_id, file.filename, content, source_type, exercice, date_situation
+            db, user, tenant_id, file.filename, content, source_type, exercice, date_situation, bilan_mode=bilan_mode,
         )
     n = outcome.imported
     avert = f" ({len(outcome.errors)} avertissement(s))" if outcome.errors else ""
@@ -158,6 +160,7 @@ async def upload_excel(
         exercice=outcome.imp.exercice,
         date_situation=outcome.imp.date_situation,
         source_type=outcome.imp.source_type,
+        bilan_mode=outcome.imp.bilan_mode,
         file_name=outcome.imp.file_name,
         status="duplicate" if outcome.duplicate_detected else outcome.imp.status,
         duplicate_detected=outcome.duplicate_detected,
@@ -172,9 +175,28 @@ async def upload_excel(
         reprises=outcome.reprises,
         decisions_reportees=outcome.decisions_reportees,
         nouveaux_membres=outcome.nouveaux_membres,
-        errors=outcome.errors,
+        errors=[{"ligne": None, "champ": "headers", "message": texte} for texte in outcome.avertissements] + outcome.errors,
         message=("Réimport identique détecté : aucun nouveau snapshot créé."
                   if outcome.duplicate_detected else f"{n} ligne(s) traitée(s){avert}."),
+    )
+
+
+@router.post(
+    "/imports/bilan-forco/apercu",
+    summary="Aperçu d'un import BilanForco : mode, contrôles et effet sur les verdicts, sans rien enregistrer",
+    dependencies=[Depends(has_permission("tableau.import"))],
+)
+async def apercu_import_bilan(
+    exercice: str = Form(...),
+    date_situation: date = Form(...),
+    bilan_mode: int | None = Form(default=None),
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant_id),
+) -> dict[str, Any]:
+    return await apercu_bilan_forco(
+        db, user, tenant_id, file.filename or "bilan.xlsx", await file.read(), exercice, date_situation, bilan_mode,
     )
 
 

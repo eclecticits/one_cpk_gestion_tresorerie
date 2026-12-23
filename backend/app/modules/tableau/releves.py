@@ -66,6 +66,7 @@ from app.utils.hierarchie_fonctions import RANG_ASSISTANT, rang_fonction
 
 from . import verdict as verdict_engine
 from .audit import record_tableau_audit
+from .bilan_forco import CLE_MODE, MODE_HISTORIQUE, MODE_RETENUES
 from .models import TableauDossier, TableauImport, TableauReleve, TableauReleveLot
 from .service import _norm_numero_ordre, get_base_tableau, reglages_conseil
 from .sorties import est_morale
@@ -244,6 +245,14 @@ def _periode_formation(
 LIBELLE_FORMATION = "Formation (NHV)"
 
 
+def _qualite_total(detail: dict[str, Any] | None) -> str:
+    """Ce que totalise le chiffre jugé : Σ du mode 2 compte des heures retenues ;
+    une seule année jugée, ce sont ses heures validées."""
+    if detail and detail.get("mode") == MODE_RETENUES and len(detail["annees"]) > 1:
+        return "retenues"
+    return "validées"
+
+
 def detail_formation(
     membre: dict[str, Any], reglages: verdict_engine.TableauReglages, exercice_annee: int | None,
 ) -> dict[str, Any] | None:
@@ -272,7 +281,10 @@ def detail_formation(
             "minimum": float(par_an) if par_an is not None else None,
             "conforme": heures >= par_an if par_an is not None else None,
         })
-    somme = sum(verdict_engine._heures_colonne(bilan.get(colonne)) for colonne in colonnes)
+    # Mode 2 : Σ totalise les heures retenues, c'est à elles qu'il se compare.
+    mode = MODE_RETENUES if bilan.get(CLE_MODE) == MODE_RETENUES else MODE_HISTORIQUE
+    sommees = ("Hr1", "Hr2", "Hr3") if mode == MODE_RETENUES else colonnes
+    somme = sum(verdict_engine._heures_colonne(bilan.get(colonne)) for colonne in sommees)
     # Les années du bilan que le palier ne juge pas (nouveau membre, retour) : leurs
     # heures existent mais ne comptent pas, ce que le membre doit pouvoir lire.
     ecartees = []
@@ -297,6 +309,7 @@ def detail_formation(
         "total_min": total_min,
         "total_conforme": total >= total_min if total is not None and total_min is not None else None,
         "somme_colonnes": somme,
+        "mode": mode,
         "ecart": len(palier["colonnes"]) > 1 and total is not None and abs(total - somme) > 1e-6,
         "ecartees": ecartees,
         "origine": origine,
@@ -398,7 +411,7 @@ def criteres_releve(
                 texte = "non requise (nouveau membre)"
             elif nhv is not None:
                 exigence = _exigence_formation(membre, reglages, exercice_annee, minimum)
-                texte = f"{_heures(float(nhv))} h validées{periode} (minimum requis : {exigence})"
+                texte = f"{_heures(float(nhv))} h {_qualite_total(detail)}{periode} (minimum requis : {exigence})"
                 if conforme is None:
                     conforme = float(nhv) >= minimum
             else:
@@ -480,7 +493,7 @@ def _motif_formation(
             if manque_total:
                 # Le plancher annuel est rappelé ici, sauf s'il est cité juste après pour une année faible.
                 morceaux.append(
-                    f"{_heures(total)} h validées de {periode}, sur {_heures(total_min)} h requises"
+                    f"{_heures(total)} h {_qualite_total(detail)} de {periode}, sur {_heures(total_min)} h requises"
                     f"{'' if faibles else plancher}, soit {_heures(total_min - total)} h à compléter"
                 )
                 if annees_faibles:
@@ -489,7 +502,7 @@ def _motif_formation(
                 if total is not None and total_min is not None:
                     # Total atteint : on le dit, pour que seul le minimum annuel reste en cause.
                     morceaux.append(
-                        f"{_heures(total)} h validées de {periode}, sur {_heures(total_min)} h requises, "
+                        f"{_heures(total)} h {_qualite_total(detail)} de {periode}, sur {_heures(total_min)} h requises, "
                         f"mais {annees_faibles}"
                     )
                 else:
@@ -751,7 +764,7 @@ def construire_releve(
         if detail and detail["ecart"]:
             releve.avertissements.append(
                 f"Bilan Forco : Σ ({_heures(detail['total'])} h) ne vaut pas la somme des trois années "
-                f"Hv1 + Hv2 + Hv3 ({_heures(detail['somme_colonnes'])} h). La règle juge et le relevé affiche Σ "
+                f"{'Hr1 + Hr2 + Hr3' if detail['mode'] == MODE_RETENUES else 'Hv1 + Hv2 + Hv3'} ({_heures(detail['somme_colonnes'])} h). La règle juge et le relevé affiche Σ "
                 "tel qu'importé : vérifiez le fichier avant d'envoyer."
             )
     releve.conclusion_libelle = libelle

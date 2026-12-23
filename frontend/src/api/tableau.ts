@@ -98,6 +98,8 @@ export interface TableauImport {
   exercice: string
   date_situation: string
   source_type: 'personnes_physiques' | 'personnes_morales' | 'chiffres_affaires' | 'assurances' | 'bilan_forco' | 'stagiaires' | 'tableau'
+  /** BilanForco seulement. */
+  bilan_mode?: BilanMode | null
   file_name: string
   file_sha256: string | null
   file_size: number | null
@@ -411,6 +413,7 @@ export interface TableauImportResult {
   exercice: string
   date_situation?: string | null
   source_type?: string
+  bilan_mode?: BilanMode | null
   status?: string
   duplicate_detected?: boolean
   file_sha256?: string | null
@@ -635,6 +638,8 @@ export interface TableauFormationDetail {
   total_min: number | null
   total_conforme: boolean | null
   somme_colonnes: number
+  /** Mode de l'import du bilan : 2 = le total compte les heures retenues. */
+  mode?: BilanMode
   ecart: boolean
   /** Années du bilan que le palier ne juge pas, avec leurs heures. */
   ecartees: Array<{ annee: string; heures: number }>
@@ -944,10 +949,43 @@ export interface TableauDernierReleve {
 export const getTableauDerniersReleves = (exercice: string) =>
   apiRequest<Record<string, TableauDernierReleve>>('GET', `${BASE}/releves/derniers?exercice=${encodeURIComponent(exercice)}`)
 
+/** BilanForco : 1 = heures déclarées et validées ; 2 = heures retenues en plus. */
+export type BilanMode = 1 | 2
+
+/** Ce que donnerait l'import d'un BilanForco ; rien n'est enregistré. */
+export interface BilanForcoApercu {
+  mode_propose: BilanMode
+  mode: BilanMode
+  /** Non vide : le fichier ne peut pas être importé dans ce mode. */
+  refus: string[]
+  avertissements: string[]
+  annees: Array<number | null>
+  colonnes_presentes: Record<string, boolean>
+  lignes: number
+  ecarts_sigma: number
+  deja_importe: boolean
+  deviennent_en_regle: Array<{ numero_ordre: string; nom: string }>
+  ne_sont_plus_en_regle: Array<{ numero_ordre: string; nom: string }>
+  autres_changements: number
+  membres_autre_mode: number
+}
+
+export const apercuBilanForco = (exercice: string, file: File, dateSituation: string, mode: BilanMode | null) => {
+  const form = new FormData()
+  form.append('exercice', exercice)
+  form.append('date_situation', dateSituation)
+  if (mode) form.append('bilan_mode', String(mode))
+  form.append('file', file)
+  return apiRequest<BilanForcoApercu>('POST', `${BASE}/imports/bilan-forco/apercu`, form)
+}
+
 /** Lignes d'un import, colonnes du fichier Excel dans leur ordre. */
 export interface TableauImportLignes {
   import_id: number
   source_type: TableauImport['source_type']
+  bilan_mode?: BilanMode | null
+  /** BilanForco : l'année de chacun des trois rangs, si le fichier la donne. */
+  annees?: Array<number | null> | null
   feuilles: Array<{ nom: string; lignes: number }>
   feuille: string | null
   colonnes: string[]
@@ -955,7 +993,7 @@ export interface TableauImportLignes {
   total_signalees: number
   limit: number
   offset: number
-  lignes: Array<{ id: number; ligne: number; valeurs: Array<string | null>; signalements: string[] }>
+  lignes: Array<{ id: number; ligne: number; valeurs: Array<string | null>; signalements: string[]; province_reprise?: boolean }>
 }
 
 export const getTableauImportLignes = (importId: number, params: {
@@ -975,11 +1013,12 @@ export const getTableauImportLignes = (importId: number, params: {
   return apiRequest<TableauImportLignes>('GET', `${BASE}/imports/${importId}/lignes${suffix}`)
 }
 
-export const uploadTableauExcel = (exercice: string, file: File, dateSituation: string, sourceType = 'tableau') => {
+export const uploadTableauExcel = (exercice: string, file: File, dateSituation: string, sourceType = 'tableau', bilanMode?: BilanMode | null) => {
   const form = new FormData()
   form.append('exercice', exercice)
   form.append('date_situation', dateSituation)
   form.append('source_type', sourceType)
+  if (bilanMode) form.append('bilan_mode', String(bilanMode))
   form.append('file', file)
   return apiRequest<TableauImportResult>('POST', `${BASE}/imports`, form)
 }

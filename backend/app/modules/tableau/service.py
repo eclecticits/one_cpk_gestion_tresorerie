@@ -46,7 +46,8 @@ from .models import (
     TableauSourceRow,
 )
 from .official_reference import OfficialExpertRecord, list_official_experts_read_only
-from .source_adapters import SOURCE_TYPES, file_sha256, parse_source_excel, row_sha256
+from .bilan_forco import CLE_MODE, MODE_HISTORIQUE, MODE_RETENUES, MODES, LectureBilan, lire_bilan
+from .source_adapters import SOURCE_TYPES, SourceParseResult, file_sha256, parse_source_excel, row_sha256
 from .report_generator import generate_analyse_report, generate_pv
 from .signature import signature_commission
 from .repository import (
@@ -87,6 +88,7 @@ class ImportOutcome:
     nouveaux_membres: int = 0
     duplicate_detected: bool = False
     source_type: str = "tableau"
+    avertissements: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -790,7 +792,14 @@ async def export_import_annote(db: AsyncSession, organisation_id: int, import_id
         .order_by(TableauSourceRow.id.asc())
     )).scalars().all()
     colonnes = (imp.metadata_json or {}).get("colonnes_source") or {}
-    return build_import_report(rows, colonnes), nom_fichier_annote(imp.file_name)
+    provinces = None
+    if imp.source_type == "bilan_forco":
+        provinces = {
+            numero: province
+            for (_, numero), province in (await provinces_par_membre(db, [organisation_id], imp.exercice)).items()
+        }
+    contenu = build_import_report(rows, colonnes, provinces=provinces, bilan_mode=imp.bilan_mode)
+    return contenu, nom_fichier_annote(imp.file_name)
 
 
 async def import_excel(
@@ -985,10 +994,23 @@ async def import_source_snapshot(
     source_type: str,
     exercice: str,
     date_situation: date,
+    bilan_mode: int | None = None,
+    enregistrer: bool = True,
 ) -> ImportOutcome:
-    """Importe une source détaillée jusqu'au snapshot/contrôle uniquement."""
+    """Importe une source détaillée jusqu'au snapshot/contrôle uniquement.
+
+    `bilan_mode` ne vaut que pour le BilanForco (mode 1 par défaut) ; un fichier
+    refusé n'y laisse aucune trace. `enregistrer=False` écrit sans valider la
+    transaction : l'appelant l'annule (aperçu).
+    """
     if source_type not in SOURCE_TYPES or source_type == "tableau":
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Type de source détaillée invalide")
+    if source_type == "bilan_forco":
+        bilan_mode = MODE_HISTORIQUE if bilan_mode is None else bilan_mode
+        if bilan_mode not in MODES:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Mode d'import du BilanForco inconnu")
+    else:
+        bilan_mode = None
     valider_date_situation(exercice, date_situation)
     digest = file_sha256(content)
     existing_res = await db.execute(
@@ -997,13 +1019,26 @@ async def import_source_snapshot(
             TableauImport.source_type == source_type,
             TableauImport.date_situation == date_situation,
             TableauImport.file_sha256 == digest,
+            # Le même fichier dans l'autre mode est un autre import.
+            *([func.coalesce(TableauImport.bilan_mode, MODE_HISTORIQUE) == bilan_mode] if bilan_mode else []),
         ).order_by(TableauImport.id.desc()).limit(1)
     )
     existing = existing_res.scalars().first()
     if existing is not None:
         return ImportOutcome(imp=existing, total=existing.total_rows, duplicate_detected=True, source_type=source_type)
 
-    parsed = parse_source_excel(content, source_type)
+    lecture: LectureBilan | None = None
+    if bilan_mode:
+        lecture = lire_bilan(content, _exercice_annee(exercice), bilan_mode)
+        if lecture.refus:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Import refusé. " + " ".join(lecture.refus),
+            )
+        if bilan_mode == MODE_RETENUES:
+            await _signaler_provinces_introuvables(db, organisation_id, exercice, lecture)
+        parsed = SourceParseResult(lecture.rows, lecture.errors)
+    else:
+        parsed = parse_source_excel(content, source_type)
     official_rows = (
         await list_official_experts_read_only(db)
         if source_type in {*SOURCES_PERSONNES_PHYSIQUES, "personnes_morales"}
@@ -1015,6 +1050,7 @@ async def import_source_snapshot(
         exercice=exercice,
         date_situation=date_situation,
         source_type=source_type,
+        bilan_mode=bilan_mode,
         file_name=file_name,
         file_sha256=digest,
         file_size=len(content),
@@ -1024,8 +1060,16 @@ async def import_source_snapshot(
         accepted_rows=0,
         rejected_rows=0,
         error_count=len(parsed.errors),
-        error_message="; ".join(str(item.get("message", "")) for item in parsed.errors) or None,
-        metadata_json={"pipeline": "raw_snapshot_only", "source_type": source_type},
+        error_message=(
+            # Le détail est sur chaque ligne ; des dizaines d'écarts de Σ mis bout à bout seraient illisibles.
+            (f"{len({(e.get('feuille'), e.get('ligne')) for e in parsed.errors})} ligne(s) signalée(s)" if parsed.errors else None)
+            if bilan_mode == MODE_RETENUES
+            else "; ".join(str(item.get("message", "")) for item in parsed.errors) or None
+        ),
+        metadata_json={
+            "pipeline": "raw_snapshot_only", "source_type": source_type,
+            **({"bilan_mode": bilan_mode, "annees": lecture.annees} if lecture else {}),
+        },
     )
     db.add(imp)
     try:
@@ -1072,7 +1116,10 @@ async def import_source_snapshot(
         imp.status = "error" if not parsed.rows else ("partial" if rejected or parsed.errors else "completed")
         imp.error_count = len(parsed.errors) + rejected
         imp.metadata_json = {**(imp.metadata_json or {}), **_colonnes_source(parsed.rows)}
-        await db.commit()
+        if enregistrer:
+            await db.commit()
+        else:
+            await db.flush()
     except Exception:
         await db.rollback()
         raise
@@ -1091,7 +1138,112 @@ async def import_source_snapshot(
         ],
         duplicate_detected=False,
         source_type=source_type,
+        avertissements=lecture.avertissements if lecture else [],
     )
+
+
+async def _signaler_provinces_introuvables(
+    db: AsyncSession, organisation_id: int, exercice: str, lecture: LectureBilan,
+) -> None:
+    """La province absente du fichier se lit dans la Base ; introuvables, on dit combien.
+
+    Un seul avertissement pour le fichier : une synthèse nationale liste des centaines
+    de membres d'autres conseils, et les signaler un à un noierait les écarts de Σ.
+    """
+    sans_province = [r for r in lecture.rows if not str(r.normalized_data.get("province_attache") or "").strip()]
+    if not sans_province:
+        return
+    provinces = await provinces_par_membre(db, [organisation_id], exercice)
+    introuvables = sum(
+        1 for r in sans_province
+        if (organisation_id, _norm_numero_ordre(r.business_key_candidate) or "") not in provinces
+    )
+    if introuvables:
+        lecture.avertissements.append(
+            f"Province absente du fichier et introuvable dans la Base pour {introuvables} ligne(s) : "
+            "elle affichera « — »."
+        )
+
+
+async def apercu_bilan_forco(
+    db: AsyncSession,
+    user: User,
+    organisation_id: int,
+    file_name: str,
+    content: bytes,
+    exercice: str,
+    date_situation: date,
+    bilan_mode: int | None = None,
+) -> dict[str, Any]:
+    """Ce que donnerait l'import d'un BilanForco, sans rien enregistrer.
+
+    Le bilan est importé pour de bon dans une transaction annulée ensuite : les
+    verdicts annoncés sont ceux que la Base calculerait, pas une estimation.
+    """
+    if bilan_mode is not None and bilan_mode not in MODES:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Mode d'import du BilanForco inconnu")
+    valider_date_situation(exercice, date_situation)
+    lecture = lire_bilan(content, _exercice_annee(exercice), bilan_mode)
+    resultat: dict[str, Any] = {
+        "mode_propose": lecture.mode_propose,
+        "mode": lecture.mode,
+        "refus": lecture.refus,
+        "avertissements": lecture.avertissements,
+        "annees": lecture.annees,
+        "colonnes_presentes": lecture.colonnes_presentes,
+        "lignes": len(lecture.rows),
+        "ecarts_sigma": lecture.ecarts_sigma,
+        "deja_importe": False,
+        "deviennent_en_regle": [],
+        "ne_sont_plus_en_regle": [],
+        "autres_changements": 0,
+        "membres_autre_mode": 0,
+    }
+    if lecture.refus:
+        return resultat
+
+    if lecture.mode == MODE_RETENUES:
+        await _signaler_provinces_introuvables(db, organisation_id, exercice, lecture)
+
+    async def situation() -> dict[tuple[str, str], tuple[str | None, int | None]]:
+        base = await get_base_tableau(db, [organisation_id], exercice=exercice)
+        membres: dict[tuple[str, str], tuple[str | None, int | None]] = {}
+        for ligne in [*base["dossiers"], *base["membres_a_completer"]]:
+            lire = ligne.get if isinstance(ligne, dict) else (lambda cle, source=ligne: getattr(source, cle, None))
+            bilan = lire("heures_bilan")
+            membres[(lire("numero_ordre") or "", lire("nom") or "")] = (
+                lire("conclusion"), bilan.get(CLE_MODE) if isinstance(bilan, dict) else None,
+            )
+        return membres
+
+    try:
+        avant = await situation()
+        outcome = await import_source_snapshot(
+            db, user, organisation_id, file_name, content, "bilan_forco", exercice, date_situation,
+            bilan_mode=lecture.mode, enregistrer=False,
+        )
+        if outcome.duplicate_detected:
+            resultat["deja_importe"] = True
+            return resultat
+        apres = await situation()
+    finally:
+        await db.rollback()
+
+    for cle in sorted(apres, key=lambda c: c[1]):
+        nouvelle, mode_lu = apres[cle]
+        ancienne = avant.get(cle, (None, None))[0]
+        if mode_lu is not None and mode_lu != lecture.mode:
+            resultat["membres_autre_mode"] += 1
+        if nouvelle == ancienne:
+            continue
+        membre = {"numero_ordre": cle[0], "nom": cle[1]}
+        if nouvelle == verdict_engine.INSCRIT:
+            resultat["deviennent_en_regle"].append(membre)
+        elif ancienne == verdict_engine.INSCRIT:
+            resultat["ne_sont_plus_en_regle"].append(membre)
+        else:
+            resultat["autres_changements"] += 1
+    return resultat
 
 
 def _extract_order_from_member(value: Any) -> str | None:

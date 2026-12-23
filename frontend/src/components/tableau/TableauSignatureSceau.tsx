@@ -464,8 +464,8 @@ function EditeurDisposition(props: {
       )}
       <p className={styles.aide}>
         {canEdit
-          ? 'Faites glisser la signature et le sceau dans le cadre pointillé, réglez leur taille. Le rapport complet définitif, en PDF et en Excel, reprend cette disposition.'
-          : 'Disposition reprise par le rapport complet définitif, en PDF et en Excel.'}
+          ? 'Faites glisser la signature et le sceau dans le cadre pointillé, réglez leur taille. Le rapport complet définitif, en PDF, reprend cette disposition.'
+          : 'Disposition reprise par le rapport complet définitif, en PDF.'}
       </p>
     </div>
   )

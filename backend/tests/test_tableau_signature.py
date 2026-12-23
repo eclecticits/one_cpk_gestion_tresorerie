@@ -46,7 +46,7 @@ def _donnees(definitif: bool = True):
     return R.construire_donnees([dossier], ctx)
 
 
-def test_la_signature_clot_le_pdf_et_l_excel():
+def test_la_signature_clot_le_pdf_jamais_l_excel():
     with pdfplumber.open(io.BytesIO(R.build_pdf(_donnees()))) as pdf:
         derniere = pdf.pages[-1].extract_text() or ""
     lignes = [l.strip() for l in derniere.splitlines()]
@@ -54,8 +54,8 @@ def test_la_signature_clot_le_pdf_et_l_excel():
     assert lignes[debut + 1:debut + 3] == ["Présidente", "KABILA Marie"]
 
     classeur = openpyxl.load_workbook(io.BytesIO(R.build_excel(_donnees())))
-    valeurs = [c.value for c in classeur.worksheets[-1]["B"] if c.value]
-    assert valeurs[-3:] == SIGNATURE.lignes()
+    valeurs = [c.value for ws in classeur.worksheets for ligne in ws.iter_rows() for c in ligne]
+    assert not set(SIGNATURE.lignes()) & set(valeurs)
 
 
 def test_un_projet_ne_porte_pas_la_signature():
@@ -150,7 +150,7 @@ def _avec_images(definitif: bool):
     return donnees
 
 
-def test_signature_et_sceau_poses_sur_le_definitif_seulement():
+def test_signature_et_sceau_poses_sur_le_pdf_definitif_seulement():
     with pdfplumber.open(io.BytesIO(R.build_pdf(_avec_images(True)))) as pdf:
         assert len(pdf.pages[-1].images) == 2
         lignes = [l.strip() for l in (pdf.pages[-1].extract_text() or "").splitlines()]
@@ -158,7 +158,7 @@ def test_signature_et_sceau_poses_sur_le_definitif_seulement():
     debut = lignes.index(SIGNATURE.commission)
     assert lignes[debut + 1:debut + 3] == ["Présidente", "KABILA Marie"]
     classeur = openpyxl.load_workbook(io.BytesIO(R.build_excel(_avec_images(True))))
-    assert len(classeur.worksheets[-1]._images) == 2
+    assert not any(ws._images for ws in classeur.worksheets)
 
     with pdfplumber.open(io.BytesIO(R.build_pdf(_avec_images(False)))) as pdf:
         assert all(not page.images for page in pdf.pages)
@@ -267,9 +267,6 @@ def test_le_pdf_pose_chaque_image_a_la_place_et_a_la_taille_choisies():
     gauche_zone = droite_utile - 80 * mm
     assert abs((signature["x0"] + signature["x1"]) / 2 - (gauche_zone + 60 * mm)) < 1
     assert abs((sceau["x0"] + sceau["x1"]) / 2 - (gauche_zone + 15 * mm)) < 1
-
-    classeur = openpyxl.load_workbook(io.BytesIO(R.build_excel(donnees)))
-    assert len(classeur.worksheets[-1]._images) == 2
 
 
 @pytest.mark.asyncio

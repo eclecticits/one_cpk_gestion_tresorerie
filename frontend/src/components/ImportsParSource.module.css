@@ -373,6 +373,28 @@
   color: color-mix(in srgb, #fff 80%, transparent) !important;
 }
 
+/* Deux rangées d'en-tête (BilanForco, mode 2) : tout l'en-tête reste collé. */
+.table thead:has(.subHead) {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.table thead:has(.subHead) th {
+  position: static;
+}
+
+.table th.groupCell {
+  border-left: 1px solid color-mix(in srgb, #fff 35%, transparent);
+  text-align: center;
+}
+
+.fromBase {
+  display: block;
+  color: #64748b;
+  font-size: 11px;
+}
+
 .emptyCell {
   color: #cbd5e1 !important;
 }

@@ -1,6 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as XLSX from 'xlsx'
-import { downloadTableauImportAnnote, uploadTableauExcel, type TableauImportResult } from '../api/tableau'
+import {
+  apercuBilanForco, downloadTableauImportAnnote, uploadTableauExcel,
+  type BilanForcoApercu, type BilanMode, type TableauImportResult,
+} from '../api/tableau'
+import ApercuBilanForco from './ApercuBilanForco'
 import styles from './ImportModules.module.css'
 
 interface ImportTableauDossiersProps {
@@ -76,10 +80,9 @@ const SOURCES: Record<SourceType, {
     title: 'Source détaillée — BilanForco',
     description: 'Synthèse des bilans Forco sur 3 ans : formations, heures déclarées et validées.',
     accent: 'expertAccentSec',
-    required: ['N° ordre', 'Membre'],
+    required: ['N° ordre', 'Membre', 'Hv1', 'Hv2', 'Hv3', 'Hr1 à Hr3 et Σ (mode 2)'],
     optional: [
-      'Province', 'N1', 'Hd1', 'Hv1', 'N2', 'Hd2', 'Hv2', 'N3', 'Hd3', 'Hv3',
-      'Σ', '%120H',
+      'Province', 'Année 1 à 3', 'N1 à N3', 'Hd1', 'Hd2', 'Hd3', 'Σ (mode 1)', '%120H',
     ],
   },
   stagiaires: {
@@ -107,6 +110,12 @@ const COLONNES_STAGIAIRES = [
 const COLONNES_BILAN_FORCO = [
   'N° ordre', 'Membre', 'Province', 'N1', 'Hd1', 'Hv1', 'N2', 'Hd2', 'Hv2',
   'N3', 'Hd3', 'Hv3', 'Σ', '%120H',
+]
+
+// Mode 2 : les heures retenues (Hr) en plus, dont Σ est le total.
+const COLONNES_BILAN_FORCO_RETENUES = [
+  'N° ordre', 'Membre', 'Province', 'Année 1', 'Hd1', 'Hv1', 'Hr1', 'Année 2', 'Hd2', 'Hv2', 'Hr2',
+  'Année 3', 'Hd3', 'Hv3', 'Hr3', 'Σ',
 ]
 
 const CATEGORIES = ['Société', 'EC Cabinet', 'EC Indépendant', 'EC Salarié', 'Stagiaire']
@@ -195,10 +204,39 @@ export default function ImportTableauDossiers({ exercice, onExerciceChange, onIm
     errors: TableauImportResult['errors']
   }) | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  // BilanForco : le mode choisi à la main, sinon celui que le serveur propose.
+  const [modeChoisi, setModeChoisi] = useState<BilanMode | null>(null)
+  const [apercu, setApercu] = useState<BilanForcoApercu | null>(null)
+  const [apercuEnCours, setApercuEnCours] = useState(false)
+  const [apercuErreur, setApercuErreur] = useState<string | null>(null)
+  const estBilan = sourceType === 'bilan_forco'
+  const mode = modeChoisi ?? apercu?.mode ?? null
+
+  // Tout changement de fichier, d'exercice, de date ou de mode périme l'aperçu.
+  useEffect(() => {
+    setApercu(null)
+    setApercuErreur(null)
+    if (!estBilan || !fichier || !/20\d{2}/.test(exercice) || !dateSituation) {
+      setApercuEnCours(false)
+      return
+    }
+    let annule = false
+    setApercuEnCours(true)
+    const attente = window.setTimeout(() => {
+      apercuBilanForco(exercice.trim(), fichier, dateSituation, modeChoisi)
+        .then(resultat => { if (!annule) setApercu(resultat) })
+        .catch((error: any) => {
+          if (!annule) setApercuErreur(String(error?.data?.detail || error?.message || "L'aperçu n'a pas pu être calculé."))
+        })
+        .finally(() => { if (!annule) setApercuEnCours(false) })
+    }, 300)
+    return () => { annule = true; window.clearTimeout(attente) }
+  }, [estBilan, fichier, exercice, dateSituation, modeChoisi])
 
   const source = SOURCES[sourceType]
   const totalLignes = feuilles.reduce((sum, f) => sum + f.lignes, 0)
   const canImport = !importing && !!fichier && !!exercice.trim() && !!dateSituation
+    && (!estBilan || (!!apercu && apercu.refus.length === 0))
 
   const downloadTemplate = () => {
     if (sourceType === 'personnes_physiques') {
@@ -310,11 +348,14 @@ export default function ImportTableauDossiers({ exercice, onExerciceChange, onIm
     }
 
     if (sourceType === 'bilan_forco') {
-      const exemple = ['EC/19.99005', 'EXEMPLE Jean', 'KINSHASA', 4, 23, 23, 8, 43, 35, 5, 66, 62.5, 120.5, 100]
-      const ws = XLSX.utils.aoa_to_sheet([COLONNES_BILAN_FORCO, exemple])
+      const avecRetenues = mode === 2
+      const exemple = avecRetenues
+        ? ['EC/19.99005', 'EXEMPLE Jean', 'KINSHASA', 2024, 70, 60, 60, 2025, 45, 38.5, 38.5, 2026, 50, 40, 21.5, 120]
+        : ['EC/19.99005', 'EXEMPLE Jean', 'KINSHASA', 4, 23, 23, 8, 43, 35, 5, 66, 62.5, 120.5, 100]
+      const ws = XLSX.utils.aoa_to_sheet([avecRetenues ? COLONNES_BILAN_FORCO_RETENUES : COLONNES_BILAN_FORCO, exemple])
       const wb = XLSX.utils.book_new()
       XLSX.utils.book_append_sheet(wb, ws, 'Sheet1')
-      XLSX.writeFile(wb, 'Synthese_bilans_Forco.xlsx')
+      XLSX.writeFile(wb, avecRetenues ? 'Synthese_bilans_Forco_mode_2.xlsx' : 'Synthese_bilans_Forco.xlsx')
       return
     }
 
@@ -336,6 +377,7 @@ export default function ImportTableauDossiers({ exercice, onExerciceChange, onIm
     setFichier(null)
     setFeuilles([])
     setLectureErreur(null)
+    setModeChoisi(null)
     if (fileInputRef.current) fileInputRef.current.value = ''
   }
 
@@ -346,6 +388,7 @@ export default function ImportTableauDossiers({ exercice, onExerciceChange, onIm
     if (!file) return
     setResult(null)
     setAnnoteErreur(null)
+    setModeChoisi(null)
     setFichier(file)
     setFeuilles([])
     setLectureErreur(null)
@@ -375,7 +418,7 @@ export default function ImportTableauDossiers({ exercice, onExerciceChange, onIm
     setResult(null)
     setAnnoteErreur(null)
     try {
-      const res = await uploadTableauExcel(exercice.trim(), fichier, dateSituation, sourceType)
+      const res = await uploadTableauExcel(exercice.trim(), fichier, dateSituation, sourceType, estBilan ? mode : null)
       setResult({ ...res, errors: res.errors || [] })
       if (res.success) {
         viderFichier()
@@ -493,6 +536,18 @@ export default function ImportTableauDossiers({ exercice, onExerciceChange, onIm
           <span className={styles.selectedFileName}>{fichier?.name || 'Aucun fichier sélectionné'}</span>
         </div>
       </section>
+
+      {estBilan && (
+        <ApercuBilanForco
+          mode={mode}
+          onModeChange={setModeChoisi}
+          apercu={apercu}
+          enCours={apercuEnCours}
+          erreur={apercuErreur}
+          fichierChoisi={!!fichier}
+          disabled={importing}
+        />
+      )}
 
       <section className={styles.importGridSection}>
         <div className={styles.importCard}>
@@ -625,7 +680,7 @@ export default function ImportTableauDossiers({ exercice, onExerciceChange, onIm
           Retirer le fichier
         </button>
         <button type="button" className={styles.primaryImportButton} onClick={handleImport} disabled={!canImport}>
-          {importing ? 'Import en cours...' : `Importer ${source.shortTitle}`}
+          {importing ? 'Import en cours...' : `Importer ${source.shortTitle}${estBilan && mode ? ` en mode ${mode}` : ''}`}
         </button>
       </footer>
     </div>

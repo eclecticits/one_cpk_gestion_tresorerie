@@ -22,6 +22,7 @@ from typing import Any, Iterable
 from xml.sax.saxutils import escape
 
 from . import verdict as verdict_engine
+from .bilan_forco import CLE_MODE, LIBELLES_MODES, MODE_HISTORIQUE, MODE_RETENUES, nombre as heures_lues
 from .signature import ZONE_HAUTEUR_MM, ZONE_LARGEUR_MM, Signature
 
 # Même découpage que le Tableau publié : une section, une liste, ses propres statistiques.
@@ -85,7 +86,7 @@ class ContexteRapport:
     logo: bytes | None = None
     # Rapport limité à une catégorie (« EC Cabinet »…) ; None : toutes.
     categorie: str | None = None
-    # Commission Tableau du conseil et son président, en fin de rapport.
+    # Commission Tableau du conseil et son président, en fin du PDF.
     signature: Signature | None = None
     # Par défaut un projet : titre « Projet de… », filigrane, pas de signature.
     # Seul le rapport coché « définitif » porte le titre officiel et la signature.
@@ -220,6 +221,75 @@ def _libelle_anciennete(dossier: dict[str, Any], ctx: ContexteRapport) -> str | 
     return verdict_engine.libelle_anciennete(dossier.get("numero_ordre"), ctx.exercice_annee) or _txt(dossier.get("anciennete")) or None
 
 
+def _bilan_excel(groupe: list[dict[str, Any]], ctx: ContexteRapport, avec_sigma: bool) -> dict[str, Any] | None:
+    """Le détail du bilan Forco de chaque membre, pour la liste Excel seulement.
+
+    HD et HV par année ; HR en plus dès qu'un membre vient d'un bilan du mode 2.
+    Une heure absente du fichier s'écrit « — », jamais 0. `etats` dit, cellule par
+    cellule, l'année sous le minimum annuel (« court ») et celle que le palier du
+    membre ne juge pas (« hors »). None si aucun membre n'a de bilan.
+    """
+    bilans = [d["heures_bilan"] if isinstance(d.get("heures_bilan"), dict) else None for d in groupe]
+    if not any(bilans):
+        return None
+    modes = [b and (MODE_RETENUES if b.get(CLE_MODE) == MODE_RETENUES else MODE_HISTORIQUE) for b in bilans]
+    presents = sorted({m for m in modes if m})
+    lettres = "dvr" if MODE_RETENUES in presents else "dv"
+    colonnes_hv = verdict_engine.COLONNES_BILAN_FORCO
+    entetes = []
+    for rang in range(1, len(colonnes_hv) + 1):
+        # Hv3 est l'année de l'exercice, comme partout où les paliers la jugent.
+        annee = ctx.exercice_annee - (len(colonnes_hv) - rang) if ctx.exercice_annee else f"année {rang}"
+        entetes += [f"H{lettre.upper()} {annee}" for lettre in lettres]
+    if avec_sigma:
+        entetes.append("Σ")
+    entetes.append("Heures manquantes")
+    if len(presents) > 1:
+        entetes.append("Mode du bilan")
+
+    lignes, etats = [], []
+    for d, bilan, mode in zip(groupe, bilans, modes):
+        lire = (bilan or {}).get
+        palier = ctx.reglages.palier_formation(d.get("numero_ordre"), ctx.exercice_annee)
+        ligne: list[Any] = []
+        etat: list[str | None] = []
+        for colonne in colonnes_hv:
+            for lettre in lettres:
+                valeur = heures_lues(lire(f"H{lettre}{colonne[-1]}"))
+                ligne.append("—" if valeur is None else valeur)
+                if not bilan or not palier:
+                    etat.append(None)
+                elif colonne not in palier["colonnes"]:
+                    etat.append("hors")
+                else:
+                    minimum = palier.get("par_an_min")
+                    etat.append("court" if lettre == "v" and minimum is not None and (valeur or 0) < minimum else None)
+        if avec_sigma:
+            sigma = heures_lues(lire("Σ"))
+            ligne.append("—" if sigma is None else sigma)
+        # Ce qui manque au total que juge la règle ; le minimum par année se lit en rouge.
+        faites = verdict_engine._heures_formation(d, palier)
+        if faites is None or _etat_critere(d, "formation", ctx) == "exempte":
+            ligne.append("—")
+        else:
+            ligne.append(round(max(ctx.reglages.seuil_formation(d, ctx.exercice_annee) - faites, 0), 2))
+        if len(presents) > 1:
+            ligne.append(mode or "—")
+        lignes.append(ligne)
+        etats.append(etat + [None] * (len(ligne) - len(etat)))
+    source = LIBELLES_MODES[presents[0]] if len(presents) == 1 else "modes 1 et 2, voir la dernière colonne du bilan"
+    legende = f"Bilan Forco — {source}. Rouge : année sous le minimum annuel. Gris : année non jugée pour ce membre."
+    manquantes = entetes.index("Heures manquantes")
+    if any(
+        ligne[manquantes] not in ("—", 0) and classe_conclusion(d.get("conclusion")) == verdict_engine.INSCRIT
+        for d, ligne in zip(groupe, lignes)
+    ):
+        legende += " En règle malgré des heures manquantes : admis par délibération."
+    return {
+        "entetes": entetes, "lignes": lignes, "etats": etats, "legende": legende,
+    }
+
+
 def _section(categorie: str, titre: str, feuille: str, groupe: list[dict[str, Any]], ctx: ContexteRapport) -> dict[str, Any]:
     """La liste d'une section, avec les seules colonnes de critères qui la concernent."""
     groupe = sorted(groupe, key=lambda d: nom_complet(d).casefold())
@@ -265,7 +335,9 @@ def _section(categorie: str, titre: str, feuille: str, groupe: list[dict[str, An
     colonnes = [(libelle, lire, False) for libelle, lire, facultative in colonnes if not facultative or any(lire(d) for d in groupe)]
     entetes = ["N°"] + [libelle for libelle, _, _ in colonnes]
     lignes = [[index] + [lire(d) for _, lire, _ in colonnes] for index, d in enumerate(groupe, 1)]
-    return {"categorie": categorie, "titre": titre, "feuille": feuille, "total": len(groupe), "entetes": entetes, "lignes": lignes}
+    return {"categorie": categorie, "titre": titre, "feuille": feuille, "total": len(groupe), "entetes": entetes, "lignes": lignes,
+            # Le NHV est déjà le Σ du bilan ; affiché en OUI/NON, Σ s'ajoute au détail.
+            "bilan": _bilan_excel(groupe, ctx, ctx.formation == "oui_non") if "formation" in criteres else None}
 
 
 def _conclusions(groupe: list[dict[str, Any]]) -> dict[str, int]:
@@ -434,6 +506,7 @@ def _section_retours(membres: list[dict[str, Any]], ctx: ContexteRapport) -> dic
         "total": len(groupe),
         "entetes": entetes,
         "lignes": lignes,
+        "bilan": _bilan_excel(groupe, ctx, avec_sigma=True),
     }
 
 
@@ -480,7 +553,8 @@ def nom_fichier(ctx: ContexteRapport, extension: str, perimetre: str) -> str:
 
 
 def signature_affichee(ctx: ContexteRapport) -> Signature | None:
-    """Un projet ne se signe pas : la signature n'apparaît que sur le définitif."""
+    """Signature et sceau du PDF : un projet ne se signe pas, seul le définitif les porte.
+    L'Excel, modifiable, n'en porte jamais."""
     return ctx.signature if ctx.definitif else None
 
 
@@ -715,11 +789,34 @@ def build_excel(d: dict[str, Any]) -> bytes:
     # Ensuite, la liste : une feuille par section, comme le Tableau publié.
     tailles = {"N°": 6, "N° d'ordre": 15, "E-mail": 30, "N° téléphone": 18, "Sexe": 6, "En exercice": 12, "NHV": 8}
     larges = {"Nom, post-noms et prénoms", "Dénomination", "Raison sociale", "Cabinet d'attache", "Employeur", "Associé gérant"}
-    tailles |= {"Catégorie": 16, "Année du retour": 14, "Régularisation": 38, "Conclusion": 16}
+    tailles |= {entete: 10 for section in sections_a_lister(d) if section.get("bilan") for entete in section["bilan"]["entetes"]}
+    tailles |= {"Heures manquantes": 12, "Mode du bilan": 10, "Catégorie": 16, "Année du retour": 14, "Régularisation": 38, "Conclusion": 16}
     for section in sections_a_lister(d):
         ws = feuille(section["feuille"], section["titre"], f"{ctx.organisation} · {section['total']} membres")
-        matrice(ws, 4, section["entetes"], section["lignes"], tableau=True)
-        for colonne, entete in enumerate(section["entetes"], 1):
+        entetes, lignes, bilan = section["entetes"], section["lignes"], section.get("bilan")
+        if bilan:
+            # Le détail suit le NHV ; sans cette colonne, il précède la conclusion.
+            place = entetes.index("NHV") + 1 if "NHV" in entetes else len(entetes) - 1
+            entetes = [*entetes[:place], *bilan["entetes"], *entetes[place:]]
+            lignes = [[*l[:place], *b, *l[place:]] for l, b in zip(lignes, bilan["lignes"])]
+        matrice(ws, 4, entetes, lignes, tableau=True)
+        if bilan:
+            ws["A3"] = bilan["legende"]
+            ws["A3"].font = Font(size=9, color=GRIS_TEXTE)
+            # Beaucoup de colonnes : le numéro et le nom restent visibles en défilant.
+            ws.freeze_panes = ws.cell(5, 4)
+            for colonne in range(place + 1, place + 1 + len(bilan["entetes"])):
+                ws.cell(4, colonne).fill = PatternFill("solid", fgColor=MARINE)
+                for rang, etats in enumerate(bilan["etats"]):
+                    cellule = ws.cell(5 + rang, colonne)
+                    cellule.alignment = Alignment(horizontal="right", vertical="top")
+                    etat = etats[colonne - place - 1]
+                    if etat == "court":
+                        cellule.fill = PatternFill("solid", fgColor="FDE2E2")
+                        cellule.font = Font(bold=True, color="B91C1C")
+                    elif etat == "hors":
+                        cellule.font = Font(color="8A95A0")
+        for colonne, entete in enumerate(entetes, 1):
             ws.column_dimensions[get_column_letter(colonne)].width = tailles.get(entete, 36 if entete in larges else 13)
 
     if d["stagiaires"]:
@@ -729,71 +826,9 @@ def build_excel(d: dict[str, Any]) -> bytes:
         for index, largeur in enumerate([15, 34, 6, 18, 30], 1):
             ws.column_dimensions[get_column_letter(index)].width = largeur
 
-    signature = signature_affichee(ctx)
-    if signature:
-        ws = wb.worksheets[-1]
-        ligne = ws.max_row + 3
-        commission, qualite, *nom = signature.lignes()
-        ws.cell(ligne, 2, commission).font = Font(bold=True, color=MARINE)
-        ws.cell(ligne + 1, 2, qualite).font = Font(color=MARINE)
-        # La zone de signature (mêmes mm que le PDF) court sur les lignes suivantes ; le nom dessous.
-        hauteur_ligne_px = 20  # 15 points, la hauteur par défaut d'une ligne
-        lignes_zone = -(-round(ZONE_HAUTEUR_MM * PX_PAR_MM) // hauteur_ligne_px)
-        for rang, n in enumerate(nom):
-            ws.cell(ligne + 2 + lignes_zone + rang, 2, n).font = Font(bold=True, color=MARINE)
-        placement = signature.placement()
-        ordre = [("signature", signature.image), ("sceau", signature.sceau)]
-        if not placement["sceau_dessus"]:
-            ordre.reverse()
-        for genre, contenu in ordre:
-            if contenu:
-                _poser_image_excel(ws, contenu, placement[genre], colonne=2, ligne=ligne + 2, hauteur_ligne_px=hauteur_ligne_px)
-
     tampon = io.BytesIO()
     wb.save(tampon)
     return tampon.getvalue()
-
-
-PX_PAR_MM = 96 / 25.4
-
-
-def _largeur_colonne_px(ws, index: int) -> float:
-    """Largeur affichée d'une colonne, en pixels (largeur Excel en caractères × 7 + 5)."""
-    from openpyxl.utils import get_column_letter
-
-    dimension = ws.column_dimensions.get(get_column_letter(index))
-    largeur = dimension.width if dimension is not None and dimension.width else 8.43
-    return largeur * 7 + 5
-
-
-def _poser_image_excel(ws, contenu: bytes, place: dict, *, colonne: int, ligne: int, hauteur_ligne_px: int) -> None:
-    """Pose l'image à `place` (centre et largeur en mm dans la zone qui part de la cellule
-    `colonne`/`ligne`) : l'ancre est la cellule où tombe son coin, décalée au pixel près."""
-    from openpyxl.drawing.image import Image as ImageExcel
-    from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
-    from openpyxl.drawing.xdr import XDRPositiveSize2D
-    from openpyxl.utils.units import pixels_to_EMU
-
-    try:
-        image = ImageExcel(io.BytesIO(contenu))
-        largeur_px = place["largeur"] * PX_PAR_MM
-        hauteur_px = largeur_px * image.height / image.width
-    except (OSError, ValueError, ZeroDivisionError):
-        return
-    gauche = max(place["x"] * PX_PAR_MM - largeur_px / 2, 0.0)
-    haut = max(place["y"] * PX_PAR_MM - hauteur_px / 2, 0.0)
-    col = colonne
-    while gauche >= _largeur_colonne_px(ws, col):
-        gauche -= _largeur_colonne_px(ws, col)
-        col += 1
-    rang = ligne + int(haut // hauteur_ligne_px)
-    haut -= (rang - ligne) * hauteur_ligne_px
-    image.width, image.height = largeur_px, hauteur_px
-    image.anchor = OneCellAnchor(
-        _from=AnchorMarker(col=col - 1, colOff=pixels_to_EMU(int(gauche)), row=rang - 1, rowOff=pixels_to_EMU(int(haut))),
-        ext=XDRPositiveSize2D(pixels_to_EMU(int(largeur_px)), pixels_to_EMU(int(hauteur_px))),
-    )
-    ws.add_image(image)
 
 
 # ── PDF ──────────────────────────────────────────────────────────────────────

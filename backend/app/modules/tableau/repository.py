@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
+from .bilan_forco import CLE_MODE, MODE_HISTORIQUE
 from .excel_import import _strip_accents
 from .rapport_complet import NUMERO_FACTICE
 from .models import (
@@ -638,13 +639,14 @@ def _ligne_bilan_forco(organisation_id, numero_ordre, exercice: str, valeur):
     """Une valeur de la ligne du membre dans le dernier bilan Forco de l'exercice.
 
     Le bilan n'est conservé que tel qu'importé : la ligne source se rattache par
-    le N° d'ordre. `valeur` reçoit cette ligne et rend l'expression à lire.
+    le N° d'ordre. `valeur` reçoit cette ligne et son import, et rend
+    l'expression à lire.
     Absent de tout bilan, la sous-requête ne rend rien.
     """
     ligne = aliased(TableauSourceRow)
     imp = aliased(TableauImport)
     return (
-        select(valeur(ligne))
+        select(valeur(ligne, imp))
         .join(imp, imp.id == ligne.import_id)
         .where(
             imp.source_type == "bilan_forco",
@@ -659,13 +661,20 @@ def _ligne_bilan_forco(organisation_id, numero_ordre, exercice: str, valeur):
     )
 
 
+def _heures_et_mode(ligne, imp):
+    """La ligne du bilan, avec le mode de l'import d'où elle vient."""
+    return ligne.raw_data.op("||", return_type=JSONB)(
+        func.jsonb_build_object(CLE_MODE, func.coalesce(imp.bilan_mode, MODE_HISTORIQUE), type_=JSONB)
+    )
+
+
 def _nhv_bilan_forco(organisation_id, numero_ordre, exercice: str):
     """Heures validées d'un membre : la colonne « Σ » du dernier bilan Forco.
 
     Un membre que le bilan liste sans cumul n'a rien validé : zéro, pas
     « inconnu ». Absent de tout bilan, l'appelant garde sa valeur de repli.
     """
-    def cumul(ligne):
+    def cumul(ligne, _imp):
         texte = func.replace(func.trim(ligne.raw_data["Σ"].astext), ",", ".")
         return case((texte.op("~")(r"^\d+(\.\d+)?$"), cast(texte, Numeric(8, 2))), else_=literal(0))
 
@@ -1014,7 +1023,7 @@ def _avec_heures_bilan(lignes, exercice: str) -> list:
         elif colonne.name == "heures_bilan":
             colonne = case(
                 (morale, colonne),
-                else_=_ligne_bilan_forco(lignes.c.organisation_id, lignes.c.numero_ordre, exercice, lambda ligne: ligne.raw_data),
+                else_=_ligne_bilan_forco(lignes.c.organisation_id, lignes.c.numero_ordre, exercice, _heures_et_mode),
             ).label("heures_bilan")
         colonnes.append(colonne)
     return colonnes

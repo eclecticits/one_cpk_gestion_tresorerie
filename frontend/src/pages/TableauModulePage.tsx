@@ -221,6 +221,7 @@ function nhvRetenu(nhv: number | null, detail: TableauFormationDetail | null | u
   for (const annee of detail.annees) {
     if (annee.conforme === false && annee.minimum != null) lignes.push(note(`${annee.annee} : ${heuresCourtes(annee.heures)}, moins de ${heuresCourtes(annee.minimum)}`))
   }
+  if (detail.mode === 2) lignes.push(note('heures retenues (mode 2)'))
   const survol = [
     ...detail.ecartees.map(a => `${a.annee} : ${heuresCourtes(a.heures)} (non retenue)`),
     ...detail.annees.map(a => `${a.annee} : ${heuresCourtes(a.heures)}${a.minimum != null ? ` sur ${heuresCourtes(a.minimum)} minimum` : ''}`),
@@ -2991,7 +2992,7 @@ export default function TableauModulePage() {
                 {canExport && <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: '8px', padding: '16px', flex: 1, minWidth: '280px' }}>
                   <h3 style={{ fontSize: '13px', fontWeight: '600', marginBottom: '6px' }}>Rapport complet (PDF et Excel)</h3>
                   <p style={{ fontSize: '12px', color: '#6b7280', marginBottom: '8px' }}>
-                    La synthèse graphique en tête, puis la liste des membres.
+                    La synthèse graphique en tête, puis la liste des membres. L'Excel détaille aussi le bilan Forco de chacun, année par année.
                   </p>
                   <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
                     <label style={{ flex: 1, fontSize: '12px', color: '#4b5563' }}>
@@ -3090,7 +3091,7 @@ export default function TableauModulePage() {
                       <strong>Rapport définitif</strong>
                       <span style={{ display: 'block', color: '#6b7280', marginTop: '2px' }}>
                         {rapportDefinitif
-                          ? 'Titre « Rapport Tableau », signature de la Commission, sans filigrane.'
+                          ? 'Titre « Rapport Tableau », sans filigrane. Signature et sceau sur le PDF seulement.'
                           : 'Non coché : projet de rapport, filigrane « PROJET », sans signature.'}
                       </span>
                     </span>

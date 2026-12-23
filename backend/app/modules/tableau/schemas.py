@@ -12,6 +12,7 @@ class TableauImportOut(BaseModel):
     exercice: str
     date_situation: date
     source_type: str = "tableau"
+    bilan_mode: int | None = None
     file_name: str
     file_sha256: str | None = None
     file_size: int | None = None
@@ -486,6 +487,7 @@ class TableauImportResult(BaseModel):
     exercice: str
     date_situation: date
     source_type: str = "tableau"
+    bilan_mode: int | None = None
     file_name: str
     status: str = "completed"
     duplicate_detected: bool = False

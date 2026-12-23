@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, SmallInteger, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -24,6 +24,8 @@ class TableauImport(Base):
     exercice: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
     date_situation: Mapped[Date] = mapped_column(Date, nullable=False, index=True)
     source_type: Mapped[str] = mapped_column(String(30), nullable=False, default="tableau", index=True)
+    # BilanForco : 1 = heures déclarées et validées ; 2 = heures retenues en plus.
+    bilan_mode: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     file_name: Mapped[str] = mapped_column(String(255), nullable=False)
     file_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     file_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -45,6 +47,10 @@ class TableauImport(Base):
         CheckConstraint(
             "source_type IN ('personnes_physiques', 'personnes_morales', 'chiffres_affaires', 'assurances', 'bilan_forco', 'stagiaires', 'tableau')",
             name="ck_tableau_import_source_type",
+        ),
+        CheckConstraint(
+            "bilan_mode IS NULL OR (source_type = 'bilan_forco' AND bilan_mode IN (1, 2))",
+            name="ck_tableau_import_bilan_mode",
         ),
     )
 

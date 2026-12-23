@@ -11,6 +11,7 @@ import {
 } from '../api/tableau'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { lazyWithRetry } from '../utils/lazyWithRetry'
+import { LIBELLES_MODES } from './ApercuBilanForco'
 import type { SourceType } from './ImportTableauDossiers'
 import styles from './ImportsParSource.module.css'
 
@@ -26,6 +27,23 @@ const SOURCES: Array<{ type: SourceType; label: string; aide: string; icon: Reac
 ]
 
 const TAILLES = [25, 50, 100, 200]
+
+const LIBELLES_HEURES: Record<string, string> = { d: 'Déclarées', v: 'Validées', r: 'Retenues' }
+
+/** Les colonnes du mode 2 regroupées par année ; `null` : une colonne hors des années. */
+function entetesParAnnee(colonnes: string[], annees?: Array<number | null> | null) {
+  const rangDe = (colonne: string) => Number(/^(?:Année |H[dvr])([123])$/.exec(colonne)?.[1] ?? 0)
+  const groupes: Array<{ titre: string | null; colonnes: string[] }> = []
+  let rangCourant = -1
+  for (const colonne of colonnes) {
+    const rang = rangDe(colonne)
+    if (rang && rang === rangCourant) groupes[groupes.length - 1].colonnes.push(colonne)
+    else groupes.push({ titre: rang ? String(annees?.[rang - 1] ?? `Année ${rang}`) : null, colonnes: [colonne] })
+    rangCourant = rang
+  }
+  const libelle = (colonne: string) => colonne.startsWith('Année') ? 'Année' : LIBELLES_HEURES[colonne[1]] ?? colonne
+  return { groupes, libelle }
+}
 
 const dateFr = (valeur: string) => new Date(`${valeur}T00:00:00`).toLocaleDateString('fr-FR')
 
@@ -128,6 +146,8 @@ export default function ImportsParSource({
 
   const libelleSource = SOURCES.find(s => s.type === source)!.label
   const totalPages = Math.max(1, Math.ceil((donnees?.total || 0) / taille))
+  // BilanForco en mode 2 : Année, Déclarées, Validées, Retenues sous chaque année, puis Σ.
+  const entetes = donnees?.bilan_mode === 2 ? entetesParAnnee(donnees.colonnes, donnees.annees) : null
   const avecSignalements = (donnees?.total_signalees || 0) > 0
 
   return (
@@ -177,6 +197,7 @@ export default function ImportsParSource({
             {importVu ? (
               <p>
                 {importVu === importsSource[0] ? 'Import en cours' : 'Import précédent'} : <strong>{importVu.file_name}</strong>
+                {importVu.bilan_mode && <> · {LIBELLES_MODES[importVu.bilan_mode]}</>}
                 {' '}· exercice {importVu.exercice} · situation du {dateFr(importVu.date_situation)}
                 {importVu.error_message && <span className={styles.errorText}> · {importVu.error_message}</span>}
               </p>
@@ -191,7 +212,7 @@ export default function ImportsParSource({
                 <select value={importVu?.id ?? ''} onChange={event => setImportChoisiId(Number(event.target.value))}>
                   {importsSource.map((imp, index) => (
                     <option key={imp.id} value={imp.id}>
-                      {index === 0 ? 'En cours — ' : ''}{dateFr(imp.date_situation)} · {imp.file_name}
+                      {index === 0 ? 'En cours — ' : ''}{dateFr(imp.date_situation)}{imp.bilan_mode ? ` · mode ${imp.bilan_mode}` : ''} · {imp.file_name}
                     </option>
                   ))}
                 </select>
@@ -294,11 +315,28 @@ export default function ImportsParSource({
                 <div className={styles.tableWrap} aria-busy={chargement}>
                   <table className={styles.table}>
                     <thead>
-                      <tr>
-                        <th className={styles.lineCell}>Ligne</th>
-                        {donnees.colonnes.map(colonne => <th key={colonne}>{colonne}</th>)}
-                        {avecSignalements && <th>Signalement</th>}
-                      </tr>
+                      {entetes ? (
+                        <>
+                          <tr>
+                            <th className={styles.lineCell} rowSpan={2}>Ligne</th>
+                            {entetes.groupes.map(groupe => groupe.titre
+                              ? <th key={groupe.colonnes[0]} colSpan={groupe.colonnes.length} scope="colgroup" className={styles.groupCell}>{groupe.titre}</th>
+                              : <th key={groupe.colonnes[0]} rowSpan={2}>{groupe.colonnes[0]}</th>)}
+                            {avecSignalements && <th rowSpan={2}>Signalement</th>}
+                          </tr>
+                          <tr className={styles.subHead}>
+                            {entetes.groupes.filter(groupe => groupe.titre).flatMap(groupe => groupe.colonnes.map(colonne => (
+                              <th key={colonne}>{entetes.libelle(colonne)}</th>
+                            )))}
+                          </tr>
+                        </>
+                      ) : (
+                        <tr>
+                          <th className={styles.lineCell}>Ligne</th>
+                          {donnees.colonnes.map(colonne => <th key={colonne}>{colonne}</th>)}
+                          {avecSignalements && <th>Signalement</th>}
+                        </tr>
+                      )}
                     </thead>
                     <tbody>
                       {donnees.lignes.map(ligne => {
@@ -309,6 +347,9 @@ export default function ImportsParSource({
                             {ligne.valeurs.map((valeur, index) => (
                               <td key={donnees.colonnes[index]} className={valeur === null || valeur === '' ? styles.emptyCell : undefined}>
                                 {valeur === null || valeur === '' ? '—' : valeur}
+                                {ligne.province_reprise && /province/i.test(donnees.colonnes[index]) && (
+                                  <small className={styles.fromBase}>reprise de la Base</small>
+                                )}
                               </td>
                             ))}
                             {avecSignalements && <td className={styles.flagCell}>{ligne.signalements.join(' ; ')}</td>}
