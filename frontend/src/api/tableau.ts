@@ -89,7 +89,11 @@ export interface DefinitionsCategorie {
   ca_declaration_min?: string
 }
 
-export type CritereTableau = 'cotisation' | 'formation' | 'assurance' | 'chiffre_affaires'
+/** « gerant » : l'associé gérant de la société est lui-même en règle (sociétés, facultatif). */
+export type CritereTableau = 'cotisation' | 'formation' | 'assurance' | 'chiffre_affaires' | 'gerant'
+export type EtatGerant = 'en_regle' | 'non_en_regle' | 'a_deliberer' | 'introuvable'
+/** L'associé gérant retrouvé parmi les membres du conseil ; absent si la condition n'est pas exigée. */
+export interface SituationGerant { etat: EtatGerant; nom: string | null; numero_ordre: string | null; libelle: string }
 /** bloquant : un défaut donne Non en règle ; a_deliberer : À délibérer ; ignore : non exigé. */
 export type ModeCritere = 'bloquant' | 'a_deliberer' | 'ignore'
 
@@ -278,6 +282,7 @@ export interface TableauDossier {
   anciennete_libelle?: string | null
   raison_sociale?: string | null
   associe_gerant?: string | null
+  gerant_situation?: SituationGerant | null
   /** Stagiaires : le cabinet de stage est dans `cabinet`. */
   maitre_stage?: string | null
   date_debut_stage?: string | null
@@ -370,7 +375,7 @@ export interface TableauStats {
   membres_sortis?: number
   par_categorie?: Array<{ categorie: string; en_regle: number; a_deliberer: number; non_en_regle: number; sans_conclusion: number; total: number }>
   /** Par critère : seulement les membres des catégories qui y sont soumises. */
-  criteres?: Partial<Record<'cotisation' | 'formation' | 'assurance' | 'chiffre_affaires', { ok: number; ko: number; inconnu: number }>>
+  criteres?: Partial<Record<'cotisation' | 'formation' | 'assurance' | 'chiffre_affaires' | 'gerant', { ok: number; ko: number; inconnu: number }>>
   provinces?: Array<{ province: string; total: number }>
   profil?: Partial<Record<'sexe' | 'anciennete' | 'actif', Record<string, number>>>
   /** Filtres appliqués, la base entière, et les membres sans statut écartés par « Actifs ». */
@@ -471,6 +476,7 @@ export interface TableauMembreACompleter {
   cabinet: string | null
   raison_sociale?: string | null
   associe_gerant?: string | null
+  gerant_situation?: SituationGerant | null
   /** Stagiaires : le cabinet de stage est dans `cabinet`. */
   maitre_stage?: string | null
   date_debut_stage?: string | null
@@ -549,6 +555,7 @@ export interface FiltresRegles {
   assurance?: '' | 'oui' | 'non' | 'inconnu'
   chiffre_affaires?: '' | 'oui' | 'non' | 'inconnu'
   formation?: '' | 'atteint' | 'insuffisant' | 'non_requis' | 'inconnu'
+  gerant?: '' | EtatGerant
   /** Membres délibérés par la commission, ou non. */
   deliberation?: '' | 'oui' | 'non'
 }
@@ -893,6 +900,7 @@ export interface FiltresBaseReleve {
   assurance?: string
   chiffre_affaires?: string
   formation?: string
+  gerant?: string
   deliberation?: string
 }
 

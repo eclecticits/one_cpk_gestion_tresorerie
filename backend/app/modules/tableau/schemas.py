@@ -140,6 +140,8 @@ class TableauDossierOut(BaseModel):
     # Sociétés : lus dans raw_data, où l'import du classeur les range.
     raison_sociale: str | None = None
     associe_gerant: str | None = None
+    # {etat, nom, numero_ordre, libelle} ; absent quand la condition n'est pas exigée.
+    gerant_situation: dict[str, Any] | None = None
     # Stagiaires : de même, lus dans raw_data.
     maitre_stage: str | None = None
     date_debut_stage: date | None = None
@@ -395,6 +397,8 @@ class TableauMembreACompleterOut(BaseModel):
     cabinet: str | None = None
     raison_sociale: str | None = None
     associe_gerant: str | None = None
+    # {etat, nom, numero_ordre, libelle} ; absent quand la condition n'est pas exigée.
+    gerant_situation: dict[str, Any] | None = None
     # Stagiaires : le cabinet de stage est dans `cabinet`.
     maitre_stage: str | None = None
     date_debut_stage: date | None = None

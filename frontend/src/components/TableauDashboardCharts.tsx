@@ -17,6 +17,7 @@ const CRITERES = [
   { cle: 'formation', libelle: 'Formation (NHV) atteinte', ok: 'atteinte', ko: 'insuffisante', aide: 'personnes physiques' },
   { cle: 'assurance', libelle: 'Assurance valide', ok: 'valide', ko: 'non valide', aide: 'EC indépendants et sociétés' },
   { cle: 'chiffre_affaires', libelle: "Chiffre d'affaires déclaré", ok: 'déclaré', ko: 'non déclaré', aide: 'EC indépendants et sociétés' },
+  { cle: 'gerant', libelle: 'Associé gérant en règle', ok: 'en règle', ko: 'non en règle', aide: 'sociétés' },
 ] as const
 type CritereStats = { ok: number; ko: number; inconnu: number }
 

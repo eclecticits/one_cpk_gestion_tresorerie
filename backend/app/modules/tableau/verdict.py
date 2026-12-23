@@ -5,7 +5,8 @@ décisions de commission) ; `libelle_conclusion` donne le libellé affiché.
 
 Pour être en règle (barème `BAREME`, réglable par catégorie et par critère),
 il faut remplir les colonnes de situation affichées pour la catégorie :
-- Société        : cotisation, chiffre d'affaires déclaré, assurance valide
+- Société        : cotisation, chiffre d'affaires déclaré, assurance valide ;
+                   en option, associé gérant lui-même en règle
 - EC Indépendant : cotisation, formation (NHV), assurance, chiffre d'affaires
 - EC Cabinet     : cotisation, formation
 - EC Salarié     : cotisation, formation (NHV)
@@ -120,13 +121,13 @@ CATEGORIE_CRITERES: dict[str, list[str]] = {
 }
 
 # Ordre d'affichage des critères (les colonnes du Tableau).
-CRITERES: list[str] = ["cotisation", "formation", "assurance", "chiffre_affaires"]
+CRITERES: list[str] = ["cotisation", "formation", "assurance", "chiffre_affaires", "gerant"]
 
 # Les colonnes de situation affichées pour chaque catégorie dans la Base du
 # Tableau : une condition ne porte que sur l'une d'elles. Les colonnes
-# descriptives (NIF, associé gérant, cabinet d'attache) ne jugent personne.
+# descriptives (NIF, cabinet d'attache) ne jugent personne.
 CRITERES_APPLICABLES: dict[str, list[str]] = {
-    "Société": ["cotisation", "chiffre_affaires", "assurance"],
+    "Société": ["cotisation", "chiffre_affaires", "assurance", "gerant"],
     "EC Indépendant": ["cotisation", "formation", "assurance", "chiffre_affaires"],
     "EC Cabinet": ["cotisation", "formation"],
     "EC Salarié": ["cotisation", "formation"],
@@ -163,6 +164,8 @@ BAREME: dict[str, dict[str, str]] = {
     categorie: {critere: "bloquant" for critere in criteres}
     for categorie, criteres in CRITERES_APPLICABLES.items()
 }
+# Le sort du gérant ne pèse sur la société que si le conseil le décide.
+BAREME["Société"]["gerant"] = "ignore"
 
 
 @dataclass
@@ -772,6 +775,8 @@ def _critere_ok(nom: str, dossier: dict[str, Any], nouveau: bool, reglages: Tabl
         return dossier.get("assurance")
     if nom == "chiffre_affaires":
         return dossier.get("chiffre_affaires")
+    if nom == "gerant":
+        return {"en_regle": True, "non_en_regle": False}.get((dossier.get("gerant_situation") or {}).get("etat"))
     if nom == "formation":
         return _formation_ok(dossier, nouveau, reglages, exercice_annee)
     return None
@@ -815,7 +820,15 @@ def evaluer(dossier: dict[str, Any], exercice_annee: int | None = None,
 
     for critere in criteres:
         valeur = _critere_ok(critere, dossier, nouveau, reglages, exercice_annee)
-        if critere == "formation":
+        if critere == "gerant":
+            # Sans rapprochement fourni par l'appelant, la condition ne se juge pas.
+            gerant = dossier.get("gerant_situation")
+            if gerant and valeur is not True:
+                # Non en règle : le mode réglé. À délibérer, ou introuvable (un nom mal
+                # écrit ne condamne pas la société) : le conseil tranche.
+                bloque = valeur is False and regles[critere] == BLOQUANT
+                (motifs_echec if bloque else motifs_a_deliberer).append(gerant["libelle"])
+        elif critere == "formation":
             if valeur is False:
                 formation_insuffisante = True
             elif valeur is None:

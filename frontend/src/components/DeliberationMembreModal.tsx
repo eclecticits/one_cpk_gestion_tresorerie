@@ -29,6 +29,7 @@ export const LIBELLES_CRITERE: Record<CritereTableau, string> = {
   formation: 'Formation (NHV)',
   assurance: 'Assurance',
   chiffre_affaires: "Chiffre d'affaires",
+  gerant: 'Associé gérant',
 }
 
 export const champ: React.CSSProperties = { display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 600 }

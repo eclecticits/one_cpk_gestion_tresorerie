@@ -22,6 +22,7 @@ from app.models.user import User
 from app.models.organisation import Organisation
 from . import corrections as corrections_service
 from . import deliberations as deliberations_service
+from . import gerants as gerants_service
 from . import statuts_actifs as statuts_actifs_service
 from . import verdict as verdict_engine
 from .audit import record_tableau_audit
@@ -290,15 +291,32 @@ def _exercice_annee(exercice: str | None) -> int | None:
 
 
 _MEMO_COTISATIONS = "tableau_cotisations_notes"
+_MEMO_GERANTS = "tableau_gerants"
 
 
 def _oublier_cotisations(session, *_args) -> None:
     """Une écriture (un paiement, une note) rend le calcul mémorisé caduc."""
     session.info.pop(_MEMO_COTISATIONS, None)
+    session.info.pop(_MEMO_GERANTS, None)
 
 
 for _evenement in ("after_flush", "after_commit", "after_rollback"):
     event.listen(Session, _evenement, _oublier_cotisations)
+
+
+async def _situation_gerant(
+    db: AsyncSession, organisation_id: int, exercice: str | None, categorie: str | None, nom: str | None,
+    reglages: verdict_engine.TableauReglages,
+) -> dict[str, Any] | None:
+    """Où en est l'associé gérant de la société ; None si la condition n'est pas exigée."""
+    if categorie not in ("Société", "SEC") or not gerants_service.condition_active(reglages):
+        return None
+    # Il faut toutes les personnes physiques du conseil, même hors de la page affichée :
+    # une seule lecture par requête.
+    memo = db.info.setdefault(_MEMO_GERANTS, {})
+    if (organisation_id, exercice) not in memo:
+        memo[(organisation_id, exercice)] = await gerants_service.gerants_du_conseil(db, organisation_id, exercice)
+    return memo[(organisation_id, exercice)].situation(nom)
 
 
 async def _cotisations_notes(db: AsyncSession, organisation_id: int, exercice: str | None) -> dict[str, dict[str, Any]]:
@@ -1992,6 +2010,7 @@ async def get_base_tableau(
     formation: str | None = None,
     situation: str | None = "en_exercice",
     deliberation: str | None = None,
+    gerant: str | None = None,
 ) -> dict[str, Any]:
     """Base consolidée du Tableau pour un exercice.
 
@@ -2004,7 +2023,7 @@ async def get_base_tableau(
     """
     filtres_calcules = {
         "conclusion": conclusion, "cotisation": cotisation, "assurance": assurance,
-        "chiffre_affaires": chiffre_affaires, "formation": formation, "deliberation": deliberation,
+        "chiffre_affaires": chiffre_affaires, "formation": formation, "deliberation": deliberation, "gerant": gerant,
     }
     if any(filtres_calcules.values()):
         complet = await get_base_tableau(
@@ -2155,7 +2174,9 @@ async def get_base_tableau(
             situation_par_conseil[org_id], exercice,
         )
 
-    async def _verdict_membre(ligne: Any, cotisation_notes: dict[str, Any] | None, assurance: bool | None) -> dict[str, Any]:
+    async def _verdict_membre(
+        ligne: Any, cotisation_notes: dict[str, Any] | None, assurance: bool | None, gerant: dict[str, Any] | None,
+    ) -> dict[str, Any]:
         """Les règles de délibération appliquées à un membre sans dossier, à la lecture.
 
         Mêmes règles que l'analyse : cotisation des notes de débit, assurance
@@ -2177,6 +2198,7 @@ async def get_base_tableau(
             "heures_bilan": ligne.heures_bilan,
             "anciennete": verdict_engine.libelle_anciennete(ligne.numero_ordre, annee_exercice),
             "age": None,
+            "gerant_situation": gerant,
         }
         return verdict_engine.evaluer(dossier, annee_exercice, reglages)
 
@@ -2224,6 +2246,7 @@ async def get_base_tableau(
                     "hformation": (dossier.raw_data or {}).get("hformation"),
                     "anciennete": dossier.anciennete,
                     "age": dossier.age,
+                    "gerant_situation": dossier.gerant_situation,
                 }, annee_exercice, reglages)
             _appliquer_decisions(groupe, verdicts, await _decisions_par_membre(db, org_id, exercice))
             for dossier in groupe:
@@ -2280,6 +2303,9 @@ async def get_base_tableau(
         formation = {"categorie": dossier.categorie, "numero_ordre": dossier.numero_ordre, "heures_forco": dossier.heures_forco,
                      "hformation": (dossier.raw_data or {}).get("hformation"), "anciennete": dossier.anciennete}
         reglages_dossier = reglages_par_conseil.get(dossier.organisation_id)
+        dossier.gerant_situation = await _situation_gerant(
+            db, dossier.organisation_id, exercice, dossier.categorie, dossier.associe_gerant, reglages_dossier,
+        ) if reglages_dossier else None
         dossier.formation_etat = verdict_engine.etat_formation(formation, annee_exercice, reglages_dossier)
         # Pour colorer le NHV comme il est jugé : minimum du membre (palier d'ancienneté) et tranche.
         dossier.formation_minimum = (reglages_dossier or verdict_engine.TableauReglages()).seuil_formation(formation, annee_exercice)
@@ -2331,6 +2357,10 @@ async def get_base_tableau(
         membre["statut_actif"] = statuts_actifs_service.statut_payload(
             statuts_declares.get((ligne.organisation_id, _norm_numero_ordre(ligne.numero_ordre) or "")),
         )
+        await _charger_conseil(ligne.organisation_id)
+        membre["gerant_situation"] = await _situation_gerant(
+            db, ligne.organisation_id, exercice, ligne.categorie, ligne.gerant, reglages_par_conseil[ligne.organisation_id],
+        )
         if membre["sortie"]:
             # Sorti du Tableau : plus de verdict.
             membre["conclusion"] = None
@@ -2338,7 +2368,7 @@ async def get_base_tableau(
         else:
             # Les règles de délibération s'appliquent aussi aux membres sans dossier.
             verdict = deliberations_service.appliquer(
-                await _verdict_membre(ligne, membre["cotisation_notes"], membre["assurance_valide"]),
+                await _verdict_membre(ligne, membre["cotisation_notes"], membre["assurance_valide"], membre["gerant_situation"]),
                 deliberations_service.pour_membre(deliberations, ligne.organisation_id, ligne.numero_ordre),
             )
             membre["deliberation"] = verdict["deliberation"]
@@ -2426,7 +2456,7 @@ async def get_stats_tableau(
     compte = {"INSCRIT": "en_regle", "NON INSCRIT": "non_en_regle", "À DÉLIBÉRER": "a_deliberer"}
     ordre_categories = ["EC Cabinet", "EC Indépendant", "EC Salarié", "Société", "Stagiaire"]
     par_categorie: dict[str, dict[str, int]] = {}
-    criteres = {c: {"ok": 0, "ko": 0, "inconnu": 0} for c in ("cotisation", "formation", "assurance", "chiffre_affaires")}
+    criteres = {c: {"ok": 0, "ko": 0, "inconnu": 0} for c in ("cotisation", "formation", "assurance", "chiffre_affaires", "gerant")}
     provinces: dict[str, int] = {}
     profil = {
         "sexe": {"M": 0, "F": 0, "inconnu": 0},
@@ -2506,6 +2536,8 @@ async def get_stats_tableau(
             criteres["assurance"][oui_non(lire(ligne, "assurance_valide"))] += 1
         if "chiffre_affaires" in applicables:
             criteres["chiffre_affaires"][oui_non(lire(ligne, "chiffre_affaires"))] += 1
+        if gerant := lire(ligne, "gerant_situation"):
+            criteres["gerant"][{"en_regle": "ok", "non_en_regle": "ko"}.get(gerant["etat"], "inconnu")] += 1
         if "formation" in applicables:
             etat = lire(ligne, "formation_etat")
             if etat != "non_requis":
@@ -2553,6 +2585,8 @@ def _filtrer_base(base: dict[str, Any], filtres: dict[str, str | None], limit: i
         if filtres["chiffre_affaires"] and oui_non(lire(ligne, "chiffre_affaires")) != filtres["chiffre_affaires"]:
             return False
         if filtres["formation"] and (lire(ligne, "formation_etat") or "inconnu") != filtres["formation"]:
+            return False
+        if filtres.get("gerant") and (lire(ligne, "gerant_situation") or {}).get("etat") != filtres["gerant"]:
             return False
         if filtres.get("deliberation") and ("oui" if lire(ligne, "deliberation") else "non") != filtres["deliberation"]:
             return False
@@ -2731,6 +2765,9 @@ async def _analyser_dossiers(
             "hformation": raw.get("hformation"),
             "anciennete": d.anciennete,
             "age": d.age,
+            "gerant_situation": await _situation_gerant(
+                db, organisation_id, imp.exercice, d.categorie, raw.get("gerant"), reglages,
+            ),
         })
 
     verdicts = {
@@ -2782,6 +2819,9 @@ async def _analyser_dossiers(
         # colonnes dédiées
         d.conclusion = conclusion
         d.conclusion_motif = v.get("motif")
+        # La lecture des gérants a pu poser la même valeur à l'affichage : l'écrire quand même.
+        flag_modified(d, "conclusion")
+        flag_modified(d, "conclusion_motif")
         d.statut_dossier = conclusion  # compat UI existante
         # exemptions conservées dans raw_data (JSONB)
         raw = dict(d.raw_data or {})
@@ -3514,6 +3554,11 @@ async def export_rapport_complet(
         }
         for d in dossier_rows
     ]
+    # Après les dossiers : ils gardent la conclusion enregistrée par l'analyse.
+    for d in dossiers:
+        d["gerant_situation"] = await _situation_gerant(
+            db, organisation_id, imp.exercice, d["categorie"], d["raw_data"].get("gerant"), reglages_rapport,
+        )
     if scope == "base":
         membres, _ = await list_membres_a_completer(db, [organisation_id], imp.exercice)
         if membres:
@@ -3537,6 +3582,9 @@ async def export_rapport_complet(
                         m.numero_ordre, m.categorie, membre["assurance"], couvertures, reglages_rapport,
                         imp.date_situation, imp.exercice,
                     )
+                membre["gerant_situation"] = await _situation_gerant(
+                    db, organisation_id, imp.exercice, m.categorie, m.gerant, reglages_rapport,
+                )
                 # Mêmes règles de délibération que la Base : le membre sans dossier
                 # reçoit sa conclusion, calculée sur ce que les fichiers disent de lui.
                 verdict = deliberations_service.appliquer(

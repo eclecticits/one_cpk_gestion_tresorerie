@@ -58,6 +58,7 @@ import {
   type TableauAnomalie,
   type TableauComparison,
   type CritereTableau,
+  type SituationGerant,
   type DefinitionsCategorie,
   type TrancheFormationAction,
   type FiltresRegles,
@@ -419,6 +420,7 @@ const CONDITIONS: Record<CritereTableau, string> = {
   formation: "avoir le nombre d'heures de formation requis (NHV)",
   assurance: 'avoir une assurance en cours',
   chiffre_affaires: "avoir déclaré le chiffre d'affaires",
+  gerant: 'avoir un associé gérant lui-même en règle',
 }
 
 const MODES_CRITERE: Array<{ valeur: ModeCritere; libelle: string; couleur: string }> = [
@@ -648,6 +650,13 @@ function ReglesParCategorie({
                             : <span style={{ color: '#6b7280' }}>(facultatif — vide : toute déclaration de l'exercice)</span>}
                         </label>
                       )}
+                      {actif && critere === 'gerant' && (
+                        <div style={{ marginTop: '3px', fontSize: '12px', color: '#6b7280' }}>
+                          La conclusion du gérant compte, délibération comprise. S'il est à délibérer, ou si son
+                          nom ne se retrouve pas parmi les membres, la société passe « À délibérer ». Sorti du
+                          Tableau, il compte comme non en règle.
+                        </div>
+                      )}
                       {actif && critere === 'cotisation' && (
                         <div style={{ display: 'grid', gap: '3px', marginTop: '3px', fontSize: '12px', color: '#374151' }}>
                           <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -736,7 +745,7 @@ function conditionsActives(categorie: string, reglages: TableauReglages): Criter
   }
   if (categorie) return pour(categorie)
   const toutes = new Set(Object.keys(reglages.bareme || CONDITIONS_PAR_DEFAUT).flatMap(pour))
-  return (['cotisation', 'formation', 'assurance', 'chiffre_affaires'] as CritereTableau[]).filter(c => toutes.has(c))
+  return (['cotisation', 'formation', 'assurance', 'chiffre_affaires', 'gerant'] as CritereTableau[]).filter(c => toutes.has(c))
 }
 
 const OPTIONS_FILTRE: Record<CritereTableau, { libelle: string; options: Array<[string, string]> }> = {
@@ -744,6 +753,7 @@ const OPTIONS_FILTRE: Record<CritereTableau, { libelle: string; options: Array<[
   formation: { libelle: 'NHV', options: [['atteint', 'Minimum atteint'], ['insuffisant', 'Sous le minimum'], ['non_requis', 'Non requis'], ['inconnu', 'Non renseigné']] },
   assurance: { libelle: 'Assurance', options: [['oui', 'Valide'], ['non', 'Non valide'], ['inconnu', 'Non renseignée']] },
   chiffre_affaires: { libelle: "Chiffre d'affaires", options: [['oui', 'Déclaré'], ['non', 'Non déclaré'], ['inconnu', 'Non renseigné']] },
+  gerant: { libelle: 'Associé gérant', options: [['en_regle', 'En règle'], ['non_en_regle', 'Non en règle'], ['a_deliberer', 'À délibérer'], ['introuvable', 'À identifier']] },
 }
 
 /**
@@ -1476,7 +1486,7 @@ export default function TableauModulePage() {
     setBaseRegles(courant => {
       const permis = new Set(conditionsActives(baseCategorie, reglages))
       const suivant: FiltresRegles = { conclusion: courant.conclusion }
-      for (const critere of ['cotisation', 'formation', 'assurance', 'chiffre_affaires'] as const) {
+      for (const critere of ['cotisation', 'formation', 'assurance', 'chiffre_affaires', 'gerant'] as const) {
         if (permis.has(critere) && courant[critere]) (suivant as Record<string, string>)[critere] = courant[critere] as string
       }
       return JSON.stringify(suivant) === JSON.stringify(courant) ? courant : suivant
@@ -1779,6 +1789,7 @@ export default function TableauModulePage() {
     chiffre_affaires: React.ReactNode
     raison_sociale: string | null | undefined
     associe_gerant: string | null | undefined
+    gerant_situation?: SituationGerant | null
     maitre_stage?: string | null
     date_debut_stage?: string | null
     anciennete: string | null | undefined
@@ -1830,6 +1841,16 @@ export default function TableauModulePage() {
       const detail = `Corrigé le ${new Date(correction.le).toLocaleDateString('fr-FR')}${correction.par ? ` par ${correction.par}` : ''} : ${correction.motif}\nFichier : ${correction.valeur_fichier || 'vide'}`
       return <span title={detail} style={{ display: 'block', fontSize: '11px', color: '#1f6b5c' }}>corrigé</span>
     }
+    // La condition « associé gérant en règle » est exigée : où en est le gérant, le détail au survol.
+    const gerant = ligne.gerant_situation
+    const situationGerant = gerant && (
+      <span
+        title={gerant.libelle}
+        style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: gerant.etat === 'en_regle' ? '#166534' : gerant.etat === 'non_en_regle' ? '#991b1b' : '#92400e' }}
+      >
+        {OPTIONS_FILTRE.gerant.options.find(([valeur]) => valeur === gerant.etat)?.[1]}
+      </span>
+    )
     const aCompleter = <span style={{ color: '#b91c1c' }}>à compléter</span>
     const sansObjet = nhvSansObjet(ligne.categorie, ligne.anciennete)
     const minimumNhv = ligne.formation_minimum ?? nhvMinimumDe(ligne.categorie)
@@ -1876,7 +1897,7 @@ export default function TableauModulePage() {
       nif: <td style={{ ...baseTdStyle, whiteSpace: 'nowrap' }}>{ligne.nif || '—'}{corrige('nif')}</td>,
       chiffre_affaires: <td style={baseTdStyle}>{ligne.chiffre_affaires}{delibere('chiffre_affaires')}</td>,
       raison_sociale: <td style={baseTdStyle}>{ligne.raison_sociale || '—'}{corrige('raison_sociale')}</td>,
-      associe_gerant: <td style={baseTdStyle}>{ligne.associe_gerant || '—'}{corrige('associe_gerant')}</td>,
+      associe_gerant: <td style={baseTdStyle}>{ligne.associe_gerant || '—'}{situationGerant}{corrige('associe_gerant')}{delibere('gerant')}</td>,
       maitre_stage: <td style={baseTdStyle}>{ligne.maitre_stage || '—'}</td>,
       debut_stage: (
         <td style={{ ...baseTdStyle, whiteSpace: 'nowrap' }}>
@@ -2483,6 +2504,7 @@ export default function TableauModulePage() {
                           chiffre_affaires: booleanStatus(dossier.chiffre_affaires),
                           raison_sociale: dossier.raison_sociale,
                           associe_gerant: dossier.associe_gerant,
+                          gerant_situation: dossier.gerant_situation,
                           maitre_stage: dossier.maitre_stage,
                           date_debut_stage: dossier.date_debut_stage,
                           anciennete: dossier.anciennete_libelle,
@@ -2537,6 +2559,7 @@ export default function TableauModulePage() {
                           chiffre_affaires: booleanStatus(membre.chiffre_affaires ?? null),
                           raison_sociale: membre.raison_sociale,
                           associe_gerant: membre.associe_gerant,
+                          gerant_situation: membre.gerant_situation,
                           maitre_stage: membre.maitre_stage,
                           date_debut_stage: membre.date_debut_stage,
                           anciennete: membre.anciennete_libelle,

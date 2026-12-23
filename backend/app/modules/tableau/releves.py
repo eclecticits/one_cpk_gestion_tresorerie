@@ -488,6 +488,13 @@ def criteres_releve(
         elif critere == "chiffre_affaires":
             valeur = membre.get("chiffre_affaires")
             lignes.append(("Chiffre d'affaires", "-" if valeur is None else ("déclaré" if valeur else "non déclaré"), valeur))
+        elif critere == "gerant":
+            gerant = membre.get("gerant_situation") or {}
+            etat = gerant.get("etat")
+            texte = "ne figure plus au Tableau" if gerant.get("sorti") else {"en_regle": "en règle", "non_en_regle": "non en règle", "a_deliberer": "à délibérer",
+                     "introuvable": "à identifier"}.get(etat or "", "-")
+            libelle = f"Associé gérant ({gerant['nom']})" if gerant.get("nom") else "Associé gérant"
+            lignes.append((libelle, texte, {"en_regle": True, "non_en_regle": False}.get(etat or "")))
     return lignes
 
 
@@ -677,6 +684,22 @@ def motifs_par_critere(
                 motifs.append((critere, f"Chiffre d'affaires : aucune déclaration n'est enregistrée au dossier ; {a_declarer}."))
             elif not valeur:
                 motifs.append((critere, f"Chiffre d'affaires non déclaré : {a_declarer}."))
+        elif critere == "gerant":
+            gerant = membre.get("gerant_situation") or {}
+            etat = gerant.get("etat")
+            if gerant.get("sorti"):
+                motifs.append((critere,
+                    f"Associé gérant : {gerant['nom']} ne figure plus au Tableau de l'Ordre ; "
+                    "merci de nous communiquer le nom et le N° d'ordre de l'associé gérant actuel."))
+            elif etat == "non_en_regle":
+                # Le détail de sa situation figure sur son propre relevé, pas sur celui de la société.
+                motifs.append((critere,
+                    f"Associé gérant non en règle : {gerant.get('nom') or 'le gérant'} n'est pas en règle à titre personnel "
+                    "au Tableau de l'Ordre, et une société ne peut l'être que si son associé gérant l'est."))
+            elif etat == "a_deliberer":
+                motifs.append((critere, "Associé gérant : sa situation personnelle est à délibérer par la Commission Tableau."))
+            elif etat == "introuvable":
+                motifs.append((critere, "Associé gérant : il n'a pas été identifié parmi les membres du Tableau ; merci de nous communiquer son nom complet et son N° d'ordre."))
     return motifs
 
 
@@ -721,6 +744,11 @@ def consigne_declaration(
         feminins = {"une formation suivie", "l'assurance", "votre assurance"}
         pronom = "la" if len(elements) == 1 and elements[0] in feminins else "le"
         phrases.append(f"Si {liste} n'apparaît pas ci-dessus, merci de {pronom} déclarer sur votre espace membre.")
+    if societe and "gerant" in criteres:
+        phrases.append(
+            "La situation de votre société sera revue dès que son associé gérant aura régularisé la sienne ; "
+            "le détail lui est communiqué personnellement."
+        )
     if not phrases:
         return "Pour toute mise à jour de votre dossier, merci de la déclarer sur votre espace membre."
     return " ".join(phrases)
@@ -796,7 +824,7 @@ def construire_releve(
     if societe:
         raison_sociale = membre.get("raison_sociale") or nom
         gerant = (membre.get("associe_gerant") or "").strip()
-        if gerant:
+        if gerant and not (membre.get("gerant_situation") or {}).get("sorti"):
             entete.append(f"À l'attention de {gerant}, associé gérant")
         entete.append(f"Société : {raison_sociale} – N° d'ordre : {numero}")
         appel = formule = "Madame, Monsieur"
@@ -867,11 +895,15 @@ def construire_releve(
         critere for critere, (_, _, conforme) in zip(verdict_engine.criteres_requis(categorie, reglages) or [], evalues)
         if conforme is True
     }
+    situation_gerant = membre.get("gerant_situation") or {}
+    # Introuvable, à délibérer ou sorti : le gérant n'a rien à régulariser, le motif dit quoi faire.
+    gerant_a_regulariser = situation_gerant.get("etat") == "non_en_regle" and not situation_gerant.get("sorti")
+    sans_demarche = set() if gerant_a_regulariser else {"gerant"}
     if restants:
         # Mis en règle, mais des conditions restent à remplir : la démarche ne vise qu'elles.
-        releve.consigne = consigne_declaration(categorie, reglages, societe, set(requis) - set(restants))
+        releve.consigne = consigne_declaration(categorie, reglages, societe, (set(requis) - set(restants)) | sans_demarche)
     else:
-        releve.consigne = "" if en_regle else consigne_declaration(categorie, reglages, societe, en_ordre)
+        releve.consigne = "" if en_regle else consigne_declaration(categorie, reglages, societe, en_ordre | sans_demarche)
     releve.politesse = f"Veuillez agréer, {formule}, l'expression de {politesse}."
     organisation = libelle_organisation(organisation)
     releve.organisation = organisation
@@ -896,6 +928,7 @@ JUSTIFIE = {
     "formation": "justifiée auprès de la Commission Tableau",
     "assurance": "justifiée auprès de la Commission Tableau",
     "chiffre_affaires": "justifié auprès de la Commission Tableau",
+    "gerant": "justifié auprès de la Commission Tableau",
 }
 
 
@@ -1125,6 +1158,7 @@ def _membre_depuis_dossier(dossier: TableauDossier) -> dict[str, Any]:
         "chiffre_affaires": dossier.chiffre_affaires,
         "raison_sociale": dossier.raison_sociale,
         "associe_gerant": dossier.associe_gerant,
+        "gerant_situation": getattr(dossier, "gerant_situation", None),
         "date_situation": dossier.date_situation,
     }
 
@@ -1136,6 +1170,7 @@ def _membre_depuis_ligne(ligne: dict[str, Any]) -> dict[str, Any]:
             "numero_ordre", "nom", "sexe", "email", "telephone", "categorie", "conclusion", "sortie",
             "nhv", "formation_etat", "chiffre_affaires", "raison_sociale", "associe_gerant", "date_situation",
             "deliberation", "regle_deliberation", "heures_bilan", "conclusion_motif",
+            "gerant_situation",
         )},
         "prenom": None,
         "cotisation_etat": notes.get("etat") if notes else None,
@@ -1400,7 +1435,7 @@ async def explication(db: AsyncSession, organisation_id: int, exercice: str | No
 #: les noms sont ceux de `get_base_tableau`.
 FILTRES_BASE = (
     "recherche", "categorie", "personne", "province", "sexe", "anciennete", "actif", "situation",
-    "conclusion", "cotisation", "assurance", "chiffre_affaires", "formation", "anomalie_only", "deliberation",
+    "conclusion", "cotisation", "assurance", "chiffre_affaires", "formation", "anomalie_only", "deliberation", "gerant",
 )
 
 

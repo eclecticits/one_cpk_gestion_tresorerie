@@ -31,7 +31,7 @@ from .models import TableauDeliberation
 from .sorties import _enregistrer_piece, cle_numero, est_morale
 
 CONCLUSIONS = (verdict_engine.INSCRIT, verdict_engine.NON_INSCRIT, verdict_engine.A_DELIBERER)
-CRITERES = ("cotisation", "formation", "assurance", "chiffre_affaires")
+CRITERES = ("cotisation", "formation", "assurance", "chiffre_affaires", "gerant")
 
 #: Portée d'une mise en règle : critères remplis mais justifiés hors des fichiers,
 #: ou maintien au Tableau alors qu'ils restent à remplir.

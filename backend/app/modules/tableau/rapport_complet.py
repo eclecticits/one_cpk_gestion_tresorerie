@@ -40,6 +40,7 @@ CRITERES = [
     ("formation", "Formation (heures Σ)"),
     ("assurance", "Assurance"),
     ("chiffre_affaires", "Chiffre d'affaires"),
+    ("gerant", "Associé gérant"),
     ("nif", "NIF (EC indépendants)"),
 ]
 # « - » ou « N/A » dans la colonne NIF disent justement qu'il n'y en a pas.
@@ -71,6 +72,7 @@ CRITERES_TABLEAU_DE_BORD = {
     "formation": ("Formation (heures Σ) atteinte", "atteinte", "insuffisante"),
     "assurance": ("Assurance valide", "valide", "non valide"),
     "chiffre_affaires": ("Chiffre d'affaires déclaré", "déclaré", "non déclaré"),
+    "gerant": ("Associé gérant en règle", "en règle", "non en règle"),
     "nif": ("NIF renseigné (EC indépendants)", "renseigné", "manquant"),
 }
 
@@ -340,6 +342,10 @@ def _section(categorie: str, titre: str, feuille: str, groupe: list[dict[str, An
         colonnes.append((COLONNE_HEURES, lire_nhv, False))
     if "chiffre_affaires" in criteres:
         colonnes.append(("Chiffre d'affaires", lambda d: _oui_non(d.get("chiffre_affaires")), False))
+    if "gerant" in criteres:
+        # Sans elle, une société aux autres colonnes toutes à « OUI » serait non en règle sans raison visible.
+        etats = {"en_regle": "OUI", "non_en_regle": "NON", "a_deliberer": "À délibérer", "introuvable": "À identifier"}
+        colonnes.append(("Gérant en règle", lambda d: etats.get((d.get("gerant_situation") or {}).get("etat"), ""), False))
     colonnes.append(("Conclusion", lambda d: verdict_engine.libelle_conclusion(classe_conclusion(d.get("conclusion"))), False))
     # Une colonne facultative vide n'apporte rien : les fichiers ne la renseignent pas tous.
     colonnes = [(libelle, lire, False) for libelle, lire, facultative in colonnes if not facultative or any(lire(d) for d in groupe)]

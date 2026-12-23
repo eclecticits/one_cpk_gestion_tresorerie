@@ -86,6 +86,7 @@ logger = logging.getLogger(__name__)
 FiltrePersonne = Literal["morale", "physique"]
 FiltreSexe = Literal["M", "F"]
 FiltreAnciennete = Literal["Ancien", "Nouveau"]
+FiltreGerant = Literal["en_regle", "non_en_regle", "a_deliberer", "introuvable"]
 FiltreSituation = Literal["en_exercice", "sortis", "tous", "DECEDE", "DEMISSIONNAIRE", "RADIE", "OMIS", "CESSE", "TRANSFERE"]
 #: Statut « Actif » d'un membre inscrit : « inconnu » garde ceux dont le statut n'est pas renseigné.
 FiltreActif = bool | Literal["inconnu", "retour", "sans_retour"]
@@ -280,6 +281,7 @@ async def get_base(
     chiffre_affaires: FiltreOuiNon | None = Query(default=None),
     formation: FiltreFormation | None = Query(default=None),
     deliberation: Literal["oui", "non"] | None = Query(default=None, description="Membres délibérés par la commission"),
+    gerant: FiltreGerant | None = Query(default=None, description="Situation de l'associé gérant de la société"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
@@ -323,6 +325,7 @@ async def get_base(
         formation=formation,
         situation=situation,
         deliberation=deliberation,
+        gerant=gerant,
         limit=limit,
         offset=offset,
     )
@@ -1090,6 +1093,7 @@ class TableauReleveFiltres(BaseModel):
     chiffre_affaires: FiltreOuiNon | None = None
     formation: FiltreFormation | None = None
     deliberation: Literal["oui", "non"] | None = None
+    gerant: FiltreGerant | None = None
     anomalie_only: bool = False
 
     def en_criteres(self) -> dict[str, Any]:
