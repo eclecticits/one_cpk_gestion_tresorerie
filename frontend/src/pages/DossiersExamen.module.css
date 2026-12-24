@@ -442,6 +442,29 @@
   background: #f2f7f7;
 }
 
+/* Rejetée : grisée. Le badge rouge et le motif restent lisibles. */
+.table .tableRowRejetee td,
+.table .tableRowRejetee:hover td {
+  background: #f1f3f5;
+  color: #868e96;
+}
+
+.table .tableRowRejetee td:first-child {
+  box-shadow: inset 4px 0 0 #adb5bd;
+}
+
+.motifRejet {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 3px;
+  color: #991b1b;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: normal;
+}
+
 .tableRowMuted {
   color: var(--color-text-muted, #64748b);
 }

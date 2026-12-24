@@ -9,6 +9,8 @@ import RattachementActivite from '../components/RattachementActivite'
 import { downloadAuthenticatedFile, openAuthenticatedFile } from '../utils/download'
 import { toNumber } from '../utils/amount'
 import type { Money, Requisition } from '../types'
+import DetailRejet from '../components/DetailRejet'
+import { rejetRequisition } from '../utils/rejetRequisition'
 import styles from './RequisitionDetail.module.css'
 
 const INCLUDE_DETAIL = 'demandeur,validateur,approbateur,examinateur,caissier'
@@ -171,6 +173,8 @@ export default function RequisitionDetail() {
     }
   }, [requisition])
 
+  const rejet = requisition ? rejetRequisition(requisition as any) : null
+
   const nomComplet = (personne: any) =>
     `${personne?.prenom || ''} ${personne?.nom || ''}`.trim() || 'N/A'
 
@@ -228,10 +232,10 @@ export default function RequisitionDetail() {
         <section className={`${styles.section} ${styles.areaInfos}`}>
           <h2>Informations générales</h2>
           <div className={styles.grid}>
-            {validations.rejetee && requisition.validateur && (
+            {rejet && (
               <div className={styles.item}>
-                <label>Rejeté par</label>
-                <p>{nomComplet(requisition.validateur)}</p>
+                <label>{rejet.libelle}</label>
+                <DetailRejet rejet={rejet} complet />
               </div>
             )}
             {!validations.rejetee && validations.autorisee && requisition.validateur && (

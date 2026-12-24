@@ -43,6 +43,8 @@ import PageHeader from '../components/PageHeader'
 import DateSaisie from '../components/DateSaisie'
 import FiltresMobileToggle from '../components/FiltresMobileToggle'
 import BackButton from '../components/BackButton'
+import DetailRejet from '../components/DetailRejet'
+import { auteurDuRejet, rejetRequisition } from '../utils/rejetRequisition'
 import styles from './DossiersExamen.module.css'
 
 type Dossier = {
@@ -53,10 +55,14 @@ type Dossier = {
   requisitions: RequisitionLite[]
   created_by?: string | null
   created_at: string
+  /** Date du rejet à l'examen, si le dossier a été rejeté. */
+  rejete_le?: string | null
 }
 
 type RequisitionLite = {
   id?: string
+  status?: string | null
+  motif_rejet?: string | null
   numero_requisition?: string
   type_requisition?: string
   objet?: string
@@ -88,6 +94,8 @@ type UserInfo = {
 
 type RequisitionItem = {
   id: string
+  status?: string | null
+  motif_rejet?: string | null
   numero_requisition: string
   type_requisition?: string
   objet: string
@@ -130,6 +138,7 @@ const statusLabels: Record<string, string> = {
   TRAITEMENT: 'Traitement',
   EXAMINE: 'Examiné',
   REJETE: 'Rejeté',
+  REJET_ACCEPTE: 'Rejet accepté',
 }
 
 const ACTIONABLE_EXAM_STATUS = 'EN_EXAMEN'
@@ -234,11 +243,15 @@ export default function DossiersExamen() {
 
   const isRequisitionActionable = (req: RequisitionLite) => getExamStatus(req) === ACTIONABLE_EXAM_STATUS
 
+  // Statut suivi par les filtres : une pièce examinée puis rejetée par le Bureau
+  // est rejetée, elle ne se lit plus « Validé ».
+  const statutSuivi = (req: RequisitionLite) => (rejetRequisition(req) ? 'REJETE' : getExamStatus(req))
+
   const getDossierExamSummary = (dossier: Dossier) => {
     const requisitionList = dossier.requisitions || []
     const waiting = requisitionList.filter(isRequisitionActionable).length
-    const approved = requisitionList.filter((req) => getExamStatus(req) === 'EXAMINE').length
-    const rejected = requisitionList.filter((req) => getExamStatus(req) === 'REJETE').length
+    const approved = requisitionList.filter((req) => statutSuivi(req) === 'EXAMINE').length
+    const rejected = requisitionList.filter((req) => statutSuivi(req) === 'REJETE').length
     const blocked = requisitionList.length - waiting - approved - rejected
     return {
       total: requisitionList.length,
@@ -277,7 +290,7 @@ export default function DossiersExamen() {
         sans_snapshots: true,
       }
       const aListe = (res: any) => (Array.isArray(res) ? res : (res?.items ?? []))
-      const [res, periodeRes, enAttenteRes, transportsRes] = await Promise.all([
+      const [res, periodeRes, enAttenteRes, rejeteesRes, transportsRes] = await Promise.all([
         apiRequest('GET', '/dossiers', {
           params: {
             include_requisitions: true,
@@ -294,6 +307,10 @@ export default function DossiersExamen() {
         apiRequest('GET', '/requisitions', {
           params: { ...paramsReq, examen_status: ACTIONABLE_EXAM_STATUS, limit: 500 },
         }),
+        // …et les rejets de la période, même si la pièce est plus ancienne.
+        apiRequest('GET', '/requisitions', {
+          params: { ...paramsReq, rejetees: true, date_debut: dateStart || undefined, date_fin: dateEnd || undefined, limit: 200 },
+        }),
         apiRequest('GET', '/remboursements-transport', {
           params: { include: 'participants', limit: 200 },
         }).catch((transportError) => {
@@ -307,7 +324,7 @@ export default function DossiersExamen() {
       setDossiers(aListe(res))
       const vues = new Set<string>()
       setRequisitions(
-        [...aListe(enAttenteRes), ...aListe(periodeRes)].filter((req: any) => {
+        [...aListe(enAttenteRes), ...aListe(rejeteesRes), ...aListe(periodeRes)].filter((req: any) => {
           if (vues.has(req.id)) return false
           vues.add(req.id)
           return true
@@ -668,9 +685,11 @@ export default function DossiersExamen() {
   }
 
   const matchesRequisitionFilters = useCallback((req: RequisitionLite) => {
-    const exam = getExamStatus(req)
-    if (requisitionStatusFilter !== 'all' && exam !== requisitionStatusFilter) return false
-    if (!matchesDateRange(req.created_at, isRequisitionActionable(req))) return false
+    if (requisitionStatusFilter !== 'all' && statutSuivi(req) !== requisitionStatusFilter) return false
+    // Une pièce rejetée pendant la période s'y voit, même créée avant.
+    const rejeteeLe = rejetRequisition(req)?.le
+    if (!matchesDateRange(req.created_at, isRequisitionActionable(req))
+      && !(rejeteeLe && matchesDateRange(rejeteeLe))) return false
     if (serviceFilter !== 'all' && String(req.service_id ?? '') !== serviceFilter) return false
     const demandeurNeedle = demandeurFilter.trim().toLowerCase()
     if (demandeurNeedle && !getDemandeurName(req.demandeur).includes(demandeurNeedle)) return false
@@ -686,11 +705,12 @@ export default function DossiersExamen() {
     const list = dossiers.filter((dossier) => {
       const status = String(dossier.status || '').toUpperCase()
       const dossierRequisitions = dossier.requisitions || []
-      if (dossierStatusFilter !== 'all' && status !== dossierStatusFilter) return false
-      if (!matchesDateRange(dossier.created_at, status === 'EN_EXAMEN')) return false
+      if (dossierStatusFilter !== 'all' && (status === 'REJET_ACCEPTE' ? 'REJETE' : status) !== dossierStatusFilter) return false
+      if (!matchesDateRange(dossier.created_at, status === 'EN_EXAMEN')
+        && !(dossier.rejete_le && matchesDateRange(dossier.rejete_le))) return false
       if (requisitionExamFilter) {
         const matchExam = dossierRequisitions.some(
-          (req) => getExamStatus(req) === requisitionStatusFilter
+          (req) => statutSuivi(req) === requisitionStatusFilter
         )
         if (!matchExam) return false
       }
@@ -955,7 +975,7 @@ export default function DossiersExamen() {
         }
         if (req.validee_par || req.validee_le) {
           entries.push([
-            'Validation technique',
+            rejetRequisition(req)?.origine === 'bureau' ? 'Rejet par le Bureau' : 'Validation technique',
             `Auteur : ${userLabel(req.validateur, req.validee_par)}`,
             `Date et heure : ${formatDateTime(req.validee_le)}`,
           ].join('\n'))
@@ -973,6 +993,7 @@ export default function DossiersExamen() {
       const rows = unique.map((req) => {
         const dossierRef = req.id ? dossierRefByReqId.get(req.id) : ''
         const exam = String(req.examen_status || '').toUpperCase()
+        const rejet = rejetRequisition(req)
         const demandeurLabel = req.demandeur
           ? `${req.demandeur.prenom || ''} ${req.demandeur.nom || ''}`.trim()
           : ''
@@ -987,6 +1008,7 @@ export default function DossiersExamen() {
           'Statut examen': statusLabels[exam] || exam || 'Non examiné',
           Service: getServiceLabel(req.service_id),
           Demandeur: demandeurLabel,
+          Rejet: rejet ? [rejet.libelle, auteurDuRejet(rejet), rejet.motif ? `motif : ${rejet.motif}` : ''].filter(Boolean).join(' – ') : '',
         }
       })
 
@@ -1342,8 +1364,9 @@ export default function DossiersExamen() {
                   const total = (dossier.requisitions || []).reduce((sum, r) => sum + Number(r.montant_total || 0), 0)
                   const status = String(dossier.status || '').toUpperCase()
                   const examSummary = getDossierExamSummary(dossier)
+                  const dossierRejete = status === 'REJETE' || status === 'REJET_ACCEPTE'
                   return (
-                    <tr key={dossier.id} className={`${styles.tableRow} ${!examSummary.actionable ? styles.tableRowMuted : ''}`}>
+                    <tr key={dossier.id} className={`${styles.tableRow} ${dossierRejete ? styles.tableRowRejetee : !examSummary.actionable ? styles.tableRowMuted : ''}`}>
                       <td className={styles.checkboxCell}>
                         <input
                           type="checkbox"
@@ -1362,13 +1385,16 @@ export default function DossiersExamen() {
                               ? styles.statusApproved
                               : status === 'EN_EXAMEN'
                               ? styles.statusWaiting
-                              : status === 'REJETE'
+                              : dossierRejete
                               ? styles.statusRejected
                               : styles.statusDraft
                           }`}
                         >
                           {examStatusLabel(status)}
                         </span>
+                        {dossierRejete && dossier.commentaires_examen && (
+                          <span className={styles.motifRejet} title={dossier.commentaires_examen}>Motif : {dossier.commentaires_examen}</span>
+                        )}
                       </td>
                       <td data-label="Réquisitions">
                         <div className={styles.requisitionCount}>{examSummary.total}</div>
@@ -1476,6 +1502,7 @@ export default function DossiersExamen() {
                 pagedRequisitions.map((req) => {
                   const exam = getExamStatus(req)
                   const actionable = isRequisitionActionable(req)
+                  const rejet = rejetRequisition(req)
                   // Les fonctions et leurs arguments sont inchangés : seul
                   // l'endroit où on les atteint change. La consultation entre
                   // dans le menu elle aussi, pour ne pas mêler dans la même
@@ -1531,7 +1558,7 @@ export default function DossiersExamen() {
                     })
                   }
                   return (
-                    <tr key={req.id} className={`${styles.tableRow} ${!actionable ? styles.tableRowMuted : ''}`}>
+                    <tr key={req.id} className={`${styles.tableRow} ${rejet ? styles.tableRowRejetee : !actionable ? styles.tableRowMuted : ''}`}>
                       <td className={styles.checkboxCell}>
                         <input
                           type="checkbox"
@@ -1555,18 +1582,19 @@ export default function DossiersExamen() {
                       <td className={styles.colStatut} data-label="Statut examen">
                         <span
                           className={`${styles.badgePill} ${
-                            exam === 'EXAMINE'
+                            rejet
+                              ? styles.statusRejected
+                              : exam === 'EXAMINE'
                               ? styles.statusApproved
                               : exam === 'EN_EXAMEN'
                               ? styles.statusWaiting
-                              : exam === 'REJETE'
-                              ? styles.statusRejected
                               : styles.statusDraft
                           }`}
                         >
-                          {examStatusLabel(exam)}
+                          {rejet ? rejet.libelle : examStatusLabel(exam)}
                         </span>
-                        {exam === 'EXAMINE' && req.examen_le && (
+                        {rejet && <DetailRejet rejet={rejet} />}
+                        {!rejet && exam === 'EXAMINE' && req.examen_le && (
                           <span className={styles.validateurDate}>
                             le {format(new Date(req.examen_le), 'dd/MM/yyyy')}
                           </span>
@@ -1672,8 +1700,14 @@ export default function DossiersExamen() {
                     </div>
                     <div className={styles.detailItem}>
                       <label>Statut examen</label>
-                      <p>{selectedReqDetail.examen_status || 'NON_EXAMINE'}</p>
+                      <p>{examStatusLabel(getExamStatus(selectedReqDetail))}</p>
                     </div>
+                    {rejetRequisition(selectedReqDetail) && (
+                      <div className={styles.detailItem}>
+                        <label>{rejetRequisition(selectedReqDetail)!.libelle}</label>
+                        <DetailRejet rejet={rejetRequisition(selectedReqDetail)!} complet />
+                      </div>
+                    )}
                     <div className={styles.detailItem}>
                       <label>Date de création</label>
                       <p>{selectedReqDetail.created_at ? new Date(selectedReqDetail.created_at).toLocaleString('fr-FR') : '-'}</p>

@@ -1724,6 +1724,56 @@
   color: var(--color-danger-text, #b42318);
 }
 
+/* Rejetée : dossier clos, grisé. Le badge et le motif gardent leur couleur. */
+.table .rowRejetee td {
+  background: #f1f3f5;
+  color: #868e96;
+}
+
+.table .rowRejetee td strong,
+.table .rowRejetee td.colNumero {
+  color: #868e96;
+}
+
+.table .rowRejetee td:first-child {
+  box-shadow: inset 4px 0 0 #adb5bd;
+}
+
+.card.cardRejetee {
+  border-left-color: #adb5bd;
+  background: #f1f3f5;
+}
+
+.cardRejetee .cardTitle,
+.cardRejetee .cardAmount,
+.cardRejetee .cardValue {
+  color: #868e96;
+}
+
+.dossierRejets {
+  display: block;
+  color: #991b1b;
+  font-size: 11px;
+}
+
+.rejetResume {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.rejetResume[aria-pressed='true'] {
+  background: #fee2e2;
+  border-color: #991b1b;
+}
+
 .rowAttente td {
   background: #fffbeb;
 }

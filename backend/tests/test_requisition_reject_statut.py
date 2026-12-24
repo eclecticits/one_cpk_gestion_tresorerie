@@ -74,3 +74,44 @@ async def test_rejet_accepte_en_cours_de_decision(
     )
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "REJETEE"
+
+
+async def test_la_liste_des_rejets_suit_la_date_du_rejet(app_client, admin_access_token, test_admin_user, async_engine):
+    """Créée il y a deux mois, rejetée aujourd'hui : elle figure dans les rejets d'aujourd'hui."""
+    from datetime import datetime, timedelta, timezone
+
+    maintenant = datetime.now(timezone.utc)
+    ancien = maintenant - timedelta(days=60)
+    bureau = await _requisition(async_engine, test_admin_user, statut="REJETEE")
+    examen = await _requisition(async_engine, test_admin_user, statut="BROUILLON")
+    vieux_rejet = await _requisition(async_engine, test_admin_user, statut="REJETEE")
+    en_cours = await _requisition(async_engine, test_admin_user, statut="EN_ATTENTE")
+    async with AsyncSession(async_engine) as db:
+        for rid, champs in {
+            bureau: {"created_at": ancien, "examen_status": "EXAMINE", "validee_le": maintenant, "motif_rejet": "Hors budget"},
+            examen: {"created_at": ancien, "examen_status": "REJETE", "examen_le": maintenant, "examen_commentaire": "Facture absente"},
+            vieux_rejet: {"created_at": ancien, "examen_status": "EXAMINE", "validee_le": ancien},
+            en_cours: {"examen_status": "EXAMINE"},
+        }.items():
+            req = await db.get(Requisition, rid)
+            for cle, valeur in champs.items():
+                setattr(req, cle, valeur)
+        await db.commit()
+
+    async def ids(**params):
+        r = await app_client.get(
+            "/api/v1/requisitions", params={"limit": 500, **params}, headers=_entetes(admin_access_token, test_admin_user),
+        )
+        assert r.status_code == 200, r.text
+        return {ligne["id"]: ligne for ligne in r.json()}
+
+    hier = (maintenant - timedelta(days=1)).date().isoformat()
+    demain = (maintenant + timedelta(days=1)).date().isoformat()
+    vues = await ids(rejetees="true", date_debut=hier, date_fin=demain)
+    assert {str(bureau), str(examen)} <= vues.keys()
+    assert not {str(vieux_rejet), str(en_cours)} & vues.keys()
+    assert vues[str(bureau)]["motif_rejet"] == "Hors budget"
+    assert vues[str(examen)]["examen_commentaire"] == "Facture absente"
+    # Sans période, tous les rejets ; sans le filtre, la période reste celle de la création.
+    assert str(vieux_rejet) in await ids(rejetees="true")
+    assert str(bureau) not in await ids(date_debut=hier, date_fin=demain)

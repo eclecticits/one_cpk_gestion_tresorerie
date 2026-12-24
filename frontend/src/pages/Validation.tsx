@@ -15,6 +15,8 @@ import FiltresMobileToggle from '../components/FiltresMobileToggle'
 import DateSaisie from '../components/DateSaisie'
 import RequisitionActionModal from '../components/RequisitionActionModal'
 import RemboursementActionModal from '../components/RemboursementActionModal'
+import DetailRejet from '../components/DetailRejet'
+import { rejetRequisition } from '../utils/rejetRequisition'
 type PdfGeneratorRemboursementModule = typeof import('../utils/pdfGeneratorRemboursement')
 let _pdfGeneratorRemboursementModulePromise: Promise<PdfGeneratorRemboursementModule> | null = null
 function loadPdfGeneratorRemboursementModule(): Promise<PdfGeneratorRemboursementModule> {
@@ -82,6 +84,15 @@ interface Requisition {
   } | null
 }
 
+const LIBELLES_DOSSIER: Record<string, { libelle: string; rejete?: boolean }> = {
+  BROUILLON: { libelle: 'Brouillon' },
+  EN_EXAMEN: { libelle: 'En examen' },
+  TRAITEMENT: { libelle: 'Traitement' },
+  EXAMINE: { libelle: 'Examiné' },
+  REJETE: { libelle: 'Rejeté', rejete: true },
+  REJET_ACCEPTE: { libelle: 'Rejet accepté', rejete: true },
+}
+
 interface UserInfo {
   id: string
   prenom?: string | null
@@ -143,6 +154,7 @@ export default function Validation() {
   const [pageSize, setPageSize] = useState<number>(20)
   const [pageIndex, setPageIndex] = useState<number>(0)
   const [hasMore, setHasMore] = useState<boolean>(false)
+  const [nbRejetees, setNbRejetees] = useState(0)
   const [totalRequisitions, setTotalRequisitions] = useState<number | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   // Téléphone : filtres et dossiers repliés par défaut pour que la liste à
@@ -151,7 +163,7 @@ export default function Validation() {
   const [dossiersMobileOuverts, setDossiersMobileOuverts] = useState(false)
   const [dossiers, setDossiers] = useState<DossierRequisition[]>([])
   const [dossiersLoading, setDossiersLoading] = useState(false)
-  const [dossierFilterStatus, setDossierFilterStatus] = useState<'EN_EXAMEN' | 'TRAITEMENT' | 'all'>('EN_EXAMEN')
+  const [dossierFilterStatus, setDossierFilterStatus] = useState<'EN_EXAMEN' | 'TRAITEMENT' | 'REJETE' | 'all'>('EN_EXAMEN')
   const [dossierSearch, setDossierSearch] = useState('')
   const [selectedDossier, setSelectedDossier] = useState<DossierRequisition | null>(null)
 
@@ -287,7 +299,35 @@ export default function Validation() {
         })
         enRetard = Array.isArray(anciens) ? anciens : anciens?.items ?? anciens?.data ?? []
       }
-      setRequisitions([...enRetard, ...items] as any)
+      // Les rejets de la période, à la date du rejet : une pièce plus ancienne, ou
+      // rejetée dès l'examen, n'est pas dans la liste ci-dessus et disparaissait.
+      let rejetsAjoutes: any[] = []
+      if (pageIndex === 0) {
+        const reponse: any = await apiRequest('GET', '/requisitions', {
+          params: {
+            rejetees: true,
+            order: 'updated_at.desc',
+            limit: 100,
+            dossier_is_null: true,
+            date_debut: dateDebut || undefined,
+            date_fin: dateFin || undefined,
+            ...(filterType !== 'all' ? { type_requisition: filterType } : {}),
+            include: 'demandeur,validateur,approbateur,examinateur,caissier,annexe',
+          }
+        })
+        const rejets: any[] = (Array.isArray(reponse) ? reponse : reponse?.items ?? reponse?.data ?? [])
+          .filter((r: any) => rejetRequisition(r))
+        setNbRejetees(rejets.length)
+        if (filterStatus === 'all' || filterStatus === 'REJETEE') {
+          // Celles que la liste paginée porte déjà y restent, à leur place.
+          rejetsAjoutes = rejets.filter((r) =>
+            String(r.examen_status || '').toUpperCase() !== 'EXAMINE'
+            || (dateDebut && new Date(r.created_at) < new Date(`${dateDebut}T00:00:00Z`))
+          )
+        }
+      }
+      const dejaVues = new Set(items.map((r: any) => r.id))
+      setRequisitions([...enRetard, ...rejetsAjoutes.filter((r) => !dejaVues.has(r.id)), ...items] as any)
       setTotalRequisitions(total)
       setHasMore(
         total !== null
@@ -589,7 +629,8 @@ export default function Validation() {
     const statusValue = String((req as any).status ?? req.statut ?? '').toUpperCase()
     if (filterStatus !== 'all') {
       const allowed = (statusFilterMap[filterStatus] || []).map((s) => s.toUpperCase())
-      if (!allowed.includes(statusValue)) {
+      const rejeteeCherchee = filterStatus === 'REJETEE' && rejetRequisition(req as any)
+      if (!allowed.includes(statusValue) && !rejeteeCherchee) {
         return false
       }
     }
@@ -677,7 +718,9 @@ export default function Validation() {
   const filteredDossiers = useMemo(() => {
     const needle = dossierSearch.trim().toLowerCase()
     return dossiers.filter((dossier) => {
-      if (dossierFilterStatus !== 'all' && String(dossier.status || '').toUpperCase() !== dossierFilterStatus) {
+      const statut = String(dossier.status || '').toUpperCase()
+      // Un rejet accepté par le service reste un dossier rejeté.
+      if (dossierFilterStatus !== 'all' && (statut === 'REJET_ACCEPTE' ? 'REJETE' : statut) !== dossierFilterStatus) {
         return false
       }
       if (!needle) return true
@@ -730,6 +773,18 @@ export default function Validation() {
           <h1>Validation des réquisitions</h1>
           <p>Approuver ou rejeter les réquisitions en attente</p>
         </div>
+        {nbRejetees > 0 && (
+          <button
+            type="button"
+            className={styles.rejetResume}
+            aria-pressed={filterStatus === 'REJETEE'}
+            title={filterStatus === 'REJETEE' ? 'Revenir à tous les statuts' : 'Ne voir que les réquisitions rejetées'}
+            onClick={() => setFilterStatus(filterStatus === 'REJETEE' ? 'all' : 'REJETEE')}
+          >
+            <Ban size={14} aria-hidden="true" />
+            <strong>{nbRejetees}</strong> {nbRejetees > 1 ? 'rejetées' : 'rejetée'} sur la période
+          </button>
+        )}
         {resumeAttente.total > 0 && (
           <div className={styles.attenteResume} role="status">
             <strong>{resumeAttente.total}</strong> en attente de votre décision
@@ -883,10 +938,11 @@ export default function Validation() {
             <select
               id="dossier-statut"
               value={dossierFilterStatus}
-              onChange={(e) => setDossierFilterStatus(e.target.value as 'EN_EXAMEN' | 'TRAITEMENT' | 'all')}
+              onChange={(e) => setDossierFilterStatus(e.target.value as 'EN_EXAMEN' | 'TRAITEMENT' | 'REJETE' | 'all')}
             >
               <option value="EN_EXAMEN">En examen</option>
               <option value="TRAITEMENT">Traitement</option>
+              <option value="REJETE">Rejeté</option>
               <option value="all">Tous</option>
             </select>
           </div>
@@ -926,15 +982,25 @@ export default function Validation() {
                   (sum, r) => sum + Number(r.montant_total || 0),
                   0
                 )
+                const statutDossier = LIBELLES_DOSSIER[String(dossier.status || '').toUpperCase()]
+                const dossierRejete = !!statutDossier?.rejete
+                const piecesRejetees = (dossier.requisitions || []).filter((r) => rejetRequisition(r)).length
                 return (
-                  <tr key={dossier.id}>
+                  <tr key={dossier.id} className={dossierRejete ? styles.rowRejetee : undefined}>
                     <td className={styles.colDossierRef}><strong>{dossier.reference}</strong></td>
-                    <td className={styles.colDossierCount}>{(dossier.requisitions || []).length}</td>
+                    <td className={styles.colDossierCount}>
+                      {(dossier.requisitions || []).length}
+                      {piecesRejetees > 0 && (
+                        <span className={styles.dossierRejets}>dont {piecesRejetees} rejetée{piecesRejetees > 1 ? 's' : ''}</span>
+                      )}
+                    </td>
                     <td className={styles.colDossierAmount}>
                       {total.toLocaleString('fr-FR', { style: 'currency', currency: 'USD' })}
                     </td>
                     <td className={styles.colDossierStatus}>
-                      <span className={`${styles.badge} ${styles.statutTraitement}`}>Traitement</span>
+                      <span className={`${styles.badge} ${dossierRejete ? styles.statutRejetee : styles.statutTraitement}`}>
+                        {statutDossier?.libelle || dossier.status}
+                      </span>
                     </td>
                     <td className={styles.colDossierDate}>{format(new Date(dossier.created_at), 'dd/MM/yyyy')}</td>
                     <td className={styles.colActions}>
@@ -987,7 +1053,8 @@ export default function Validation() {
               {filteredRequisitions.map((req) => {
                 const statusValue = String((req as any).status ?? req.statut ?? '').toUpperCase()
                 // EN_DECAISSEMENT : des fonds sont déjà sortis, plus rien à décider ici.
-                const canAct = !['PAYEE', 'EN_DECAISSEMENT', 'REJETEE'].includes(statusValue || '')
+                const rejet = rejetRequisition(req as any)
+                const canAct = !rejet && !['PAYEE', 'EN_DECAISSEMENT', 'REJETEE'].includes(statusValue || '')
                 const isBusy = actionLoadingId === req.id
                 const isAuthorizedBySelf = Boolean((req as any).validee_par && user?.id && String((req as any).validee_par) === String(user.id))
                 const attente = getAttente(req)
@@ -1089,7 +1156,7 @@ export default function Validation() {
               return (
                 <tr
                   key={req.id}
-                  className={attente ? classeLigne[attente] : undefined}
+                  className={rejet ? styles.rowRejetee : attente ? classeLigne[attente] : undefined}
                 >
                     <td className={styles.colNumero}>
                       <div className={styles.numeroCell}>
@@ -1113,7 +1180,9 @@ export default function Validation() {
                     {/* Les deux validateurs, avec la date de leur décision ; « — »
                         tant que l'étape n'est pas franchie. */}
                     <td className={styles.colValidateur}>
-                      {(req as any).validateur ? (
+                      {/* Rejetée par le Bureau, `validateur` est celui qui a rejeté : il
+                          est nommé sous le statut, pas comme s'il avait validé. */}
+                      {(req as any).validateur && rejet?.origine !== 'bureau' ? (
                         <>
                           {`${(req as any).validateur.prenom ?? ''} ${(req as any).validateur.nom ?? ''}`.trim() || '—'}
                           {(req as any).validee_le && (
@@ -1158,7 +1227,16 @@ export default function Validation() {
                         {req.mode_paiement === 'virement' && <><Landmark size={12} style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />Op. banc.</>}
                       </span>
                     </td>
-                    <td className={styles.colStatut}>{getStatutBadge(statusValue || 'EN_ATTENTE_COMMISSION', attente)}</td>
+                    <td className={styles.colStatut}>
+                      {rejet ? (
+                        <>
+                          <span className={`${styles.badge} ${styles.statutRejetee}`} title={rejet.libelle}>
+                            {rejet.origine === 'examen' ? rejet.libelle : 'Rejetée'}
+                          </span>
+                          <DetailRejet rejet={rejet} />
+                        </>
+                      ) : getStatutBadge(statusValue || 'EN_ATTENTE_COMMISSION', attente)}
+                    </td>
                     <td className={styles.colDate}>
                       {format(new Date(req.created_at), 'dd/MM/yyyy HH:mm')}
                       {attente && (
@@ -1215,7 +1293,8 @@ export default function Validation() {
           filteredRequisitions.map((req) => {
             const statusValue = (req as any).status ?? req.statut
             const isRemboursementTransport = req.type_requisition === 'remboursement_transport'
-            const canAct = pendingStatuses.includes(statusValue || 'EN_ATTENTE_COMMISSION')
+            const rejet = rejetRequisition(req as any)
+            const canAct = !rejet && pendingStatuses.includes(statusValue || 'EN_ATTENTE_COMMISSION')
             const isBusy = actionLoadingId === req.id
             const isAuthorizedBySelf = Boolean((req as any).validee_par && user?.id && String((req as any).validee_par) === String(user.id))
             const attente = getAttente(req)
@@ -1227,7 +1306,7 @@ export default function Validation() {
             return (
               <div
                 key={`card-${req.id}`}
-                className={`${styles.card} ${attente ? classeCarte[attente] : ''}`}
+                className={`${styles.card} ${rejet ? styles.cardRejetee : attente ? classeCarte[attente] : ''}`}
                 data-statut={String(statusValue || 'EN_ATTENTE_COMMISSION').toLowerCase()}
                 role="button"
                 tabIndex={0}
@@ -1252,9 +1331,12 @@ export default function Validation() {
                     </div>
                   </div>
                   <div className={styles.cardHeaderRight}>
-                    {getStatutBadge(statusValue || 'EN_ATTENTE_COMMISSION', attente)}
+                    {rejet
+                      ? <span className={`${styles.badge} ${styles.statutRejetee}`}>{rejet.libelle}</span>
+                      : getStatutBadge(statusValue || 'EN_ATTENTE_COMMISSION', attente)}
                   </div>
                 </div>
+                {rejet && <DetailRejet rejet={rejet} />}
 
                 <div className={styles.cardBody}>
                   <div className={styles.cardAmountRow}>
@@ -1477,9 +1559,19 @@ export default function Validation() {
                       </tr>
                     </thead>
                     <tbody>
-                      {(selectedDossier.requisitions || []).map((req, idx) => (
-                        <tr key={`${req.montant_total}-${idx}`}>
-                          <td>{getDocumentReference(req)}</td>
+                      {(selectedDossier.requisitions || []).map((req, idx) => {
+                        const rejet = rejetRequisition(req)
+                        return (
+                        <tr key={`${req.montant_total}-${idx}`} className={rejet ? styles.rowRejetee : undefined}>
+                          <td>
+                            {getDocumentReference(req)}
+                            {rejet && (
+                              <div>
+                                <span className={`${styles.badge} ${styles.statutRejetee}`}>{rejet.libelle}</span>
+                                <DetailRejet rejet={rejet} />
+                              </div>
+                            )}
+                          </td>
                           <td>{(req as any).objet || '-'}</td>
                           <td><strong>{formatCurrency((req as any).montant_total || 0)}</strong></td>
                           <td className={styles.detailActionsCol}>
@@ -1559,7 +1651,8 @@ export default function Validation() {
                           </div>
                         </td>
                       </tr>
-                    ))}
+                      )
+                    })}
                     </tbody>
                   </table>
                 </div>

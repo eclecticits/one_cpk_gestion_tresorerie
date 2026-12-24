@@ -13,7 +13,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Qu
 from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse
 from PIL import Image
-from sqlalchemy import select, func, or_
+from sqlalchemy import case, select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_current_tenant_id, get_current_tenant_uuid, has_permission, has_any_permission
@@ -948,6 +948,10 @@ async def list_requisitions(
     status: str | None = Query(default=None),
     status_in: str | None = Query(default=None),
     examen_status: str | None = Query(default=None),
+    #: Les seules pièces rejetées, à l'examen ou par le Bureau. La période porte
+    #: alors sur la date du rejet, pas sur celle de la création : une pièce
+    #: ancienne rejetée aujourd'hui doit se voir aujourd'hui.
+    rejetees: bool = Query(default=False),
     dossier_id: str | None = Query(default=None),
     dossier_is_null: bool | None = Query(default=None),
     service_id: int | None = Query(default=None),
@@ -1047,10 +1051,18 @@ async def list_requisitions(
 
     start_dt = _parse_datetime(date_debut)
     end_dt = _parse_datetime(date_fin, end_of_day=True)
+    date_periode = Requisition.created_at
+    if rejetees:
+        rejet_examen = func.upper(func.coalesce(Requisition.examen_status, "")) == "REJETE"
+        query = query.where(or_(rejet_examen, Requisition.status.in_(_status_values_for_filter("REJETEE"))))
+        date_periode = func.coalesce(
+            case((rejet_examen, Requisition.examen_le), else_=Requisition.validee_le),
+            Requisition.updated_at,
+        )
     if start_dt:
-        query = query.where(Requisition.created_at >= start_dt)
+        query = query.where(date_periode >= start_dt)
     if end_dt:
-        query = query.where(Requisition.created_at <= end_dt)
+        query = query.where(date_periode <= end_dt)
 
     # Nombre total de lignes correspondant aux filtres, avant pagination : il
     # permet d'afficher « Page x / y ». Calculé seulement sur demande.
