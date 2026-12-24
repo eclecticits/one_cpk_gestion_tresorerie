@@ -529,6 +529,7 @@ class TableauReglagesIn(BaseModel):
     definitions_par_categorie: dict[str, dict[str, Any]] | None = None
     # Formation par ancienneté : [{"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": 20, "cumul": true}] ;
     # `total_min` (40) exige un total fixé de la ligne quand `cumul` est faux.
+    # `par_an_sur` ("declarees" ou "retenues") : heures du minimum annuel ; absent = validées.
     # Une liste vide revient à l'exemption « nouveau membre » et au minimum général.
     formation_paliers: list[dict[str, Any]] | None = Field(default=None, max_length=20)
     # Ligne « De retour » : {"colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": null, "cumul": false, "total_min": 40}.

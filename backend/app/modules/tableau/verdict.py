@@ -34,6 +34,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from .bilan_forco import CLE_MODE, MODE_RETENUES, nombre
+
 # ---- Valeurs par défaut (surchargées par les réglages de l'organisation) ----
 DEFAULT_HEURES_FORMATION_MIN = 120.0
 DEFAULT_AGE_SEUIL = 60
@@ -51,6 +53,12 @@ DEFAULT_NOUVEAU_ANS = 3
 # Réglable ; une liste vide rend la main à `nouveau_anciennete_ans`.
 # Trois années, de la plus ancienne (Hv1) à la plus récente (Hv3).
 COLONNES_BILAN_FORCO: tuple[str, ...] = ("Hv1", "Hv2", "Hv3")
+# Heures sur lesquelles se vérifie le minimum de chaque année (`par_an_sur`, par
+# ligne) : préfixe de leur colonne dans le bilan. Les validées par défaut ; seul
+# un autre choix s'enregistre. Le total de plusieurs années reste jugé sur Σ.
+SUR_VALIDEES = "validees"
+HEURES_JUGEABLES: dict[str, str] = {SUR_VALIDEES: "Hv", "declarees": "Hd", "retenues": "Hr"}
+LIBELLES_HEURES: dict[str, str] = {SUR_VALIDEES: "validées", "declarees": "déclarées", "retenues": "retenues"}
 # Règlement FORCO 2022 : les anciens doivent le minimum d'heures sur les
 # 3 dernières années. C'est la période que nomment les relevés.
 PERIODE_FORMATION_ANCIENS_ANS = 3
@@ -343,9 +351,13 @@ def _exigence_lue(brut: dict[str, Any]) -> dict[str, Any]:
     choisies = brut.get("colonnes") if isinstance(brut.get("colonnes"), list) else []
     colonnes = [c for c in COLONNES_BILAN_FORCO if c in choisies]
     cumul = bool(colonnes) and brut.get("cumul") is True
+    par_an = heures(brut.get("par_an_min")) if colonnes else None
+    sur = brut.get("par_an_sur")
+    autre_choix = par_an is not None and isinstance(sur, str) and sur in HEURES_JUGEABLES and sur != SUR_VALIDEES
     return {
         "colonnes": colonnes,
-        "par_an_min": heures(brut.get("par_an_min")) if colonnes else None,
+        "par_an_min": par_an,
+        **({"par_an_sur": sur} if autre_choix else {}),
         "cumul": cumul,
         # Un total propre à la ligne ; le minimum de la catégorie, s'il est exigé, le remplace.
         "total_min": heures(brut.get("total_min")) if colonnes and not cumul else None,
@@ -672,6 +684,24 @@ def _heures_colonne(valeur: Any) -> float:
         return 0.0
 
 
+def heures_du_minimum(palier: dict[str, Any], bilan: dict[str, Any]) -> str:
+    """Les heures sur lesquelles se vérifie le minimum annuel de ce membre : celles
+    que choisit la ligne, ou les validées quand son bilan ne donne pas les autres
+    (retenues absentes du mode 1, déclarées non renseignées)."""
+    sur = palier.get("par_an_sur") or SUR_VALIDEES
+    if sur == "retenues":
+        return sur if bilan.get(CLE_MODE) == MODE_RETENUES else SUR_VALIDEES
+    if sur == "declarees" and all(nombre(bilan.get(f"Hd{c[-1]}")) is None for c in COLONNES_BILAN_FORCO):
+        return SUR_VALIDEES
+    return sur
+
+
+def heures_jugees_par_an(palier: dict[str, Any], bilan: dict[str, Any]) -> list[float]:
+    """Les heures de chaque année jugée, face au minimum annuel."""
+    prefixe = HEURES_JUGEABLES[heures_du_minimum(palier, bilan)]
+    return [_heures_colonne(bilan.get(f"{prefixe}{colonne[-1]}")) for colonne in palier["colonnes"]]
+
+
 def _formation_ok(dossier: dict[str, Any], nouveau: bool, reglages: TableauReglages,
                   exercice_annee: int | None = None) -> bool | None:
     """True = satisfaite/exemptée, False = insuffisante, None = inconnu.
@@ -687,11 +717,10 @@ def _formation_ok(dossier: dict[str, Any], nouveau: bool, reglages: TableauRegla
     palier = palier if palier and palier["colonnes"] else None
     bilan = dossier.get("heures_bilan")
     if palier and isinstance(bilan, dict):
-        heures_par_an = [_heures_colonne(bilan.get(colonne)) for colonne in palier["colonnes"]]
-        if palier["par_an_min"] is not None and min(heures_par_an) < palier["par_an_min"]:
+        if palier["par_an_min"] is not None and min(heures_jugees_par_an(palier, bilan)) < palier["par_an_min"]:
             return False
         total = reglages.total_palier(palier, categorie)
-        return total is None or _total_bilan(dossier, palier, heures_par_an) >= total
+        return total is None or _total_bilan(dossier, palier, bilan) >= total
     heures = dossier.get("heures_forco")
     if heures is not None:
         minimum = reglages.minimum_palier(palier, categorie) if palier else reglages.heures_min(categorie)
@@ -700,20 +729,23 @@ def _formation_ok(dossier: dict[str, Any], nouveau: bool, reglages: TableauRegla
     return hf if hf is not None else None
 
 
-def _total_bilan(dossier: dict[str, Any], palier: dict[str, Any], heures_par_an: list[float]) -> float:
+def _total_bilan(dossier: dict[str, Any], palier: dict[str, Any], bilan: dict[str, Any]) -> float:
     """Le total jugé : Σ du bilan (le NHV, tel qu'importé) dès que le palier juge
-    plusieurs années ; une seule année, ses heures. Sans Σ, la somme des colonnes."""
+    plusieurs années ; une seule année, les heures que juge son minimum (les deux se
+    confondent). Sans Σ, la somme des heures validées."""
     nhv = dossier.get("heures_forco")
-    if len(palier["colonnes"]) > 1 and nhv is not None:
+    if len(palier["colonnes"]) == 1:
+        return heures_jugees_par_an(palier, bilan)[0]
+    if nhv is not None:
         return float(nhv)
-    return sum(heures_par_an)
+    return sum(_heures_colonne(bilan.get(colonne)) for colonne in palier["colonnes"])
 
 
 def _heures_formation(dossier: dict[str, Any], palier: dict[str, Any] | None) -> float | None:
-    """Les heures validées que juge le minimum : le total du palier (voir `_total_bilan`), sinon le NHV."""
+    """Les heures que juge le minimum : le total du palier (voir `_total_bilan`), sinon le NHV."""
     bilan = dossier.get("heures_bilan")
     if palier and palier["colonnes"] and isinstance(bilan, dict):
-        return _total_bilan(dossier, palier, [_heures_colonne(bilan.get(colonne)) for colonne in palier["colonnes"]])
+        return _total_bilan(dossier, palier, bilan)
     heures = dossier.get("heures_forco")
     return float(heures) if heures is not None else None
 
@@ -750,18 +782,22 @@ def tranche_formation_membre(dossier: dict[str, Any], exercice_annee: int | None
     return trouvee[0] if trouvee else None
 
 
-def libelle_palier(palier: dict[str, Any], reglages: TableauReglages, categorie: str | None) -> str:
-    """« 20 h par an, 120 h sur 3 ans » : ce que le palier exige, en clair."""
+def libelle_palier(palier: dict[str, Any], reglages: TableauReglages, categorie: str | None,
+                   bilan: dict[str, Any]) -> str:
+    """« 20 h par an, 120 h sur 3 ans » : ce que le palier exige, en clair. Les heures
+    du minimum annuel ne sont nommées que si ce ne sont pas les validées."""
+    sur = heures_du_minimum(palier, bilan)
+    nature = "" if sur == SUR_VALIDEES else f" {LIBELLES_HEURES[sur]}"
     def h(valeur: float) -> str:
         return f"{int(valeur) if float(valeur).is_integer() else valeur} h"
     annees = len(palier["colonnes"])
     total = reglages.total_palier(palier, categorie)
     if annees == 1 and total is not None:
         # Une seule année : minimum annuel et total se confondent, le plus exigeant compte.
-        return f"{h(max(total, float(palier['par_an_min'] or 0)))} sur 1 an"
+        return f"{h(max(total, float(palier['par_an_min'] or 0)))}{nature} sur 1 an"
     morceaux = []
     if palier["par_an_min"] is not None:
-        morceaux.append(f"{h(palier['par_an_min'])} par an")
+        morceaux.append(f"{h(palier['par_an_min'])}{nature} par an")
     if total is not None:
         morceaux.append(f"{h(total)} sur {annees} an{'s' if annees > 1 else ''}")
     return ", ".join(morceaux)
@@ -859,7 +895,7 @@ def evaluer(dossier: dict[str, Any], exercice_annee: int | None = None,
         seuil_h = int(reglages.seuil_formation(dossier, exercice_annee))
         insuffisante = f"heures de formation < {seuil_h}h"
         if palier and palier["colonnes"] and isinstance(dossier.get("heures_bilan"), dict):
-            insuffisante = f"heures de formation insuffisantes ({libelle_palier(palier, reglages, categorie)})"
+            insuffisante = f"heures de formation insuffisantes ({libelle_palier(palier, reglages, categorie, dossier['heures_bilan'])})"
         if retour is not None:
             insuffisante += f", de retour au Tableau en {retour}"
         if depasse_age and reglages.age_action != "aucune":

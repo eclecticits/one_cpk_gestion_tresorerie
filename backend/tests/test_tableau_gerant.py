@@ -181,7 +181,7 @@ def test_le_message_nomme_le_gerant_dit_pourquoi_et_quoi_faire():
     for texte in (releve.corps, releves.html_releve(releve).replace("&#x27;", "'"), " ".join(whatsapp.values())):
         assert "KALALA MBUYI André n'est pas en règle à titre personnel" in texte
         assert "sera revue dès que son associé gérant aura régularisé la sienne" in texte
-    assert "*Associé gérant* _(KALALA MBUYI André)_ : non en règle" in whatsapp["resume"]
+    assert "*Associé gérant* _(KALALA MBUYI André)_ : *non en règle*" in whatsapp["resume"]
     en_regle = _releve("en_regle")
     assert "Associé gérant (KALALA MBUYI André) : en règle" in en_regle.corps
     assert "régularisé" not in en_regle.corps

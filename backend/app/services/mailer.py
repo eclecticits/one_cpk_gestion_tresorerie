@@ -1559,7 +1559,7 @@ def _releve_situation_html(
         """Une colonne par année du bilan Forco, puis le total : déclaré, validé, retenu, exigé.
 
         Déclarées et retenues ne s'affichent que si le bilan importé les donne. Le total
-        en couleur est celui que juge la règle : retenu s'il existe, validé sinon."""
+        et les années en couleur sont ceux que juge la règle (`total_sur`, `minimum_sur`)."""
         cellule = "padding:4px 8px; border:1px solid #e5e7eb; text-align:center;"
         tete = f"{cellule} background:#f8fafc; color:#374151; font-weight:700;"
 
@@ -1568,7 +1568,6 @@ def _releve_situation_html(
 
         annees = detail["annees"]
         entete = "".join(f'<th style="{tete}">{e(a["annee"])}</th>' for a in annees)
-        valides = "".join(f'<td style="{cellule}{couleur(a["conforme"])}">{heures(a["heures"])}</td>' for a in annees)
 
         def exige(valeur: float | None) -> str:
             # Seulement les chiffres réglés pour l'ancienneté du membre : sinon la case reste vide.
@@ -1577,28 +1576,29 @@ def _releve_situation_html(
         minima = "".join(f'<td style="{cellule} color:{_GRIS_RELEVE};">{exige(a["minimum"])}</td>' for a in annees)
         avec_minimum = bool(detail.get("total_min")) or any(a["minimum"] for a in annees)
         gris = f" color:{_GRIS_RELEVE};"
-        juge = f"{couleur(detail.get('total_conforme'))}"
-        # Une seule année jugée : la règle porte sur ses heures validées.
-        sur_retenues = len(annees) > 1 and detail.get("total_retenues") is not None
 
-        def rangee(nom: str, cle: str, total: float | None, style: str, style_total: str) -> str:
+        def rangee(nom: str, cle: str, sur: str, total: float | None, style: str = "") -> str:
             if all(a.get(cle) is None for a in annees):
                 return ""
-            valeurs = "".join(f'<td style="{cellule}{style}">{heures(a.get(cle))}</td>' for a in annees)
+            annee_jugee = detail["minimum_sur"] == sur
+            style_total = couleur(detail.get("total_conforme")) if detail["total_sur"] == sur else style
+            valeurs = "".join(
+                f'<td style="{cellule}{(couleur(a["conforme"]) if annee_jugee else "") or style}">{heures(a.get(cle))}</td>'
+                for a in annees
+            )
             return (
                 f'<tr><td style="{cellule} text-align:left;{style}">{nom}</td>{valeurs}'
                 f'<td style="{cellule}{style_total}">{heures(total)}</td></tr>'
             )
 
-        notes = [n for n in (detail.get("note_retenues"), detail.get("note")) if n]
+        notes = [n for n in (detail.get("note_deliberees"), detail.get("note_retenues"), detail.get("note")) if n]
         return (
             '<table role="presentation" cellpadding="0" cellspacing="0" '
             'style="border-collapse:collapse; margin:8px 0 2px 17px; font-size:13px;">'
             f'<tr><th style="{tete} text-align:left;"></th>{entete}<th style="{tete}">Total</th></tr>'
-            + rangee("Heures déclarées", "declarees", detail.get("total_declarees"), gris, gris)
-            + f'<tr><td style="{cellule} text-align:left;">Heures validées</td>{valides}'
-            f'<td style="{cellule}{"" if sur_retenues else juge}">{heures(detail.get("total_validees", detail["total"]))}</td></tr>'
-            + rangee("Heures retenues", "retenues", detail.get("total_retenues"), "", juge if sur_retenues else "")
+            + rangee("Heures déclarées", "declarees", "declarees", detail.get("total_declarees"), gris)
+            + rangee("Heures validées", "heures", "validees", detail.get("total_validees"))
+            + rangee("Heures retenues", "retenues", "retenues", detail.get("total_retenues"))
             + (f'<tr><td style="{cellule} text-align:left; color:{_GRIS_RELEVE};">Minimum exigé</td>{minima}'
                f'<td style="{cellule} color:{_GRIS_RELEVE};">{exige(detail.get("total_min"))}</td></tr>'
                if avec_minimum else "")

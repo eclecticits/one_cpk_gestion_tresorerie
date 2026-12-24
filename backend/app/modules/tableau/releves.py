@@ -247,23 +247,46 @@ LIBELLE_FORMATION = "Formation (NHV)"
 
 def _qualite_total(detail: dict[str, Any] | None) -> str:
     """Ce que totalise le chiffre jugé : Σ du mode 2 compte des heures retenues ;
-    une seule année jugée, ce sont ses heures validées."""
-    if detail and detail.get("mode") == MODE_RETENUES and len(detail["annees"]) > 1:
-        return "retenues"
-    return "validées"
+    une seule année jugée, ce sont les heures que juge son minimum."""
+    return verdict_engine.LIBELLES_HEURES[detail["total_sur"] if detail else verdict_engine.SUR_VALIDEES]
 
 
-#: Quand une année compte moins d'heures retenues que validées.
-def _note_retenues(par_an: float | None, total_min: float | None) -> str | None:
-    """Sur quelles heures se vérifie chaque minimum ; seulement ceux qui sont réglés."""
+def _qualite_annee(detail: dict[str, Any]) -> str:
+    """Les heures sur lesquelles se vérifie le minimum de chaque année."""
+    return verdict_engine.LIBELLES_HEURES[detail["minimum_sur"]]
+
+
+def _note_retenues(par_an: float | None, total_min: float | None, minimum_sur: str, total_sur: str) -> str | None:
+    """Sur quelles heures se vérifie chaque minimum ; seulement ceux qui sont réglés.
+
+    Dite quand une année compte moins d'heures retenues que validées, ou quand le
+    minimum annuel se vérifie sur d'autres heures que les validées."""
+    annuel, total = verdict_engine.LIBELLES_HEURES[minimum_sur], verdict_engine.LIBELLES_HEURES[total_sur]
     if par_an and total_min:
+        if annuel == total:
+            return f"Le minimum de chaque année et le total exigé se vérifient sur les heures {annuel}."
         return (
-            "Le minimum de chaque année se vérifie sur les heures validées ; "
-            "le total exigé, sur les heures retenues."
+            f"Le minimum de chaque année se vérifie sur les heures {annuel} ; "
+            f"le total exigé, sur les heures {total}."
         )
     if par_an:
-        return "Le minimum de chaque année se vérifie sur les heures validées."
-    return "Le total exigé se vérifie sur les heures retenues." if total_min else None
+        return f"Le minimum de chaque année se vérifie sur les heures {annuel}."
+    return f"Le total exigé se vérifie sur les heures {total}." if total_min else None
+
+
+def _note_deliberees(annees: list[dict[str, Any]]) -> str | None:
+    """Les années où plus d'heures sont retenues que déclarées : c'est la commission
+    qui les a accordées, le message le dit avec les deux chiffres. Information seule,
+    sans effet sur la conclusion. Une année sans heures déclarées au fichier (« — »)
+    ne se compare pas ; 0 heure déclarée, si."""
+    accordees = [
+        f"en {a['annee']}, {_heures(a['retenues'])} h retenues pour {_heures(a['declarees'])} h déclarées"
+        for a in annees
+        if a["declarees"] is not None and a["retenues"] is not None and a["declarees"] < a["retenues"]
+    ]
+    if not accordees:
+        return None
+    return f"Heures retenues par délibération de la Commission Tableau : {' ; '.join(accordees)}."
 
 
 def detail_formation(
@@ -295,15 +318,18 @@ def detail_formation(
             "retenues": heures_lues(bilan.get(f"Hr{colonne[-1]}")) if mode == MODE_RETENUES else None,
         }
 
+    # Les heures que choisit la ligne pour le minimum annuel, à défaut les validées.
+    minimum_sur = verdict_engine.heures_du_minimum(palier, bilan)
     annees = []
-    for colonne in palier["colonnes"]:
+    for colonne, jugees in zip(palier["colonnes"], verdict_engine.heures_jugees_par_an(palier, bilan)):
         heures = verdict_engine._heures_colonne(bilan.get(colonne))
         recul = len(colonnes) - 1 - colonnes.index(colonne)
         annees.append({
             "annee": str(exercice_annee - recul) if exercice_annee else colonne,
             "heures": heures,
+            "jugees": jugees,
             "minimum": float(par_an) if par_an is not None else None,
-            "conforme": heures >= par_an if par_an is not None else None,
+            "conforme": jugees >= par_an if par_an is not None else None,
             **autres_heures(colonne),
         })
     sommees = ("Hr1", "Hr2", "Hr3") if mode == MODE_RETENUES else colonnes
@@ -327,17 +353,27 @@ def detail_formation(
     total = verdict_engine._heures_formation({**membre, "heures_forco": nhv}, palier)
     total_min = reglages.total_palier(palier, membre.get("categorie")) or None
     plusieurs = len(annees) > 1
+    if plusieurs:
+        total_sur = "retenues" if mode == MODE_RETENUES else verdict_engine.SUR_VALIDEES
+    else:
+        total_sur = minimum_sur
     declarees = [a["declarees"] for a in annees if a["declarees"] is not None]
     reduites = any(a["retenues"] is not None and a["retenues"] < a["heures"] for a in annees)
     return {
         "annees": annees,
         "total": total,
         "total_declarees": sum(declarees) if declarees else None,
-        # Le total jugé est celui des retenues en mode 2, celui des validées sinon.
-        "total_validees": sum(a["heures"] for a in annees) if plusieurs and mode == MODE_RETENUES else total,
+        # De quelles heures parlent le minimum annuel et le total jugé.
+        "minimum_sur": minimum_sur,
+        "total_sur": total_sur,
+        "total_validees": total if total_sur == verdict_engine.SUR_VALIDEES else sum(a["heures"] for a in annees),
         "total_retenues": None if mode != MODE_RETENUES else (total if plusieurs else annees[0]["retenues"]),
         # Des heures validées ne sont pas toutes retenues : dire laquelle des deux compte, et où.
-        "note_retenues": _note_retenues(par_an, total_min) if plusieurs and reduites else None,
+        "note_retenues": (
+            _note_retenues(par_an, total_min, minimum_sur, total_sur)
+            if (plusieurs and reduites) or minimum_sur != verdict_engine.SUR_VALIDEES else None
+        ),
+        "note_deliberees": _note_deliberees(annees),
         "total_min": total_min,
         "total_conforme": total >= total_min if total is not None and total_min is not None else None,
         "somme_colonnes": somme,
@@ -404,7 +440,7 @@ def lignes_detail_formation(detail: dict[str, Any]) -> list[str]:
 
 
 def _notes_formation(detail: dict[str, Any]) -> list[str]:
-    return [note for note in (detail.get("note_retenues"), detail.get("note")) if note]
+    return [note for note in (detail.get("note_deliberees"), detail.get("note_retenues"), detail.get("note")) if note]
 
 
 def _plancher_annuel(
@@ -502,16 +538,6 @@ def criteres_releve(
 MOTIF_DECISION = "Décision de la Commission Tableau."
 
 
-def _date_reglage(valeur: Any) -> str | None:
-    """« 2026-12-31 » d'un réglage, en « 31/12/2026 » ; None si absent ou illisible."""
-    if not valeur:
-        return None
-    try:
-        return date.fromisoformat(str(valeur)).strftime("%d/%m/%Y")
-    except ValueError:
-        return None
-
-
 def _liste_fr(elements: list[str]) -> str:
     return elements[0] if len(elements) == 1 else ", ".join(elements[:-1]) + " et " + elements[-1]
 
@@ -542,10 +568,10 @@ def _motif_formation(
         if len(annees) == 1:
             # Une seule année jugée : ses heures, face à ce qu'exige le palier.
             seule = annees[0]
-            if seule["heures"] < minimum:
+            if seule["jugees"] < minimum:
                 return (
-                    f"Formation insuffisante en {seule['annee']} : {_heures(seule['heures'])} h validées, "
-                    f"sous le minimum annuel de {_heures(minimum)} h, soit {_heures(minimum - seule['heures'])} h "
+                    f"Formation insuffisante en {seule['annee']} : {_heures(seule['jugees'])} h {_qualite_annee(detail)}, "
+                    f"sous le minimum annuel de {_heures(minimum)} h, soit {_heures(minimum - seule['jugees'])} h "
                     f"à compléter.{tranche}"
                 )
         else:
@@ -558,7 +584,7 @@ def _motif_formation(
             annees_faibles = ""
             if faibles:
                 annees_faibles = (
-                    _liste_fr([f"en {a['annee']} ({_heures(a['heures'])} h validées)" for a in faibles])
+                    _liste_fr([f"en {a['annee']} ({_heures(a['jugees'])} h {_qualite_annee(detail)})" for a in faibles])
                     + f", le minimum de {_heures(faibles[0]['minimum'])} h par an n'est pas atteint"
                 )
             morceaux = []
@@ -612,6 +638,12 @@ def _motif_formation(
             return f"Formation insuffisante : le minimum de {_heures(float(par_an))} h n'est pas atteint chaque année."
         return "Formation insuffisante au regard du minimum requis."
     return None
+
+
+def _annee_ca(exercice_annee: int | None) -> str:
+    """« 2025 » pour l'exercice 2026 : le Tableau 2027 se prépare en 2026, et le
+    dernier chiffre d'affaires d'une année complète est alors celui de 2025."""
+    return f" {exercice_annee - 1}" if exercice_annee else ""
 
 
 def motifs_par_critere(
@@ -674,16 +706,14 @@ def motifs_par_critere(
                 motifs.append((critere, f"Assurance non valide : {attestation} est à déclarer sur votre espace membre."))
         elif critere == "chiffre_affaires":
             valeur = membre.get("chiffre_affaires")
-            depuis = _date_reglage(reglages._definition(categorie, "ca_declaration_min"))
-            # Comme l'assurance : dire où déclarer. La date réglée reste citée, car
-            # une déclaration plus ancienne ne compte pas.
+            # Comme l'assurance, on nomme l'année attendue, pas la date technique du
+            # réglage, qui ne sert qu'à juger.
+            objet = f"Chiffre d'affaires{_annee_ca(exercice_annee)}"
             a_declarer = "il est à déclarer sur votre espace membre"
-            if depuis:
-                a_declarer += f", par une déclaration faite à partir du {depuis}"
             if valeur is None:
-                motifs.append((critere, f"Chiffre d'affaires : aucune déclaration n'est enregistrée au dossier ; {a_declarer}."))
+                motifs.append((critere, f"{objet} : aucune déclaration n'est enregistrée au dossier ; {a_declarer}."))
             elif not valeur:
-                motifs.append((critere, f"Chiffre d'affaires non déclaré : {a_declarer}."))
+                motifs.append((critere, f"{objet} non déclaré : {a_declarer}."))
         elif critere == "gerant":
             gerant = membre.get("gerant_situation") or {}
             etat = gerant.get("etat")
@@ -712,7 +742,7 @@ def motifs_releve(
 
 def consigne_declaration(
     categorie: str | None, reglages: verdict_engine.TableauReglages, societe: bool,
-    en_ordre: set[str] | frozenset[str] = frozenset(),
+    en_ordre: set[str] | frozenset[str] = frozenset(), exercice_annee: int | None = None,
 ) -> str:
     """La phrase type de la catégorie : ce qui peut ne pas apparaître, et quoi faire.
 
@@ -730,11 +760,12 @@ def consigne_declaration(
             "Si un paiement effectué à la banque n'a pas été pris en compte, "
             f"merci de nous transmettre {preuve} (bordereau ou avis de virement)."
         )
+    ca = f"chiffre d'affaires{_annee_ca(exercice_annee)}"
     if societe:
-        objets = {"assurance": "l'assurance", "chiffre_affaires": "le chiffre d'affaires"}
+        objets = {"assurance": "l'assurance", "chiffre_affaires": f"le {ca}"}
     else:
         objets = {"formation": "une formation suivie", "assurance": "votre assurance",
-                  "chiffre_affaires": "votre chiffre d'affaires"}
+                  "chiffre_affaires": f"votre {ca}"}
     elements = [objets[c] for c in ("formation", "assurance", "chiffre_affaires") if c in criteres and c in objets]
     if elements:
         liste = elements[0] if len(elements) == 1 else ", ".join(elements[:-1]) + " ou " + elements[-1]
@@ -901,9 +932,9 @@ def construire_releve(
     sans_demarche = set() if gerant_a_regulariser else {"gerant"}
     if restants:
         # Mis en règle, mais des conditions restent à remplir : la démarche ne vise qu'elles.
-        releve.consigne = consigne_declaration(categorie, reglages, societe, (set(requis) - set(restants)) | sans_demarche)
+        releve.consigne = consigne_declaration(categorie, reglages, societe, (set(requis) - set(restants)) | sans_demarche, exercice_annee)
     else:
-        releve.consigne = "" if en_regle else consigne_declaration(categorie, reglages, societe, en_ordre | sans_demarche)
+        releve.consigne = "" if en_regle else consigne_declaration(categorie, reglages, societe, en_ordre | sans_demarche, exercice_annee)
     releve.politesse = f"Veuillez agréer, {formule}, l'expression de {politesse}."
     organisation = libelle_organisation(organisation)
     releve.organisation = organisation
@@ -1100,6 +1131,47 @@ def _libelle_whatsapp(label: str) -> str:
     return f"*{principal}* _({precision}_" if sep else f"*{label}*"
 
 
+def _tableau_whatsapp(detail: dict[str, Any]) -> list[str]:
+    """Les heures en colonnes, une par année, dans la police à chasse fixe de WhatsApp :
+
+    Heures     2024  2025  2026
+    Déclarées    35     0    47
+    Retenues     35     0    83
+
+    Les triples accents graves restent collés au texte : seuls sur leur ligne, le
+    rendu des gabarits les retirerait comme une ligne vide."""
+    annees = detail["annees"]
+
+    def heures(valeur: float | None) -> str:
+        return "–" if valeur is None else _heures(valeur)
+
+    rangees = [("Heures", [a["annee"] for a in annees])]
+    for nom, cle in (("Déclarées", "declarees"), ("Validées", "heures"), ("Retenues", "retenues")):
+        if any(a[cle] is not None for a in annees):
+            rangees.append((nom, [heures(a[cle]) for a in annees]))
+    if any(a["minimum"] for a in annees):
+        rangees.append(("Minimum", [heures(a["minimum"]) for a in annees]))
+    marge = max(len(nom) for nom, _ in rangees)
+    largeur = max(len(valeur) for _, valeurs in rangees for valeur in valeurs) + 2
+    lignes = [nom.ljust(marge) + "".join(valeur.rjust(largeur) for valeur in valeurs) for nom, valeurs in rangees]
+    lignes[0] = f"```{lignes[0]}"
+    lignes[-1] = f"{lignes[-1]}```"
+    return lignes
+
+
+def _critere_whatsapp(label: str, valeur: str, detail: dict[str, Any] | None) -> str:
+    """Un critère : sa valeur en gras, ce qui est exigé à la ligne, puis le tableau des heures."""
+    principal, sep, exigence = valeur.partition(" (minimum requis : ")
+    lignes = [f"▸ {_libelle_whatsapp(label)} : {principal if principal == '-' else f'*{principal}*'}"]
+    if sep:
+        lignes.append(f"Minimum requis : {exigence.removesuffix(')')}")
+    if label == LIBELLE_FORMATION and detail:
+        lignes += ["", *_tableau_whatsapp(detail)]
+        for note in _notes_formation(detail):
+            lignes += ["", f"_{note}_"]
+    return "\n".join(lignes)
+
+
 def variables_whatsapp(releve: Releve) -> dict[str, str]:
     """Les trous du gabarit TABLEAU_SITUATION, mis en forme comme les autres messages."""
     if est_morale(releve.categorie):
@@ -1110,17 +1182,13 @@ def variables_whatsapp(releve: Releve) -> dict[str, str]:
         "reference": releve.reference,
         "salutation": "\n".join(salutation) + "\n",
         "message": releve.annonce,
-        "resume": "".join(
-            f"▸ {_libelle_whatsapp(label)} : {valeur}\n"
-            + ("".join(f"   {ligne}\n" for ligne in lignes_detail_formation(releve.formation_detail))
-               + "".join(f"   _{note}_\n" for note in _notes_formation(releve.formation_detail))
-               if label == LIBELLE_FORMATION and releve.formation_detail else "")
-            for label, valeur in releve.criteres
-        ).rstrip("\n"),
+        "resume": "\n\n".join(
+            _critere_whatsapp(label, valeur, releve.formation_detail) for label, valeur in releve.criteres
+        ),
         "conclusion": releve.conclusion_libelle,
         # Titre sans deux-points : le rendu retire une ligne « Étiquette : » seule.
         "motifs": (
-            f"*{_titre_motifs(releve)}*\n" + "\n".join(f"▸ {motif}" for motif in releve.motifs)
+            f"*{_titre_motifs(releve)}*\n" + "\n\n".join(f"▸ {motif}" for motif in releve.motifs)
             if releve.motifs else ""
         ),
         "consigne": f"{releve.consigne}\n{ESPACE_MEMBRE_URL}" if releve.consigne else "",

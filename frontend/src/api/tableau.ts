@@ -48,6 +48,9 @@ export interface TableauReglages {
   bareme?: Record<string, Partial<Record<CritereTableau, ModeCritere>>>
 }
 
+/** Miroir de `HEURES_JUGEABLES` (verdict.py) : heures du bilan Forco que juge un minimum. */
+export type HeuresJugees = 'validees' | 'declarees' | 'retenues'
+
 export interface PalierFormation extends ExigenceFormation {
   /** Ancienneté en années (exercice − année du N° d'ordre) à partir de laquelle la ligne vaut. */
   anciennete: number
@@ -59,6 +62,8 @@ export interface ExigenceFormation {
   colonnes: string[]
   /** Minimum exigé de chacune des colonnes. */
   par_an_min: number | null
+  /** Heures sur lesquelles se vérifie ce minimum ; absent = validées. */
+  par_an_sur?: HeuresJugees
   /** Exiger de leur somme le minimum d'heures de formation. */
   cumul: boolean
   /** À défaut de `cumul`, total exigé de leur somme (40 h sur 2 ans) ; absent = aucun. */
@@ -639,8 +644,8 @@ export const getDeliberationMembre = (numeroOrdre: string, exercice?: string) =>
 }
 
 export interface TableauFormationDetail {
-  /** `heures` : validées. Déclarées et retenues : null si le bilan importé ne les donne pas. */
-  annees: Array<{ annee: string; heures: number; declarees?: number | null; retenues?: number | null; minimum: number | null; conforme: boolean | null }>
+  /** `heures` : validées ; `jugees` : celles que vérifie le minimum annuel. Déclarées et retenues : null si le bilan importé ne les donne pas. */
+  annees: Array<{ annee: string; heures: number; jugees: number; declarees?: number | null; retenues?: number | null; minimum: number | null; conforme: boolean | null }>
   /** Heures retenues par la règle (Σ quand le palier juge plusieurs années). */
   total: number | null
   total_min: number | null
@@ -649,8 +654,13 @@ export interface TableauFormationDetail {
   total_validees?: number | null
   /** Mode 2 seulement ; c'est lui que juge le total exigé quand plusieurs années comptent. */
   total_retenues?: number | null
+  /** Heures sur lesquelles se vérifient le minimum annuel, puis le total. */
+  minimum_sur: HeuresJugees
+  total_sur: HeuresJugees
   /** Pourquoi des heures validées ne sont pas toutes retenues. */
   note_retenues?: string | null
+  /** Années où la commission a retenu plus d'heures que le membre n'en a déclaré. */
+  note_deliberees?: string | null
   somme_colonnes: number
   /** Mode de l'import du bilan : 2 = le total compte les heures retenues. */
   mode?: BilanMode

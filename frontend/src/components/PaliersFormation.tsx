@@ -1,9 +1,18 @@
 import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import type { ExigenceFormation, PalierFormation } from '../api/tableau'
+import type { ExigenceFormation, HeuresJugees, PalierFormation } from '../api/tableau'
 
-// Colonnes d'heures validées du bilan Forco, de l'année la plus ancienne à la plus récente.
+// Les trois années du bilan Forco, de la plus ancienne à celle de l'exercice, sous le
+// nom que lisent les règles. L'écran affiche l'année : les heures jugées se choisissent à part.
 const COLONNES = ['Hv1', 'Hv2', 'Hv3']
+const RECULS = ["Il y a 2 ans", "L'an dernier", "Année de l'exercice"]
+
+/** « 2025 » ; sans exercice connu, « L'an dernier ». */
+function libelleAnnee(colonne: string, exercice: string | undefined): string {
+  const rang = COLONNES.indexOf(colonne)
+  const annee = /^\d{4}$/.test(exercice ?? '') ? Number(exercice) : null
+  return annee === null ? RECULS[rang] : String(annee - (COLONNES.length - 1 - rang))
+}
 
 // Miroir de `DEFAULT_FORMATION_PALIERS` (verdict.py) : affiché tant que le serveur n'a rien renvoyé.
 export const PALIERS_PAR_DEFAUT: PalierFormation[] = [
@@ -22,20 +31,29 @@ export const RETOUR_ANNEES_PAR_DEFAUT = 1
 // 40 h ou 60 h sur 2 ans). Le minimum de la catégorie s'ajoute à part.
 const PAR_AN_PROPOSES = [20, 30]
 
+// Heures sur lesquelles peut se vérifier le minimum annuel (miroir de `HEURES_JUGEABLES`, verdict.py).
+const HEURES_JUGEES: Array<{ valeur: HeuresJugees; libelle: string }> = [
+  { valeur: 'validees', libelle: 'validées' },
+  { valeur: 'declarees', libelle: 'déclarées' },
+  { valeur: 'retenues', libelle: 'retenues' },
+]
+
 const h = (valeur: number) => `${Number.isInteger(valeur) ? valeur : valeur.toFixed(1)} h`
 
 /** Ce que la ligne exige, en clair : « 20 h chaque année et 40 h au total sur les 2 années ». */
 function exigence(palier: ExigenceFormation, heuresMin: number, impose: boolean): string {
   const annees = palier.colonnes.length
   const periode = annees > 1 ? `les ${annees} années` : "l'année"
+  const sur = palier.par_an_min == null ? 'validees' : palier.par_an_sur ?? 'validees'
+  const nature = HEURES_JUGEES.find(choix => choix.valeur === sur)?.libelle
   const total = impose || palier.cumul ? heuresMin : palier.total_min ?? null
   if (annees === 1 && !impose) {
     // Sur une seule année, minimum annuel et total disent la même chose : le plus exigeant.
     const seul = Math.max(palier.par_an_min ?? 0, total ?? 0)
-    return seul ? `Exigé : ${h(seul)} sur l'année.` : 'Rien n\'est exigé : la ligne vaut non applicable dans les faits.'
+    return seul ? `Exigé : ${h(seul)} ${nature} sur l'année.` : 'Rien n\'est exigé : la ligne vaut non applicable dans les faits.'
   }
   const morceaux = []
-  if (palier.par_an_min != null) morceaux.push(`${h(palier.par_an_min)} chaque année`)
+  if (palier.par_an_min != null) morceaux.push(`${h(palier.par_an_min)} ${nature} chaque année`)
   if (total != null) morceaux.push(`${h(total)} au total sur ${impose ? `les ${PERIODE_ANCIENS_ANS} dernières années` : periode}`)
   if (!morceaux.length) return 'Rien n\'est exigé : la ligne vaut non applicable dans les faits.'
   const phrase = `Exigé : ${morceaux.join(' et ')}.`
@@ -45,6 +63,8 @@ function exigence(palier: ExigenceFormation, heuresMin: number, impose: boolean)
 }
 
 interface PaliersFormationProps {
+  /** L'exercice affiché : il donne leur nom aux années jugées. */
+  exercice?: string
   paliers: PalierFormation[]
   /** Le minimum d'heures réglé au-dessus : c'est lui que le cumul exige. */
   heuresMin: number
@@ -74,11 +94,11 @@ function cumulImpose(palier: PalierFormation, dernier: boolean): boolean {
 // Sans colonne à juger, il n'y a rien à exiger.
 function appliquer<T extends ExigenceFormation>(ligne: T, modif: Partial<ExigenceFormation>): T {
   const suivant = { ...ligne, ...modif }
-  return suivant.colonnes.length ? suivant : { ...suivant, par_an_min: null, cumul: false, total_min: null }
+  return suivant.colonnes.length ? suivant : { ...suivant, par_an_min: null, par_an_sur: undefined, cumul: false, total_min: null }
 }
 
 export default function PaliersFormation({
-  paliers, heuresMin, modifiable, onChange, retour, onChangeRetour, anneesMin, onChangeAnneesMin,
+  exercice, paliers, heuresMin, modifiable, onChange, retour, onChangeRetour, anneesMin, onChangeAnneesMin,
 }: PaliersFormationProps) {
   const tries = [...paliers].sort((a, b) => a.anciennete - b.anciennete)
   // Ligne dont on vient de choisir « autre total » sans encore taper d'heures.
@@ -91,7 +111,7 @@ export default function PaliersFormation({
     onChange([...tries, { anciennete: prochaine, colonnes: [], par_an_min: null, cumul: false, total_min: null }])
   }
 
-  // « Ce qui est exigé » et « Colonnes du BilanForco » : les mêmes pour une ligne
+  // « Ce qui est exigé » et « Années jugées » : les mêmes pour une ligne
   // d'ancienneté et pour la ligne « De retour ».
   const cellulesExigence = (ligne: ExigenceFormation, cle: string, impose: boolean,
     modif: (changement: Partial<ExigenceFormation>) => void) => {
@@ -113,6 +133,21 @@ export default function PaliersFormation({
                   style={champ}
                 />
                 h au minimum chaque année
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                sur les heures
+                <select
+                  value={ligne.par_an_sur ?? 'validees'} disabled={!modifiable}
+                  onChange={e => modif({ par_an_sur: e.target.value as HeuresJugees })}
+                  style={{ ...champ, width: 'auto' }}
+                >
+                  {HEURES_JUGEES.map(choix => <option key={choix.valeur} value={choix.valeur}>{choix.libelle}</option>)}
+                </select>
+                {ligne.par_an_min == null && (
+                  <span style={{ fontSize: '12px', color: '#92400e' }}>
+                    Saisissez le nombre d'heures par année : sans lui, ce choix ne s'applique pas.
+                  </span>
+                )}
               </label>
               {impose ? (
                 <span title="Le minimum de « Conditions pour être en règle » s'applique toujours ici.">
@@ -182,7 +217,7 @@ export default function PaliersFormation({
                     colonnes: COLONNES.filter(c => (c === colonne ? e.target.checked : ligne.colonnes.includes(c))),
                   })}
                 />
-                {colonne}
+                {libelleAnnee(colonne, exercice)}
               </label>
             ))}
           </div>
@@ -199,7 +234,9 @@ export default function PaliersFormation({
         pour son ancienneté et au-delà, jusqu'à la ligne suivante. La dernière ligne exige toujours les {heuresMin} h
         de « Conditions pour être en règle » ; les lignes précédentes, ce qui y est exigé. Le minimum
         annuel et le total s'ajoutent ; videz le minimum annuel pour qu'une année faible soit compensée
-        par une autre.
+        par une autre. Il se vérifie sur les heures choisies : validées (HV), déclarées (HD) ou retenues (HR).
+        Si le bilan d'un membre ne donne pas les heures choisies (pas de HR en mode 1), ses heures validées
+        comptent. Le total sur plusieurs années se lit toujours dans la colonne Σ.
       </p>
       <div style={{ overflowX: 'auto' }}>
         <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: '13px', border: '1px solid #e5e7eb' }}>
@@ -207,7 +244,7 @@ export default function PaliersFormation({
             <tr>
               <th style={entete}>Ancienneté</th>
               <th style={entete}>Ce qui est exigé</th>
-              <th style={entete}>Colonnes du BilanForco</th>
+              <th style={entete}>Années jugées</th>
               {modifiable && <th style={entete} aria-label="Actions" />}
             </tr>
           </thead>

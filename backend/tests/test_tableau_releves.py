@@ -121,7 +121,7 @@ def test_societe_a_l_attention_de_l_associe_gerant():
     assert "Formation" not in r.corps
     # Cotisation en ordre : pas de preuve de paiement à demander.
     assert r.consigne == (
-        "Si l'assurance ou le chiffre d'affaires de votre société "
+        "Si l'assurance ou le chiffre d'affaires 2025 de votre société "
         "n'apparaît pas ci-dessus, merci de le déclarer sur votre espace membre."
     )
 
@@ -201,7 +201,7 @@ def test_whatsapp_et_email_reprennent_la_mise_en_forme_existante():
     assert texte.startswith("*ONEC-RDC – Conseil Provincial de Kinshasa* · ONEC Smart\n━━━━━━━━━━━━━━\n*SITUATION AU TABLEAU*\n_Tableau 2027 · N° d'ordre EC/18.00245_")
     assert "Cher Expert-Comptable,\nMonsieur MUKENDI Patrick – N° d'ordre" in texte
     assert texte.endswith("_La Commission Tableau – ONEC-RDC – Conseil Provincial de Kinshasa_")
-    assert "▸ *Cotisation* _(pénalités comprises)_ : non en ordre" in texte
+    assert "▸ *Cotisation* _(pénalités comprises)_ : *non en ordre*\n\n▸ *Formation* _(NHV)_ : *80 h validées" in texte
     assert "Conclusion : *NON EN RÈGLE*" in texte
     assert ESPACE_MEMBRE_URL in texte
     page = html_releve(r)
@@ -479,7 +479,7 @@ def test_consigne_type_selon_la_categorie():
     assert consigne("EC Indépendant") == (
         "Si un paiement effectué à la banque n'a pas été pris en compte, merci de nous transmettre votre "
         "preuve de paiement (bordereau ou avis de virement). Si une formation suivie, votre assurance ou "
-        "votre chiffre d'affaires n'apparaît pas ci-dessus, merci de le déclarer sur votre espace membre."
+        "votre chiffre d'affaires 2025 n'apparaît pas ci-dessus, merci de le déclarer sur votre espace membre."
     )
     assert consigne("EC Salarié") == consigne("EC Cabinet")
 
@@ -522,7 +522,7 @@ def test_motifs_sous_la_conclusion_d_un_membre_non_en_regle():
         "Conclusion : NON EN RÈGLE\nMotifs :\n- Cotisation partiellement réglée" in r.corps
     )
     texte = templates.render_event(TABLEAU_SITUATION, variables_whatsapp(r))
-    assert "Conclusion : *NON EN RÈGLE*\n*Motifs*\n▸ Cotisation partiellement réglée" in texte
+    assert "Conclusion : *NON EN RÈGLE*\n━━━━━━━━━━━━━━\n\n*Motifs*\n▸ Cotisation partiellement réglée" in texte
     page = html_releve(r)
     assert "Motifs" in page and "soit 40 h à compléter" in page
 
@@ -533,7 +533,7 @@ def test_motifs_sous_la_conclusion_d_un_membre_non_en_regle():
         "Cotisation : aucun paiement n'est enregistré à votre dossier.",
         "Assurance : aucune attestation n'est enregistrée au dossier ; une attestation couvrant l'année 2027"
         " est à déclarer sur votre espace membre.",
-        "Chiffre d'affaires non déclaré : il est à déclarer sur votre espace membre.",
+        "Chiffre d'affaires 2025 non déclaré : il est à déclarer sur votre espace membre.",
     ]
 
 
@@ -630,7 +630,10 @@ def test_la_ligne_formation_detaille_chaque_annee_du_bilan_forco():
     assert r.avertissements == []
     html_ = html_releve(r)
     assert "Minimum exigé" in html_ and ">2024<" in html_ and ">100 h<" in html_
-    assert "   2024 : 30 h · 2025 : 20 h · 2026 : 50 h" in variables_whatsapp(r)["resume"]
+    assert (
+        "*100 h validées sur les 3 dernières années*\nMinimum requis : 120 h, dont au moins 20 h chaque année\n\n"
+        "```Heures    2024  2025  2026\nValidées    30    20    50\nMinimum     20    20    20```"
+    ) in templates.render_event(TABLEAU_SITUATION, variables_whatsapp(r))
 
 
 def test_le_total_reste_sigma_et_un_ecart_est_signale_a_qui_envoie():
@@ -661,7 +664,10 @@ def test_le_message_donne_par_annee_les_heures_declarees_validees_et_retenues():
     ]
     assert "118 h retenues sur les 3 dernières années" in r.corps
     assert "\n  " + "\n  ".join(lignes) + "\n" in r.corps
-    assert "\n   " + "\n   ".join(lignes) in variables_whatsapp(r)["resume"]
+    assert (
+        "```Heures     2024  2025  2026\nDéclarées    35     0    47\nValidées     35     0    83\n"
+        "Retenues     35     0    83\nMinimum      20    20    20```"
+    ) in templates.render_event(TABLEAU_SITUATION, variables_whatsapp(r))
     html_ = html_releve(r)
     rangs = [html_.index(t) for t in ("Heures déclarées", "Heures validées", "Heures retenues", "Minimum exigé")]
     assert rangs == sorted(rangs)
@@ -789,13 +795,12 @@ def test_les_motifs_d_assurance_et_de_chiffre_d_affaires_citent_les_dates_reglee
     )
     assert "31/12/2026" not in motifs[0]
     assert motifs[1] == (
-        "Chiffre d'affaires non déclaré : il est à déclarer sur votre espace membre, "
-        "par une déclaration faite à partir du 01/07/2026."
+        "Chiffre d'affaires 2025 non déclaré : il est à déclarer sur votre espace membre."
     )
     # Sans date réglée, même phrase : l'année vient de l'exercice.
     motifs = construire_releve(membre, exercice="2026", reglages=REGLAGES, organisation="").motifs
     assert "couvrant l'année 2027" in motifs[0]
-    assert motifs[1] == "Chiffre d'affaires non déclaré : il est à déclarer sur votre espace membre."
+    assert motifs[1] == "Chiffre d'affaires 2025 non déclaré : il est à déclarer sur votre espace membre."
     # Aucune attestation : on dit aussi laquelle transmettre.
     motifs = construire_releve({**membre, "assurance": None}, exercice="2026", reglages=REGLAGES, organisation="").motifs
     assert motifs[0] == (
@@ -962,3 +967,90 @@ def test_exemption_d_age_des_reglages_est_dite_au_membre():
 def test_un_ancien_membre_n_a_pas_d_annee_ecartee():
     r = _releve(_membre(nhv=95.0, heures_bilan={"Hv1": 45, "Hv2": 0, "Hv3": 50}))
     assert r.formation_detail["ecartees"] == [] and r.formation_detail["note"] is None
+
+
+_BILAN_TROIS_HEURES = {
+    "Hd1": 60, "Hv1": 50, "Hr1": 50, "Hd2": 60, "Hv2": 40, "Hr2": 10, "Hd3": 15, "Hv3": 60, "Hr3": 60, "Σ": 120, "__mode": 2,
+}
+
+
+def _reglages_minimum_sur(sur):
+    return _reglages_releve(formation_paliers=[
+        {"anciennete": 0, "colonnes": []},
+        {"anciennete": 1, "colonnes": ["Hv3"], "par_an_min": 20, "par_an_sur": sur},
+        {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": 20, "par_an_sur": sur, "cumul": True},
+    ])
+
+
+@pytest.mark.parametrize("sur, conformes, motif", [
+    ("validees", [True, True, True], None),
+    ("declarees", [True, True, False], "en 2026 (15 h déclarées), le minimum de 20 h par an n'est pas atteint"),
+    ("retenues", [True, False, True], "en 2025 (10 h retenues), le minimum de 20 h par an n'est pas atteint"),
+])
+def test_le_minimum_annuel_se_verifie_sur_les_heures_choisies(sur, conformes, motif):
+    reglages = _reglages_minimum_sur(sur)
+    dossier = {"categorie": "EC Cabinet", "numero_ordre": "EC/16.00001", "heures_forco": 120.0, "heures_bilan": _BILAN_TROIS_HEURES}
+    etat = verdict_engine.etat_formation(dossier, 2026, reglages)
+    assert etat == ("insuffisant" if motif else "atteint")
+    r = construire_releve(
+        _membre(numero_ordre="EC/16.00001", nhv=120.0, formation_etat=etat, heures_bilan=_BILAN_TROIS_HEURES),
+        exercice="2026", reglages=reglages, organisation="",
+    )
+    detail = r.formation_detail
+    assert [a["conforme"] for a in detail["annees"]] == conformes
+    assert (detail["minimum_sur"], detail["total_sur"], detail["total"], detail["total_validees"]) == (sur, "retenues", 120, 150)
+    if motif:
+        assert motif in " ".join(r.motifs)
+    if sur == "retenues":
+        assert "Le minimum de chaque année et le total exigé se vérifient sur les heures retenues." in html_releve(r)
+
+
+def test_une_seule_annee_se_juge_sur_les_heures_choisies():
+    reglages = _reglages_minimum_sur("declarees")
+    dossier = {"categorie": "EC Cabinet", "numero_ordre": "EC/25.00001", "heures_forco": 120.0, "heures_bilan": _BILAN_TROIS_HEURES}
+    assert verdict_engine.etat_formation(dossier, 2026, reglages) == "insuffisant"
+    r = construire_releve(
+        _membre(numero_ordre="EC/25.00001", nhv=120.0, formation_etat="insuffisant", heures_bilan=_BILAN_TROIS_HEURES),
+        exercice="2026", reglages=reglages, organisation="",
+    )
+    assert "15 h déclarées" in dict(r.criteres)["Formation (NHV)"]
+    assert (r.formation_detail["total"], r.formation_detail["total_validees"]) == (15, 60)
+    assert "Formation insuffisante en 2026 : 15 h déclarées" in " ".join(r.motifs)
+
+
+def test_sans_les_heures_choisies_les_validees_comptent():
+    bilan = {"Hv1": 40, "Hv2": 40, "Hv3": 40, "Σ": 120, "__mode": 1}
+    dossier = {"categorie": "EC Cabinet", "numero_ordre": "EC/16.00001", "heures_forco": 120.0, "heures_bilan": bilan}
+    for sur in ("declarees", "retenues"):
+        reglages = _reglages_minimum_sur(sur)
+        assert verdict_engine.heures_du_minimum(reglages.formation_paliers[-1], bilan) == "validees"
+        assert verdict_engine.etat_formation(dossier, 2026, reglages) == "atteint"
+
+
+def test_seul_un_choix_connu_autre_que_les_validees_s_enregistre():
+    def lu(**ligne):
+        return _reglages_releve(formation_retour={"colonnes": ["Hv3"], **ligne}).formation_retour.get("par_an_sur")
+    assert lu(par_an_min=20, par_an_sur="retenues") == "retenues"
+    assert lu(par_an_min=20, par_an_sur="validees") is None
+    assert lu(par_an_min=20, par_an_sur="autre") is None
+    assert lu(par_an_min=20, par_an_sur=["retenues"]) is None
+    assert lu(par_an_sur="retenues") is None
+
+
+def test_des_heures_retenues_au_dela_des_declarees_sont_dites_deliberees():
+    def releve(**heures):
+        bilan = {"Hd1": 35, "Hv1": 35, "Hr1": 35, "Hd2": 40, "Hv2": 40, "Hr2": 20, "Hd3": 47, "Hv3": 83, "Hr3": 83, "Σ": 138, "__mode": 2, **heures}
+        return _releve(_membre(nhv=138.0, formation_etat="atteint", heures_bilan=bilan))
+
+    debut = "Heures retenues par délibération de la Commission Tableau : "
+    r = releve()
+    # 2024 égale et 2025 réduite : seule 2026 est accordée au-delà de la déclaration.
+    note = f"{debut}en 2026, 83 h retenues pour 47 h déclarées."
+    assert r.formation_detail["note_deliberees"] == note
+    assert note in r.corps and note in html_releve(r) and f"_{note}_" in variables_whatsapp(r)["resume"]
+    assert releve(Hd1=0).formation_detail["note_deliberees"] == (
+        f"{debut}en 2024, 35 h retenues pour 0 h déclarées ; en 2026, 83 h retenues pour 47 h déclarées."
+    )
+    # Heures déclarées absentes du fichier, ou bilan sans heures retenues : rien à affirmer.
+    assert releve(Hd3=None).formation_detail["note_deliberees"] is None
+    assert releve(__mode=1).formation_detail["note_deliberees"] is None

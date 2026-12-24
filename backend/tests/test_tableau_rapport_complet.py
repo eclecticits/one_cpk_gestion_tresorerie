@@ -674,3 +674,12 @@ def test_les_exports_ne_parlent_plus_de_nhv():
     assert "NHV" not in texte and re.search(r"Heures \([ΣS]\)", texte)
     classeur = openpyxl.load_workbook(io.BytesIO(R.build_excel(donnees)))
     assert not [c.value for ws in classeur for l in ws.iter_rows() for c in l if "NHV" in str(c.value)]
+
+
+def test_excel_le_rouge_suit_les_heures_choisies_pour_le_minimum_annuel():
+    reglages = V.TableauReglages.from_dict({"formation_paliers": [
+        {"anciennete": 0, "colonnes": []},
+        {"anciennete": 3, "colonnes": ["Hv1", "Hv2", "Hv3"], "par_an_min": 20, "par_an_sur": "retenues", "cumul": True},
+    ]})
+    ws, entetes, _ = _feuille_ec([_dossier(1, "EC/16.00001", heures_forco=120.0, heures_bilan=_MODE_2)], reglages=reglages)
+    assert [entetes[c.column - 1] for c in ws[5] if c.fill.fgColor.rgb == "00FDE2E2"] == ["HR 2026"]

@@ -257,6 +257,8 @@ def _bilan_excel(groupe: list[dict[str, Any]], ctx: ContexteRapport, avec_sigma:
     for d, bilan, mode in zip(groupe, bilans, modes):
         lire = (bilan or {}).get
         palier = ctx.reglages.palier_formation(d.get("numero_ordre"), ctx.exercice_annee)
+        # La colonne que juge le minimum annuel : HV, sauf autre choix dans les réglages.
+        jugee = verdict_engine.HEURES_JUGEABLES[verdict_engine.heures_du_minimum(palier or {}, bilan or {})][-1]
         ligne: list[Any] = []
         etat: list[str | None] = []
         for colonne in colonnes_hv:
@@ -269,7 +271,7 @@ def _bilan_excel(groupe: list[dict[str, Any]], ctx: ContexteRapport, avec_sigma:
                     etat.append("hors")
                 else:
                     minimum = palier.get("par_an_min")
-                    etat.append("court" if lettre == "v" and minimum is not None and (valeur or 0) < minimum else None)
+                    etat.append("court" if lettre == jugee and minimum is not None and (valeur or 0) < minimum else None)
         if avec_sigma:
             sigma = heures_lues(lire("Σ"))
             ligne.append("—" if sigma is None else sigma)

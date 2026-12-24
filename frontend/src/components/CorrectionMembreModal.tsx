@@ -215,7 +215,7 @@ export default function CorrectionMembreModal({
 
             <p style={{ gridColumn: '1 / -1', margin: 0, fontSize: '12px', color: '#4b5563' }}>
               La modification vaut pour tous les exercices et survit aux réimports. Un fichier daté après elle la remplace,
-              sauf s'il laisse le champ vide. NHV, assurance, chiffre d'affaires, cotisation et statut Actif ne se modifient
+              sauf s'il laisse le champ vide. Heures, assurance, chiffre d'affaires, cotisation et statut Actif ne se modifient
               pas ici : ils viennent de leurs fichiers, des notes de débit ou des actions « Déclarer… » et « Délibérer ».
             </p>
 

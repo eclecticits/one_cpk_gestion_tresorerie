@@ -219,13 +219,15 @@ function nhvRetenu(nhv: number | null, detail: TableauFormationDetail | null | u
     lignes.push(note(`${annees.join(', ')} ${annees.length > 1 ? 'seules retenues' : 'seule retenue'}${detail.origine ? ` (${detail.origine})` : ''}`))
     if (different) lignes.push(note(`retenu : ${heuresCourtes(retenu!)}`))
   }
+  // Dites seulement quand le minimum annuel se vérifie sur d'autres heures que les validées.
+  const natureAnnuelle = detail.minimum_sur === 'declarees' ? ' déclarées' : detail.minimum_sur === 'retenues' ? ' retenues' : ''
   for (const annee of detail.annees) {
-    if (annee.conforme === false && annee.minimum != null) lignes.push(note(`${annee.annee} : ${heuresCourtes(annee.heures)}, moins de ${heuresCourtes(annee.minimum)}`))
+    if (annee.conforme === false && annee.minimum != null) lignes.push(note(`${annee.annee} : ${heuresCourtes(annee.jugees)}${natureAnnuelle}, moins de ${heuresCourtes(annee.minimum)}`))
   }
   if (detail.mode === 2) lignes.push(note('heures retenues (mode 2)'))
   const survol = [
     ...detail.ecartees.map(a => `${a.annee} : ${heuresCourtes(a.heures)} (non retenue)`),
-    ...detail.annees.map(a => `${a.annee} : ${heuresCourtes(a.heures)}${a.minimum != null ? ` sur ${heuresCourtes(a.minimum)} minimum` : ''}`),
+    ...detail.annees.map(a => `${a.annee} : ${heuresCourtes(a.jugees)}${natureAnnuelle}${a.minimum != null ? ` sur ${heuresCourtes(a.minimum)} minimum` : ''}`),
   ].join('\n')
   return <span title={survol}>{nhv ?? '—'}{lignes}</span>
 }
@@ -288,7 +290,7 @@ const LIBELLES_COLONNES_BASE: Record<ColonneBase, string> = {
   raison_sociale: 'Raison sociale',
   associe_gerant: 'Associé gérant',
   anciennete: 'Ancienneté',
-  nhv: 'NHV',
+  nhv: 'HEURES',
   formation: 'H.Formation',
   cotisation: 'Cotisation',
   assurance: 'Assurance',
@@ -750,7 +752,7 @@ function conditionsActives(categorie: string, reglages: TableauReglages): Criter
 
 const OPTIONS_FILTRE: Record<CritereTableau, { libelle: string; options: Array<[string, string]> }> = {
   cotisation: { libelle: 'Cotisation', options: [['payee', 'En règle'], ['partielle', 'Partiel'], ['non_payee', 'Non en règle'], ['inconnue', 'Inconnue']] },
-  formation: { libelle: 'NHV', options: [['atteint', 'Minimum atteint'], ['insuffisant', 'Sous le minimum'], ['non_requis', 'Non requis'], ['inconnu', 'Non renseigné']] },
+  formation: { libelle: 'HEURES', options: [['atteint', 'Minimum atteint'], ['insuffisant', 'Sous le minimum'], ['non_requis', 'Non requis'], ['inconnu', 'Non renseigné']] },
   assurance: { libelle: 'Assurance', options: [['oui', 'Valide'], ['non', 'Non valide'], ['inconnu', 'Non renseignée']] },
   chiffre_affaires: { libelle: "Chiffre d'affaires", options: [['oui', 'Déclaré'], ['non', 'Non déclaré'], ['inconnu', 'Non renseigné']] },
   gerant: { libelle: 'Associé gérant', options: [['en_regle', 'En règle'], ['non_en_regle', 'Non en règle'], ['a_deliberer', 'À délibérer'], ['introuvable', 'À identifier']] },
@@ -1855,7 +1857,7 @@ export default function TableauModulePage() {
     const sansObjet = nhvSansObjet(ligne.categorie, ligne.anciennete)
     const minimumNhv = ligne.formation_minimum ?? nhvMinimumDe(ligne.categorie)
     const heures = sansObjet
-      ? <td style={{ ...baseTdStyle, color: '#9ca3af' }} title="NHV non applicable">{sansObjet}</td>
+      ? <td style={{ ...baseTdStyle, color: '#9ca3af' }} title="Heures non applicables">{sansObjet}</td>
       : <td
           style={{ ...baseTdStyle, ...styleNhv(ligne.nhv, minimumNhv, {
             etat: ligne.formation_etat, tranche: ligne.formation_tranche, trancheReglee: trancheNhvReglee(ligne.categorie),
@@ -2343,14 +2345,14 @@ export default function TableauModulePage() {
                   <div style={{ background: '#fef3c7', border: '1px solid #fde68a', borderRadius: '6px', color: '#92400e', fontSize: '13px', lineHeight: 1.4, marginBottom: '16px', padding: '10px 14px' }}>
                     {base.total_a_completer} membre(s) viennent des fichiers personnes physiques ou morales, sans dossier
                     du classeur Tableau. Leur conclusion applique les règles de délibération à ce que l'on sait d'eux :
-                    cotisation des notes de débit, déclarations d'assurance et de chiffre d'affaires, NHV. Une donnée
+                    cotisation des notes de débit, déclarations d'assurance et de chiffre d'affaires, heures de formation. Une donnée
                     absente donne « Non en règle » ; le motif s'affiche au survol de la conclusion.
                   </div>
                 )}
 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap', marginBottom: '8px' }}>
                   <p style={{ color: '#6b7280', fontSize: '12px', margin: 0 }}>
-                    NHV : <strong style={{ color: COULEUR_NHV_ATTEINT }}>bleu</strong> quand le minimum du membre est atteint
+                    HEURES : <strong style={{ color: COULEUR_NHV_ATTEINT }}>bleu</strong> quand le minimum du membre est atteint
                     (selon son ancienneté, {nhvMinimum} h par défaut) ou que sa tranche le délibère en règle,{' '}
                     <strong style={{ color: COULEUR_NHV_DELIBERER }}>orange</strong> dans une tranche à délibérer,{' '}
                     <strong style={{ color: COULEUR_NHV_FAIBLE }}>rouge</strong> hors tranche ou dans une tranche non en règle
@@ -3446,6 +3448,7 @@ export default function TableauModulePage() {
                 />
 
                 <PaliersFormation
+                  exercice={selectedImport?.exercice}
                   paliers={reglages.formation_paliers ?? PALIERS_PAR_DEFAUT}
                   heuresMin={reglages.heures_formation_min ?? 120}
                   modifiable={canSettings}
