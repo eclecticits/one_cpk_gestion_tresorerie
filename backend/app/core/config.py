@@ -100,6 +100,13 @@ class Settings(BaseSettings):
     # mêmes contrôles d'accès.
     secure_uploads_x_accel: bool = Field(default=True, alias="SECURE_UPLOADS_X_ACCEL")
 
+    # Bibliothèque : limites des pages publiques, par adresse IP. La salle de
+    # lecture partage souvent une seule adresse : relever ces valeurs au besoin.
+    biblio_limite_fiche: str = "60/minute"
+    biblio_limite_recherche: str = "30/minute"
+    biblio_limite_couverture: str = "120/minute"
+    biblio_limite_visite: str = "10/minute"
+
     # JWT
     jwt_secret: str
     jwt_issuer: str = "onec-cpk-api"

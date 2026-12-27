@@ -12,7 +12,7 @@ def test_ordre_par_defaut_quand_rien_n_est_fixe():
 def test_ordre_complete_dedoublonne_et_filtre():
     ordre = normaliser_priorite(["Tableau", "inconnu", "tableau", "rh"])
     # Les modules choisis d'abord, puis les oubliés dans l'ordre par défaut.
-    assert ordre == ["tableau", "rh", "tresorerie", "comptabilite", "secretariat"]
+    assert ordre == ["tableau", "rh", "tresorerie", "comptabilite", "secretariat", "bibliotheque"]
 
 
 def test_module_accueil_vide_suit_l_organisation():

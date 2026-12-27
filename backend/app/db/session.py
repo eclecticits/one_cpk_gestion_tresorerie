@@ -100,6 +100,26 @@ from app.modules.comptabilite.models import (
     ComptaReleveBancaireImport,
     ComptaReleveBancaireLigne,
 )
+from app.modules.bibliotheque.models import (
+    BiblioConsultation,
+    BiblioDomaine,
+    BiblioDossierPerte,
+    BiblioEmplacement,
+    BiblioExemplaire,
+    BiblioFermeture,
+    BiblioImport,
+    BiblioJournal,
+    BiblioLecteur,
+    BiblioNotification,
+    BiblioOuvrage,
+    BiblioPret,
+    BiblioRecolement,
+    BiblioRecolementLigne,
+    BiblioReglages,
+    BiblioReglePret,
+    BiblioReservation,
+    BiblioVisite,
+)
 
 logger = logging.getLogger("onec_cpk_db_pool")
 
@@ -639,6 +659,24 @@ def _tenant_loader_options(tenant_id) -> tuple:
         with_loader_criteria(ComptaExportEcriture, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
         with_loader_criteria(ComptaReleveBancaireImport, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
         with_loader_criteria(ComptaReleveBancaireLigne, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioReglages, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioDomaine, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioEmplacement, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioOuvrage, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioExemplaire, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioJournal, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioConsultation, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioDossierPerte, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioFermeture, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioImport, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioLecteur, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioNotification, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioPret, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioRecolement, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioRecolementLigne, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioReglePret, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioReservation, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
+        with_loader_criteria(BiblioVisite, lambda cls: cls.organisation_id == tenant_id, include_aliases=True),
     )
 
 

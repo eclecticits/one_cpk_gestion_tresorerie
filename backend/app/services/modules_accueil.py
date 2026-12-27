@@ -11,7 +11,7 @@ from __future__ import annotations
 
 #: Ordre par défaut, celui qui s'applique tant que l'organisation n'en a pas
 #: fixé d'autre. Les clés sont celles de `modules_config`.
-MODULES_ORDRE_DEFAUT: tuple[str, ...] = ("tresorerie", "tableau", "comptabilite", "rh", "secretariat")
+MODULES_ORDRE_DEFAUT: tuple[str, ...] = ("tresorerie", "tableau", "comptabilite", "rh", "secretariat", "bibliotheque")
 
 
 def normaliser_priorite(valeur: list[str] | None) -> list[str]:

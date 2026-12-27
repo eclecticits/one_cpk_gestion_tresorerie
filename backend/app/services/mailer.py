@@ -1724,3 +1724,39 @@ def send_releve_situation_email(
         smtp_password=smtp_password,
         msg=msg,
     )
+
+
+def send_bibliotheque_email(
+    *,
+    smtp_host: str,
+    smtp_port: int,
+    smtp_user: str,
+    smtp_password: str,
+    sender: str,
+    to_email: str,
+    subject: str,
+    titre: str,
+    texte: str,
+    brand_label: str,
+) -> None:
+    """Message de la bibliothèque à un lecteur : rappel, retard ou réservation disponible.
+
+    Lève en cas d'échec : la notification le consigne et l'envoi est repris le
+    lendemain.
+    """
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = sender
+    msg["To"] = to_email
+    msg.set_content(texte)
+    msg.add_alternative(
+        _texte_en_html_simple(titre=titre, sous_titre="Bibliothèque", texte=texte, brand_label=brand_label),
+        subtype="html",
+    )
+    _send_email_message(
+        smtp_host=smtp_host,
+        smtp_port=smtp_port,
+        smtp_user=smtp_user,
+        smtp_password=smtp_password,
+        msg=msg,
+    )

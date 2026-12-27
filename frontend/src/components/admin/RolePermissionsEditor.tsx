@@ -63,6 +63,7 @@ const MODULE_ACCESS_CODE: Record<string, string | undefined> = {
   secretariat: 'menu_secretariat',
   tableau: 'menu_tableau',
   comptabilite: 'menu_comptabilite',
+  bibliotheque: 'menu_bibliotheque',
 }
 
 const KIND_CLASS: Record<ActionKind, string> = {

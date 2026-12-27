@@ -16,6 +16,11 @@ from app.services.monthly_report import run_monthly_report, _resolve_timezone as
 from app.services.billing_guard import run_billing_guard
 from app.services.justificatifs import run_relances_justificatifs
 from app.services.examen_notifications import run_relances_examen
+from app.modules.bibliotheque.services.taches import (
+    run_biblio_conservation,
+    run_biblio_rappels,
+    run_biblio_reservations,
+)
 
 logger = logging.getLogger("onec_cpk_api.scheduler")
 
@@ -247,6 +252,37 @@ def start_examen_relance_scheduler() -> None:
     if not scheduler.running:
         scheduler.start()
     logger.info("Examen relance scheduler started: every hour.")
+
+
+def start_bibliotheque_schedulers() -> None:
+    """Bibliothèque : réservations échues à 7 h 30, rappels à 8 h, anonymisation le 1er du mois.
+
+    Heures de Kinshasa. Plusieurs processus peuvent les lancer en même temps :
+    les réservations se départagent sur un verrou de ligne, les rappels sur la
+    ligne `biblio_notifications` insérée avant l'envoi.
+    """
+    global _scheduler
+    if _scheduler is None:
+        _scheduler = AsyncIOScheduler(timezone="UTC")
+    scheduler = _scheduler
+    fuseau = "Africa/Kinshasa"
+    for identifiant, tache, declencheur in (
+        ("biblio_reservations", run_biblio_reservations, CronTrigger(hour=7, minute=30, timezone=fuseau)),
+        ("biblio_rappels", run_biblio_rappels, CronTrigger(hour=8, minute=0, timezone=fuseau)),
+        ("biblio_conservation", run_biblio_conservation, CronTrigger(day=1, hour=3, minute=0, timezone=fuseau)),
+    ):
+        scheduler.add_job(
+            tache,
+            declencheur,
+            id=identifiant,
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+            misfire_grace_time=REPORT_MISFIRE_GRACE_SECONDS,
+        )
+    if not scheduler.running:
+        scheduler.start()
+    logger.info("Bibliothèque schedulers started: reservations 07:30, rappels 08:00, conservation monthly.")
 
 
 def stop_schedulers() -> None:

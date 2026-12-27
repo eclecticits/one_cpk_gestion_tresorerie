@@ -1,0 +1,39 @@
+/* Pages ouvertes au téléphone, sans compte : une colonne, du texte, rien à charger d'autre. */
+.page { min-height: 100vh; background: #f4f6f9; padding: 24px 16px 48px; }
+.contenu { max-width: 680px; margin: 0 auto; }
+.nom { font-size: 14px; font-weight: 600; color: #475569; margin-bottom: 18px; }
+.contenu h1 { font-size: 1.5rem; line-height: 1.25; text-wrap: balance; overflow-wrap: anywhere; }
+.feuille { background: #fff; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 20px; }
+.auteurs { margin-top: 6px; color: #475569; }
+.tete { display: flex; gap: 18px; align-items: flex-start; }
+.tete img { width: 96px; height: 138px; object-fit: cover; border-radius: 4px; flex: none; }
+.tete > div { min-width: 0; }
+.situation { display: inline-block; margin-top: 14px; padding: 5px 13px; border-radius: 999px; font-weight: 600; font-size: 14.5px; }
+.libre { background: var(--color-success-bg); color: var(--color-success-text); }
+.pris { background: var(--color-warning-bg); color: var(--color-warning-text); }
+.details { margin-top: 20px; border-top: 1px solid var(--color-border); }
+.details div { display: flex; justify-content: space-between; gap: 20px; padding: 10px 0; border-bottom: 1px solid var(--color-border); font-size: 15px; }
+.details dt { color: #5b687a; flex: none; }
+.details dd { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.resume { margin-top: 18px; white-space: pre-line; font-size: 15px; max-width: 70ch; }
+.recherche { display: flex; gap: 8px; margin: 18px 0; }
+.recherche input { height: 48px; font-size: 16px; min-width: 0; }
+.bouton { height: 48px; background: var(--tenant-primary); color: var(--tenant-button-text); font-size: 15px; flex: none; }
+.secondaire { background: #fff; border-color: var(--color-border-strong); color: var(--tenant-text); margin: 16px auto 0; display: block; }
+.liste { list-style: none; background: #fff; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.liste li + li { border-top: 1px solid var(--color-border); }
+.liste button { width: 100%; display: block; text-align: left; background: transparent; padding: 14px 16px; font-weight: 400; color: var(--tenant-text); height: auto; border-radius: 0; }
+.liste button:hover, .liste button:focus-visible { background: #f8fafc; }
+.liste strong { display: block; font-size: 15.5px; overflow-wrap: anywhere; }
+.liste small { display: block; font-size: 13.5px; color: #5b687a; margin-top: 2px; }
+.etat { padding: 32px 16px; text-align: center; color: #475569; }
+.formulaire { display: flex; flex-direction: column; gap: 18px; margin-top: 18px; }
+.formulaire label { display: block; font-weight: 600; margin-bottom: 6px; }
+.formulaire input, .formulaire select { height: 48px; font-size: 16px; }
+.mention { margin-top: 20px; font-size: 13.5px; color: #5b687a; max-width: 68ch; }
+.merci { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 26px 0; text-align: center; color: var(--color-success-text); }
+.erreur { color: var(--color-danger-text); display: flex; gap: 8px; align-items: flex-start; }
+.erreur svg { flex: none; margin-top: 2px; }
+.retour { background: transparent; color: var(--tenant-primary); padding: 0; margin-bottom: 8px; }
+.actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 16px; }
+.actions a { display: flex; align-items: center; justify-content: center; height: 48px; border-radius: var(--radius-md); background: #fff; border: 1px solid var(--color-border-strong); font-weight: 600; font-size: 15px; color: var(--tenant-text); }

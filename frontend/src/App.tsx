@@ -69,6 +69,26 @@ const SecretariatApprovalsPage = lazyWithRetry(() => import('./pages/Secretariat
 const SecretariatSettingsPage = lazyWithRetry(() => import('./pages/SecretariatSettingsPage'))
 const TableauModulePage = lazyWithRetry(() => import('./pages/TableauModulePage'))
 const Comptabilite = lazyWithRetry(() => import('./pages/Comptabilite'))
+const BiblioCadre = lazyWithRetry(() => import('./pages/Bibliotheque/Cadre'))
+const BiblioAccueil = lazyWithRetry(() => import('./pages/Bibliotheque/Accueil'))
+const BiblioComptoir = lazyWithRetry(() => import('./pages/Bibliotheque/Comptoir'))
+const BiblioCatalogue = lazyWithRetry(() => import('./pages/Bibliotheque/Catalogue'))
+const BiblioFicheOuvrage = lazyWithRetry(() => import('./pages/Bibliotheque/FicheOuvrage'))
+const BiblioLecteurs = lazyWithRetry(() => import('./pages/Bibliotheque/Lecteurs'))
+const BiblioFicheLecteur = lazyWithRetry(() => import('./pages/Bibliotheque/FicheLecteur'))
+const BiblioPrets = lazyWithRetry(() => import('./pages/Bibliotheque/Prets'))
+const BiblioReservations = lazyWithRetry(() => import('./pages/Bibliotheque/Reservations'))
+const BiblioVisites = lazyWithRetry(() => import('./pages/Bibliotheque/Visites'))
+const BiblioRecolements = lazyWithRetry(() => import('./pages/Bibliotheque/Recolements'))
+const BiblioRecolement = lazyWithRetry(() => import('./pages/Bibliotheque/Recolement'))
+const BiblioImports = lazyWithRetry(() => import('./pages/Bibliotheque/Imports'))
+const BiblioEtiquettes = lazyWithRetry(() => import('./pages/Bibliotheque/Etiquettes'))
+const BiblioRapports = lazyWithRetry(() => import('./pages/Bibliotheque/Rapports'))
+const BiblioReglages = lazyWithRetry(() => import('./pages/Bibliotheque/Reglages'))
+const BiblioJournal = lazyWithRetry(() => import('./pages/Bibliotheque/Journal'))
+const BiblioLivreScanne = lazyWithRetry(() => import('./pages/Bibliotheque/public/LivreScanne'))
+const BiblioCataloguePublic = lazyWithRetry(() => import('./pages/Bibliotheque/public/CataloguePublic'))
+const BiblioVisite = lazyWithRetry(() => import('./pages/Bibliotheque/public/Visite'))
 
 function LoadingFallback() {
   return <PageLoader />
@@ -321,6 +341,10 @@ function AppRoutes() {
       <Route path="/forgot-password" element={<Suspense fallback={<LoadingFallback />}><ForgotPassword /></Suspense>} />
       <Route path="/audit/sortie" element={<Suspense fallback={<LoadingFallback />}><AuditSortie /></Suspense>} />
       <Route path="/change-password" element={<PrivateRoute><Suspense fallback={<LoadingFallback />}><ChangePassword required={true} /></Suspense></PrivateRoute>} />
+      {/* Bibliothèque : pages ouvertes par un QR code, sans compte. */}
+      <Route path="/b/:jeton" element={<Suspense fallback={<LoadingFallback />}><BiblioLivreScanne /></Suspense>} />
+      <Route path="/biblio/:slug" element={<Suspense fallback={<LoadingFallback />}><BiblioCataloguePublic /></Suspense>} />
+      <Route path="/biblio/:slug/visite" element={<Suspense fallback={<LoadingFallback />}><BiblioVisite /></Suspense>} />
       <Route path="/" element={<PrivateRoute><Layout /></PrivateRoute>}>
         <Route index element={<Accueil />} />
         <Route path="dashboard" element={<ServiceAwareDashboard />} />
@@ -370,6 +394,24 @@ function AppRoutes() {
         <Route path="tableau/signature" element={<ModuleRoute permission="tableau.settings" moduleKey="tableau"><Suspense fallback={<LoadingFallback />}><TableauModulePage /></Suspense></ModuleRoute>} />
         <Route path="tableau/transferts" element={<ModuleRoute permission="tableau.view" moduleKey="tableau"><Suspense fallback={<LoadingFallback />}><TableauModulePage /></Suspense></ModuleRoute>} />
         <Route path="tableau/journal" element={<ModuleRoute permission="tableau.view_audit_logs" moduleKey="tableau"><Suspense fallback={<LoadingFallback />}><TableauModulePage /></Suspense></ModuleRoute>} />
+        <Route element={<Suspense fallback={<LoadingFallback />}><BiblioCadre /></Suspense>}>
+          <Route path="bibliotheque" element={<ModuleRoute permission="bibliotheque.view" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioAccueil /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/comptoir" element={<ModuleRoute permission="bibliotheque.prets" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioComptoir /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/catalogue" element={<ModuleRoute permission="bibliotheque.view" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioCatalogue /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/catalogue/:id" element={<ModuleRoute permission="bibliotheque.view" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioFicheOuvrage /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/lecteurs" element={<ModuleRoute permission="bibliotheque.view" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioLecteurs /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/lecteurs/:id" element={<ModuleRoute permission="bibliotheque.view" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioFicheLecteur /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/prets" element={<ModuleRoute permission="bibliotheque.view" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioPrets /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/reservations" element={<ModuleRoute permission="bibliotheque.prets" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioReservations /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/visites" element={<ModuleRoute permission="bibliotheque.lecteurs" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioVisites /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/recolement" element={<ModuleRoute permission="bibliotheque.recolement" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioRecolements /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/recolement/:id" element={<ModuleRoute permission="bibliotheque.recolement" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioRecolement /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/imports" element={<ModuleRoute permission="bibliotheque.import" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioImports /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/etiquettes" element={<ModuleRoute permission="bibliotheque.catalogue" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioEtiquettes /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/rapports" element={<ModuleRoute permission="bibliotheque.view" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioRapports /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/reglages" element={<ModuleRoute permission="bibliotheque.settings" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioReglages /></Suspense></ModuleRoute>} />
+          <Route path="bibliotheque/journal" element={<ModuleRoute permission="bibliotheque.view_audit_logs" moduleKey="bibliotheque"><Suspense fallback={<LoadingFallback />}><BiblioJournal /></Suspense></ModuleRoute>} />
+        </Route>
         <Route path="secretariat/manager" element={<ModuleRoute permission="secretariat.use_agent_manager" moduleKey="secretariat"><Suspense fallback={<LoadingFallback />}><AgentManagerPage /></Suspense></ModuleRoute>} />
         <Route path="secretariat/validations" element={<ModuleRoute permission="secretariat.view_approvals" moduleKey="secretariat"><Suspense fallback={<LoadingFallback />}><SecretariatApprovalsPage /></Suspense></ModuleRoute>} />
         <Route path="secretariat/parametres-ia" element={<ModuleRoute permission="secretariat.manage_ai_settings" moduleKey="secretariat"><Suspense fallback={<LoadingFallback />}><SecretariatSettingsPage /></Suspense></ModuleRoute>} />

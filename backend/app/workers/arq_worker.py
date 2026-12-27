@@ -19,6 +19,7 @@ from app.core.config import settings
 from app.db.session import engine
 from app.services.export_queue import NOM_TACHE
 from app.utils.scheduler import (
+    start_bibliotheque_schedulers,
     start_billing_guard_scheduler,
     start_examen_relance_scheduler,
     start_justificatifs_relance_scheduler,
@@ -90,6 +91,7 @@ async def au_demarrage(ctx: dict[str, Any]) -> None:
     start_billing_guard_scheduler()
     start_justificatifs_relance_scheduler()
     start_examen_relance_scheduler()
+    start_bibliotheque_schedulers()
     logger.info("Ordonnanceurs démarrés dans le worker (SCHEDULERS_IN_WORKER=true).")
 
 

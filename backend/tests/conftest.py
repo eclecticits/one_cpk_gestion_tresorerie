@@ -246,3 +246,29 @@ async def admin_access_token(app_client: AsyncClient, test_admin_user) -> str:
     token = resp.json().get("access_token")
     assert token, "access_token absent de la réponse login"
     return token
+
+
+# ---------------------------------------------------------------------------
+# Bibliothèque
+# ---------------------------------------------------------------------------
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def biblio(async_engine: AsyncEngine, app_client: AsyncClient, monkeypatch):
+    """Bibliothèque activée dans une organisation neuve, propre au test.
+
+    Aucun e-mail réel ne part (`biblio.envois` les garde), et les tâches de fond
+    ouvrent leurs sessions sur la base de test, jamais sur celle du `.env`.
+    """
+    from app.modules.bibliotheque.services import rappels
+    from app.services.email_config import SMTPConfig
+    from tests.biblio_outils import creer_biblio
+
+    monkeypatch.setattr(
+        "app.db.session.SessionLocal", async_sessionmaker(bind=async_engine, expire_on_commit=False, class_=AsyncSession)
+    )
+    envois: list[dict] = []
+    monkeypatch.setattr(rappels, "send_bibliotheque_email", lambda **message: envois.append(message))
+    monkeypatch.setattr(rappels, "resolve_smtp_config", lambda ns: SMTPConfig("smtp.invalid", 465, "x", "x", "biblio@example.com"))
+    bibliotheque = await creer_biblio(async_engine, app_client)
+    bibliotheque.envois = envois
+    return bibliotheque

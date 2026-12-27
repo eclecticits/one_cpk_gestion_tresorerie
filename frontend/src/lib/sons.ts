@@ -46,12 +46,16 @@ export function reglerSons(actifs: boolean): void {
   }
 }
 
-/** Joue un signal, ou ne fait rien. Ne lève jamais. */
-export function jouer(signal: Signal): void {
+/** Joue un signal, ou ne fait rien. Ne lève jamais. `vitesse` : plus aigu au-dessus de 1, plus grave en dessous. */
+export function jouer(signal: Signal, vitesse = 1): void {
   if (!sonsActifs()) return
   try {
     const audio = new Audio(FICHIERS[signal])
     audio.volume = 0.5
+    if (vitesse !== 1) {
+      audio.preservesPitch = false
+      audio.playbackRate = vitesse
+    }
     // `play()` rend une promesse rejetée quand l'autoplay est refusé : sans ce
     // `catch`, elle remonterait en « unhandled rejection » dans la console.
     void audio.play().catch(() => {})

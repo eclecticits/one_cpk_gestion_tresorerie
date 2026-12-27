@@ -28,6 +28,7 @@ MODULE_PERMISSION_MAP: dict[str, str] = {
     "secretariat": "menu_secretariat",
     "comptabilite": "menu_comptabilite",
     "tableau": "menu_tableau",
+    "bibliotheque": "menu_bibliotheque",
 }
 
 ALL_MENUS = list(MODULE_PERMISSION_MAP.keys())

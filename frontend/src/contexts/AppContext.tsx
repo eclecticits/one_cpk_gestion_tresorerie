@@ -3,7 +3,7 @@ import { usePermissionsContext } from './PermissionsContext'
 import { useOrganisationSettings } from './OrganisationSettingsContext'
 import { useAuth } from './AuthContext'
 
-export type AppId = 'TREASURY' | 'HR' | 'SECRETARIAT' | 'TABLEAU' | 'COMPTABILITE'
+export type AppId = 'TREASURY' | 'HR' | 'SECRETARIAT' | 'TABLEAU' | 'COMPTABILITE' | 'BIBLIOTHEQUE'
 
 export interface AppDefinition {
   id: AppId
@@ -75,10 +75,20 @@ export const APP_DEFINITIONS: AppDefinition[] = [
     bgColor: 'rgba(180, 83, 9, 0.12)',
     moduleKey: 'comptabilite',
   },
+  {
+    id: 'BIBLIOTHEQUE',
+    label: 'Bibliothèque',
+    subtitle: 'Livres, prêts et visites',
+    entryPath: '/bibliotheque',
+    accessPermissions: ['bibliotheque.view', 'bibliotheque.prets', 'bibliotheque.lecteurs', 'bibliotheque.recolement'],
+    color: '#9d174d',
+    bgColor: 'rgba(157, 23, 77, 0.12)',
+    moduleKey: 'bibliotheque',
+  },
 ]
 
 /** Clés de module, dans l'ordre par défaut (repris de `services.modules_accueil`). */
-export const MODULES_ORDRE_DEFAUT = ['tresorerie', 'tableau', 'comptabilite', 'rh', 'secretariat']
+export const MODULES_ORDRE_DEFAUT = ['tresorerie', 'tableau', 'comptabilite', 'rh', 'secretariat', 'bibliotheque']
 
 const COMPTA_PERMISSIONS = ['compta.lecture', 'compta.saisie', 'compta.validation', 'compta.cloture', 'compta.parametrage', 'compta.export']
 
@@ -106,6 +116,12 @@ const PAGES_ENTREE: Record<AppId, { path: string; permissions: string[] }[]> = {
   SECRETARIAT: [{ path: '/secretariat', permissions: ['secretariat.view'] }],
   TABLEAU: [{ path: '/tableau', permissions: ['tableau.view'] }],
   COMPTABILITE: [{ path: '/comptabilite', permissions: COMPTA_PERMISSIONS }],
+  BIBLIOTHEQUE: [
+    { path: '/bibliotheque', permissions: ['bibliotheque.view'] },
+    { path: '/bibliotheque/comptoir', permissions: ['bibliotheque.prets'] },
+    { path: '/bibliotheque/visites', permissions: ['bibliotheque.lecteurs'] },
+    { path: '/bibliotheque/recolement', permissions: ['bibliotheque.recolement'] },
+  ],
 }
 
 const ROUTE_TO_APP: { prefix: string; app: AppId }[] = [
@@ -113,6 +129,7 @@ const ROUTE_TO_APP: { prefix: string; app: AppId }[] = [
   { prefix: '/secretariat', app: 'SECRETARIAT' },
   { prefix: '/comptabilite', app: 'COMPTABILITE' },
   { prefix: '/tableau', app: 'TABLEAU' },
+  { prefix: '/bibliotheque', app: 'BIBLIOTHEQUE' },
 ]
 
 export function detectAppFromPath(pathname: string): AppId | null {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Save, Database, Zap, Users, FileText, Wallet, Settings2, Calculator, Table2 } from 'lucide-react'
+import { Save, Database, Zap, Users, FileText, Wallet, Settings2, Calculator, Library, Table2 } from 'lucide-react'
 import {
   getOrganisationSettings,
   updateOrganisationSettings,
@@ -61,6 +61,7 @@ function mergeModules(saved: ModulesConfig | null): ModulesConfig {
     secretariat: { ...DEFAULT_SECRETARIAT, ...(saved?.secretariat ?? {}) },
     tableau: { ...DEFAULT_TABLEAU, ...(saved?.tableau ?? {}) },
     comptabilite: { ...DEFAULT_COMPTABILITE, ...(saved?.comptabilite ?? {}) },
+    bibliotheque: { enabled: false, ...(saved?.bibliotheque ?? {}) },
   }
 }
 
@@ -71,7 +72,7 @@ type ProvinceSettingsEditorProps = {
   onSaved?: (settings: OrganisationSettings) => void
 }
 
-type ActiveTab = 'quotas' | 'systeme' | 'tresorerie' | 'rh' | 'secretariat' | 'tableau' | 'comptabilite' | 'theme'
+type ActiveTab = 'quotas' | 'systeme' | 'tresorerie' | 'rh' | 'secretariat' | 'tableau' | 'comptabilite' | 'bibliotheque' | 'theme'
 
 // ── Composant principal ───────────────────────────────────────────────────────
 
@@ -176,6 +177,7 @@ export default function ProvinceSettingsEditor({ provinceId, onSaved }: Province
     { id: 'secretariat', label: 'Secrétariat',   icon: <FileText size={14} />, badge: modules.secretariat?.enabled ? 'ON' : 'OFF' },
     { id: 'tableau',     label: 'Tableau',       icon: <Table2 size={14} />, badge: modules.tableau?.enabled ? 'ON' : 'OFF' },
     { id: 'comptabilite', label: 'Comptabilité', icon: <Calculator size={14} />, badge: modules.comptabilite?.enabled ? 'ON' : 'OFF' },
+    { id: 'bibliotheque', label: 'Bibliothèque', icon: <Library size={14} />, badge: modules.bibliotheque?.enabled ? 'ON' : 'OFF' },
     { id: 'theme',       label: 'Thème',         icon: <Settings2 size={14} /> },
   ]
 
@@ -441,6 +443,21 @@ export default function ProvinceSettingsEditor({ provinceId, onSaved }: Province
           <p className={styles.sectionDesc}>
             Une fois activé, la Commission Tableau importe le tableau des experts-comptables,
             délibère sur la situation consolidée de l'exercice et produit rapports et PV.
+          </p>
+        </ModuleTab>
+      )}
+
+      {activeTab === 'bibliotheque' && (
+        <ModuleTab
+          title="Module Bibliothèque"
+          description="Catalogue des livres, prêts et retours au comptoir, réservations, visites et récolement."
+          color="#9d174d"
+          enabled={modules.bibliotheque?.enabled ?? false}
+          onToggle={v => patchMod('bibliotheque', { enabled: v })}
+        >
+          <p className={styles.sectionDesc}>
+            Une fois activé, le catalogue public et les pages ouvertes par les QR codes des livres
+            répondent aussi. Les droits se donnent ensuite par rôle.
           </p>
         </ModuleTab>
       )}

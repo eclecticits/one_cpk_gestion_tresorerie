@@ -686,6 +686,67 @@ export const PERMISSION_TREE: PermissionModule[] = [
     ],
   },
   {
+    key: 'bibliotheque',
+    label: 'Bibliothèque',
+    color: '#9d174d',
+    menus: [
+      {
+        key: 'biblio_module',
+        label: 'Accès au module',
+        menuCode: 'menu_bibliotheque',
+        tasks: [
+          { code: 'menu_bibliotheque', label: 'Accès au module', kind: 'other' },
+          { code: 'bibliotheque.view', label: 'Consulter le catalogue, les registres et les rapports', kind: 'read' },
+        ],
+      },
+      {
+        key: 'biblio_comptoir',
+        label: 'Prêts et réservations',
+        menuCode: 'bibliotheque.prets',
+        tasks: [
+          { code: 'bibliotheque.prets', label: 'Prêter, rendre, prolonger, réserver', kind: 'create' },
+          { code: 'bibliotheque.deroger', label: 'Passer outre une règle, avec motif', kind: 'manage', sensitive: true },
+        ],
+      },
+      {
+        key: 'biblio_lecteurs',
+        label: 'Lecteurs et visites',
+        menuCode: 'bibliotheque.lecteurs',
+        tasks: [
+          { code: 'bibliotheque.lecteurs', label: 'Gérer les lecteurs et les visites', kind: 'manage' },
+        ],
+      },
+      {
+        key: 'biblio_fonds',
+        label: 'Fonds',
+        menuCode: 'bibliotheque.catalogue',
+        tasks: [
+          { code: 'bibliotheque.catalogue', label: 'Créer et modifier ouvrages, exemplaires et étiquettes', kind: 'create' },
+          { code: 'bibliotheque.import', label: 'Importer un fichier Excel', kind: 'create', sensitive: true },
+          { code: 'bibliotheque.retirer', label: 'Retirer un exemplaire', kind: 'delete', sensitive: true },
+          { code: 'bibliotheque.recolement', label: 'Mener un récolement', kind: 'manage' },
+        ],
+      },
+      {
+        key: 'biblio_restitutions',
+        label: 'Rapports',
+        menuCode: 'bibliotheque.export',
+        tasks: [
+          { code: 'bibliotheque.export', label: 'Exporter en PDF et en Excel', kind: 'export' },
+        ],
+      },
+      {
+        key: 'biblio_admin',
+        label: 'Administration',
+        menuCode: 'bibliotheque.settings',
+        tasks: [
+          { code: 'bibliotheque.settings', label: 'Régler le module', kind: 'manage', sensitive: true },
+          { code: 'bibliotheque.view_audit_logs', label: 'Consulter le journal des actions', kind: 'read' },
+        ],
+      },
+    ],
+  },
+  {
     key: 'comptabilite',
     label: 'Comptabilité',
     color: '#9a3412',

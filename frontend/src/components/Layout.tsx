@@ -340,12 +340,30 @@ const COMPTABILITE_NAV: NavItem[] = [
   { path: '/comptabilite?tab=parametrage', label: 'Paramétrage', permission: 'compta.parametrage', icon: <Settings2 size={18} /> },
 ]
 
+// Dans l'ordre d'une journée au comptoir, puis les outils, puis l'administration.
+const BIBLIOTHEQUE_NAV: NavItem[] = [
+  { path: '/bibliotheque', label: 'Tableau de bord', permission: 'bibliotheque.view', icon: <LayoutDashboard size={18} /> },
+  { path: '/bibliotheque/comptoir', label: 'Prêter / Rendre', permission: 'bibliotheque.prets', icon: <ArrowLeftRight size={18} /> },
+  { path: '/bibliotheque/catalogue', label: 'Catalogue', permission: 'bibliotheque.view', icon: <Layers size={18} /> },
+  { path: '/bibliotheque/lecteurs', label: 'Lecteurs', permission: 'bibliotheque.view', icon: <Users size={18} /> },
+  { path: '/bibliotheque/prets', label: 'Registre des prêts', permission: 'bibliotheque.view', icon: <BookOpenCheck size={18} /> },
+  { path: '/bibliotheque/reservations', label: 'Réservations', permission: 'bibliotheque.prets', icon: <Hourglass size={18} /> },
+  { path: '/bibliotheque/visites', label: 'Visites', permission: 'bibliotheque.lecteurs', icon: <CalendarDays size={18} /> },
+  { path: '/bibliotheque/recolement', label: 'Récolement', permission: 'bibliotheque.recolement', icon: <GitCompare size={18} /> },
+  { path: '/bibliotheque/imports', label: 'Import Excel', permission: 'bibliotheque.import', icon: <Upload size={18} /> },
+  { path: '/bibliotheque/etiquettes', label: 'Étiquettes', permission: 'bibliotheque.catalogue', icon: <LayoutList size={18} /> },
+  { path: '/bibliotheque/rapports', label: 'Rapports', permission: 'bibliotheque.view', icon: <FileBarChart2 size={18} /> },
+  { path: '/bibliotheque/reglages', label: 'Réglages', permission: 'bibliotheque.settings', icon: <Settings2 size={18} /> },
+  { path: '/bibliotheque/journal', label: 'Journal des actions', permission: 'bibliotheque.view_audit_logs', icon: <ShieldCheck size={18} /> },
+]
+
 const NAV_BY_APP = {
   TREASURY: TREASURY_NAV,
   HR: HR_NAV,
   SECRETARIAT: SECRETARIAT_NAV,
   TABLEAU: TABLEAU_NAV,
   COMPTABILITE: COMPTABILITE_NAV,
+  BIBLIOTHEQUE: BIBLIOTHEQUE_NAV,
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -510,7 +528,7 @@ export default function Layout() {
     return !!modCfg && modCfg.enabled !== false
   }
 
-  const MODULE_KEY: Record<string, string> = { TREASURY: 'tresorerie', HR: 'rh', SECRETARIAT: 'secretariat', TABLEAU: 'tableau', COMPTABILITE: 'comptabilite' }
+  const MODULE_KEY: Record<string, string> = { TREASURY: 'tresorerie', HR: 'rh', SECRETARIAT: 'secretariat', TABLEAU: 'tableau', COMPTABILITE: 'comptabilite', BIBLIOTHEQUE: 'bibliotheque' }
   const navItems: NavItem[] = isModuleEnabled(MODULE_KEY[activeApp] ?? '')
     ? activeApp === 'TREASURY'
       ? NAV_BY_APP.TREASURY

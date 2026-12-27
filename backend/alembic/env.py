@@ -129,6 +129,26 @@ from app.modules.tableau.models import (  # noqa: F401
     TableauSortieMembre,
     TableauSourceRow,
 )
+from app.modules.bibliotheque.models import (  # noqa: F401
+    BiblioConsultation,
+    BiblioDomaine,
+    BiblioDossierPerte,
+    BiblioEmplacement,
+    BiblioExemplaire,
+    BiblioFermeture,
+    BiblioImport,
+    BiblioJournal,
+    BiblioLecteur,
+    BiblioNotification,
+    BiblioOuvrage,
+    BiblioPret,
+    BiblioRecolement,
+    BiblioRecolementLigne,
+    BiblioReglages,
+    BiblioReglePret,
+    BiblioReservation,
+    BiblioVisite,
+)
 from app.modules.comptabilite.models import (  # noqa: F401
     ComptaCompte,
     ComptaEcriture,

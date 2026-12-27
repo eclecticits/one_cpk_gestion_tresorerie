@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { LayoutGrid, Landmark, UsersRound, BookOpen, Calculator, Table2, Check } from 'lucide-react'
+import { LayoutGrid, Landmark, UsersRound, BookOpen, Calculator, Table2, Library, Check } from 'lucide-react'
 import { useApp, AppId, AppDefinition } from '../contexts/AppContext'
 import styles from './AppSwitcher.module.css'
 
@@ -10,6 +10,7 @@ const APP_ICONS: Record<AppId, React.ReactNode> = {
   SECRETARIAT: <BookOpen size={28} />,
   TABLEAU: <Table2 size={28} />,
   COMPTABILITE: <Calculator size={28} />,
+  BIBLIOTHEQUE: <Library size={28} />,
 }
 
 function AppTile({ app, isActive, onSelect }: { app: AppDefinition; isActive: boolean; onSelect: () => void }) {
