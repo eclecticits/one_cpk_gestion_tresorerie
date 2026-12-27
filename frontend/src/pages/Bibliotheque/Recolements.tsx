@@ -6,6 +6,7 @@ import { creer, type Domaine, type Emplacement, type Page, type Recolement } fro
 import { Champ, EtatListe, Pagination, Pastille, useOccupe } from './composants'
 import { jour, useAction, useBiblio } from './outils'
 import styles from './Bibliotheque.module.css'
+import suivi from './Suivi.module.css'
 
 const PAR_PAGE = 20
 
@@ -22,8 +23,8 @@ export default function Recolements() {
       />
       <EtatListe requete={requete} vide={page?.items.length === 0 ? 'Aucune campagne pour le moment.' : undefined}>
         {page && (
-          <>
-            <div className={styles.cadre}>
+          <div className={suivi.borne}>
+            <div className={`${styles.cadre} ${suivi.dense}`}>
               <table>
                 <thead><tr><th>Campagne</th><th>Ouverte le</th><th className={styles.nombre}>Présents</th><th className={styles.nombre}>Manquants</th><th>Situation</th></tr></thead>
                 <tbody>
@@ -40,7 +41,7 @@ export default function Recolements() {
               </table>
             </div>
             <Pagination total={page.total} offset={offset} parPage={PAR_PAGE} onChange={setOffset} />
-          </>
+          </div>
         )}
       </EtatListe>
       {ouvre && <Ouverture onFermer={() => setOuvre(false)} />}

@@ -1,39 +1,190 @@
-/* Pages ouvertes au téléphone, sans compte : une colonne, du texte, rien à charger d'autre. */
-.page { min-height: 100vh; background: #f4f6f9; padding: 24px 16px 48px; }
-.contenu { max-width: 680px; margin: 0 auto; }
-.nom { font-size: 14px; font-weight: 600; color: #475569; margin-bottom: 18px; }
-.contenu h1 { font-size: 1.5rem; line-height: 1.25; text-wrap: balance; overflow-wrap: anywhere; }
-.feuille { background: #fff; border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 20px; }
-.auteurs { margin-top: 6px; color: #475569; }
-.tete { display: flex; gap: 18px; align-items: flex-start; }
-.tete img { width: 96px; height: 138px; object-fit: cover; border-radius: 4px; flex: none; }
+/* Pages ouvertes au téléphone, sans compte : du texte, un logo, rien à charger d'autre.
+   Écrites d'abord pour le téléphone ; l'ordinateur est traité à la fin. */
+.page { min-height: 100vh; background: var(--color-bg); }
+.contenu { max-width: 912px; margin: 0 auto; padding: 16px 16px 40px; }
+.contenu h1 { font-size: 1.375rem; line-height: 1.25; text-wrap: balance; overflow-wrap: anywhere; }
+
+/* ── En-tête commun ── */
+.bandeau { background: var(--color-surface); border-bottom: 1px solid var(--color-border); }
+.bandeauLigne { max-width: 912px; margin: 0 auto; padding: 10px 16px 0; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+.logo { flex: none; width: 116px; height: auto; margin-left: -7px; }
+.identite { flex: 1 1 0; min-width: 0; min-height: 40px; display: flex; flex-direction: column; justify-content: center; padding-left: 12px; border-left: 1px solid var(--color-border); line-height: 1.35; margin-bottom: 10px; margin-top: 2px; }
+.identite strong { font-size: 15px; font-weight: 600; color: var(--color-title); overflow-wrap: anywhere; }
+.identite span { font-size: 14px; color: #475569; }
+.identite span:only-child { font-size: 15px; font-weight: 600; color: var(--color-title); }
+.liens { flex: 1 1 100%; display: flex; gap: 20px; }
+.liens a { display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; font-weight: 600; color: #475569; border-bottom: 2px solid transparent; }
+.liens a:hover { color: var(--tenant-primary); }
+.liens a[aria-current] { color: var(--tenant-primary); border-bottom-color: var(--tenant-primary); }
+
+/* ── Commun ── */
+.feuille { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); padding: 16px; }
+.etat { padding: 24px 16px; text-align: center; color: #475569; }
+.bouton { height: 48px; background: var(--tenant-primary); color: var(--tenant-button-text); font-size: 16px; flex: none; }
+.bouton:hover:not(:disabled) { background: color-mix(in srgb, var(--tenant-primary) 86%, #000); }
+.secondaire { background: var(--color-surface); border-color: var(--color-border-strong); color: var(--tenant-text); font-size: 15px; margin: 16px auto 0; display: block; min-height: 44px; }
+.secondaire:hover:not(:disabled) { background: var(--color-bg-muted); }
+.erreur { color: var(--color-danger-text); display: flex; gap: 8px; align-items: flex-start; font-size: 15px; }
+.erreur svg { flex: none; margin-top: 2px; }
+
+/* ── Visite : l'Ordre sur un volet vert, le formulaire sur un volet blanc ── */
+.volets { --vert: color-mix(in srgb, var(--tenant-primary) 68%, #000); min-height: 100vh; min-height: 100dvh; background: var(--color-surface); }
+.enseigne { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 16px; background: var(--vert); color: #fff; }
+.plaque { flex: none; display: block; padding: 5px 8px; background: #fff; border-radius: var(--radius-sm); }
+.plaque img { display: block; width: 116px; height: auto; }
+.conseil { flex: 1 1 0; min-width: 0; min-height: 42px; display: flex; flex-direction: column; justify-content: center; line-height: 1.3; }
+/* La même écriture que le nom du conseil sur la page de connexion. Ses minuscules sont petites : le corps compense. */
+.conseil strong { font-family: 'Edwardian Script ITC', 'ITC Edwardian Script', 'Brush Script MT', cursive; font-size: 27px; line-height: 1; font-weight: 400; overflow-wrap: anywhere; }
+.conseil span { font-size: 14px; }
+.volet { padding: 20px 16px; }
+.saisie { max-width: 440px; margin: 0 auto; }
+.saisie h1 { font-size: 1.375rem; line-height: 1.25; }
+.formulaire { display: flex; flex-direction: column; gap: 16px; margin-top: 14px; }
+.formulaire > div > label, .motifs legend { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; color: #475569; }
+.formulaire input:not([type='radio']) { height: 48px; font-size: 16px; }
+.motifs { border: 0; min-width: 0; }
+.motifs > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.motifs label { position: relative; display: block; margin: 0; cursor: pointer; }
+/* Le vrai bouton radio couvre toute la case, invisible : clavier, lecteur d'écran et doigt l'atteignent. */
+.motifs label input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.motifs label span { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 5px 10px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); font-size: 14px; line-height: 1.25; font-weight: 500; color: var(--tenant-text); }
+.motifs label svg { flex: none; color: #475569; }
+.motifs label:hover span { background: var(--color-bg); }
+/* L'ombre interne double la bordure sans déplacer le texte. */
+.motifs input:checked + span { border-color: var(--tenant-primary); box-shadow: inset 0 0 0 1px var(--tenant-primary); background: color-mix(in srgb, var(--tenant-primary) 8%, #fff); font-weight: 600; }
+.motifs input:checked + span svg { color: var(--tenant-primary); }
+.motifs input:focus-visible + span { outline: 3px solid color-mix(in srgb, var(--tenant-primary) 45%, transparent); outline-offset: 2px; }
+.versCatalogue { display: inline-flex; align-items: center; min-height: 44px; margin-top: 8px; font-size: 15px; font-weight: 600; color: var(--vert); }
+.versCatalogue:hover { text-decoration: underline; text-underline-offset: 3px; }
+.fermee { font-size: 1.0625rem; font-weight: 600; color: var(--color-title); }
+.mention { margin: 0 16px; padding: 14px 0 24px; border-top: 1px solid var(--color-border); font-size: 14px; color: #475569; overflow-wrap: anywhere; }
+.mention p { max-width: 440px; margin: 0 auto; }
+.merci { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.merci svg { color: var(--color-success-text); }
+.merci p { font-size: 1.25rem; line-height: 1.35; font-weight: 700; color: var(--color-title); }
+.merci .secondaire { margin: 4px 0 0; min-height: 48px; }
+
+/* ── Catalogue ── */
+.titre { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+.recherche { display: flex; gap: 8px; }
+.recherche input { flex: 1 1 auto; height: 48px; font-size: 16px; min-width: 0; }
+.liste { list-style: none; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); overflow: hidden; }
+.liste li + li { border-top: 1px solid var(--color-border); }
+.liste button { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px; text-align: left; background: transparent; padding: 11px 16px; font-weight: 400; color: var(--tenant-text); height: auto; border-radius: 0; }
+.liste button:hover { background: var(--color-bg); }
+/* La liste rogne ce qui dépasse : le contour de focus se dessine donc à l'intérieur. */
+.liste button:focus-visible { background: var(--color-bg); box-shadow: inset 0 0 0 2px var(--tenant-primary); }
+.ouvrage { grid-column: 1 / -1; min-width: 0; }
+.ouvrage strong { display: block; font-size: 15.5px; line-height: 1.35; font-weight: 600; color: var(--color-title); overflow-wrap: anywhere; }
+.ouvrage small { display: block; font-size: 14px; color: #475569; }
+.dispo, .cote { font-size: 14px; }
+.dispo { font-weight: 600; }
+.dispoLibre { color: var(--color-success-text); }
+.dispoPris { color: var(--color-warning-text); }
+.cote { color: #475569; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.retour { display: inline-flex; align-items: center; gap: 6px; background: transparent; color: var(--tenant-primary); padding: 0; font-size: 15px; }
+.retour:hover { text-decoration: underline; text-underline-offset: 3px; }
+.contenu > .retour + * { margin-top: 8px; }
+
+/* ── Fiche d'un livre ── */
+.tete { display: flex; gap: 16px; align-items: flex-start; }
+.tete img { width: 84px; height: 120px; object-fit: cover; border-radius: 4px; flex: none; border: 1px solid var(--color-border); }
 .tete > div { min-width: 0; }
-.situation { display: inline-block; margin-top: 14px; padding: 5px 13px; border-radius: 999px; font-weight: 600; font-size: 14.5px; }
+.auteurs { margin-top: 4px; color: #475569; }
+.situation { display: inline-block; margin-top: 10px; padding: 3px 11px; border-radius: var(--radius-full); font-weight: 600; font-size: 14px; }
 .libre { background: var(--color-success-bg); color: var(--color-success-text); }
 .pris { background: var(--color-warning-bg); color: var(--color-warning-text); }
-.details { margin-top: 20px; border-top: 1px solid var(--color-border); }
-.details div { display: flex; justify-content: space-between; gap: 20px; padding: 10px 0; border-bottom: 1px solid var(--color-border); font-size: 15px; }
-.details dt { color: #5b687a; flex: none; }
-.details dd { text-align: right; min-width: 0; overflow-wrap: anywhere; }
-.resume { margin-top: 18px; white-space: pre-line; font-size: 15px; max-width: 70ch; }
-.recherche { display: flex; gap: 8px; margin: 18px 0; }
-.recherche input { height: 48px; font-size: 16px; min-width: 0; }
-.bouton { height: 48px; background: var(--tenant-primary); color: var(--tenant-button-text); font-size: 15px; flex: none; }
-.secondaire { background: #fff; border-color: var(--color-border-strong); color: var(--tenant-text); margin: 16px auto 0; display: block; }
-.liste { list-style: none; background: #fff; border: 1px solid var(--color-border); border-radius: var(--radius-md); }
-.liste li + li { border-top: 1px solid var(--color-border); }
-.liste button { width: 100%; display: block; text-align: left; background: transparent; padding: 14px 16px; font-weight: 400; color: var(--tenant-text); height: auto; border-radius: 0; }
-.liste button:hover, .liste button:focus-visible { background: #f8fafc; }
-.liste strong { display: block; font-size: 15.5px; overflow-wrap: anywhere; }
-.liste small { display: block; font-size: 13.5px; color: #5b687a; margin-top: 2px; }
-.etat { padding: 32px 16px; text-align: center; color: #475569; }
-.formulaire { display: flex; flex-direction: column; gap: 18px; margin-top: 18px; }
-.formulaire label { display: block; font-weight: 600; margin-bottom: 6px; }
-.formulaire input, .formulaire select { height: 48px; font-size: 16px; }
-.mention { margin-top: 20px; font-size: 13.5px; color: #5b687a; max-width: 68ch; }
-.merci { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 26px 0; text-align: center; color: var(--color-success-text); }
-.erreur { color: var(--color-danger-text); display: flex; gap: 8px; align-items: flex-start; }
-.erreur svg { flex: none; margin-top: 2px; }
-.retour { background: transparent; color: var(--tenant-primary); padding: 0; margin-bottom: 8px; }
-.actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 16px; }
-.actions a { display: flex; align-items: center; justify-content: center; height: 48px; border-radius: var(--radius-md); background: #fff; border: 1px solid var(--color-border-strong); font-weight: 600; font-size: 15px; color: var(--tenant-text); }
+.details { margin-top: 16px; border-top: 1px solid var(--color-border); }
+.details div { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--color-border); font-size: 15px; }
+.details dt { color: #475569; }
+.details dd { font-weight: 500; color: var(--color-title); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.resume { margin-top: 16px; white-space: pre-line; font-size: 15px; max-width: 72ch; }
+.actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; margin-top: 12px; }
+.actions a { display: flex; align-items: center; justify-content: center; height: 48px; border-radius: var(--radius-sm); background: var(--color-surface); border: 1px solid var(--color-border-strong); font-weight: 600; font-size: 15px; color: var(--tenant-text); }
+.actions a:hover { background: var(--color-bg-muted); }
+
+@media (min-width: 721px) {
+  .contenu { padding-top: 24px; }
+  .bandeauLigne { padding-top: 0; min-height: 68px; flex-wrap: nowrap; column-gap: 16px; }
+  /* L'image porte une marge blanche à gauche : on la rattrape pour l'aligner sur le contenu. */
+  .logo { width: 134px; margin-left: -8px; }
+  .identite { padding-left: 16px; margin: 0; }
+  .liens { flex: none; align-self: stretch; gap: 24px; }
+  /* Le trait de la page ouverte se pose sur le filet du bandeau. */
+  .liens a { min-height: 100%; margin-bottom: -1px; border-top: 2px solid transparent; }
+
+  .feuille { padding: 20px; }
+  .secondaire { min-height: 40px; }
+  .recherche .bouton { height: 40px; font-size: 15px; padding: 0 18px; }
+  .recherche input { height: 40px; font-size: 15px; }
+
+  .titre { flex-direction: row; align-items: center; justify-content: space-between; gap: 20px; }
+  .recherche { flex: 0 1 440px; }
+  .liste button { grid-template-columns: minmax(0, 1fr) 130px 150px; align-items: center; column-gap: 20px; padding: 9px 16px; }
+  .ouvrage { grid-column: auto; }
+
+  .details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
+  .actions { grid-auto-columns: 132px; }
+  .actions a { height: 40px; }
+}
+
+/* Tablette tenue au doigt : la largeur d'un ordinateur, mais les cibles d'un téléphone. */
+@media (min-width: 721px) and (pointer: coarse) {
+  .secondaire { min-height: 44px; }
+  .recherche .bouton, .recherche input, .actions a { height: 44px; font-size: 16px; }
+}
+
+@media (min-width: 900px) {
+  /* Le vert occupe les deux rangées de gauche : l'enseigne prend la place, la mention reste en bas. */
+  .volets { display: grid; grid-template-columns: 42% minmax(0, 1fr); grid-template-rows: 1fr auto; }
+  .enseigne { grid-area: 1 / 1; flex-direction: column; flex-wrap: nowrap; align-items: flex-start; justify-content: center; gap: 32px; padding: 48px 56px; }
+  .plaque { padding: 16px 20px; border-radius: var(--radius-md); }
+  .plaque img { width: 220px; }
+  .conseil { flex: none; gap: 8px; }
+  .conseil strong { font-size: 3.5rem; line-height: 1.02; text-wrap: balance; }
+  .conseil span { font-size: 1.25rem; }
+  .volet { grid-area: 1 / 2 / 3 / 3; display: flex; align-items: center; justify-content: center; padding: 40px 32px; }
+  .saisie { flex: 0 1 440px; margin: 0; }
+  .saisie h1 { font-size: 1.75rem; }
+  .formulaire { gap: 20px; margin-top: 24px; }
+  .mention { grid-area: 2 / 1; margin: 0; padding: 0 56px 40px; border-top: 0; background: var(--vert); color: #fff; }
+  .mention p { max-width: 52ch; margin: 0; padding-top: 20px; border-top: 1px solid rgba(255, 255, 255, 0.3); }
+}
+
+/* ── Visite : le mouvement. Tout est lisible et utilisable dès la première image ; la suite est courte. ── */
+@media (prefers-reduced-motion: no-preference) {
+  .plaque { animation: devoiler 700ms cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  .conseil strong, .conseil span { animation: monter 600ms cubic-bezier(0.16, 1, 0.3, 1) 120ms backwards; }
+  .conseil span { animation-delay: 220ms; }
+  .saisie h1, .formulaire > *, .versCatalogue { animation: monter 420ms cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+  .formulaire > :nth-child(1) { animation-delay: 60ms; }
+  .formulaire > :nth-child(2) { animation-delay: 120ms; }
+  .formulaire > :nth-child(n + 3), .versCatalogue { animation-delay: 180ms; }
+  .mention p { animation: apparaitre 600ms ease-out 300ms backwards; }
+
+  .motifs label span { transition: background-color 180ms ease-out, border-color 180ms ease-out, box-shadow 180ms ease-out, transform 120ms ease-out; }
+  .motifs label:active span, .volet .bouton:active:not(:disabled) { transform: scale(0.98); }
+  .motifs input:checked + span svg { animation: repondre 360ms cubic-bezier(0.16, 1, 0.3, 1); }
+  .motifs label:nth-child(2) input:checked + span svg { --y: -7px; }
+  .motifs label:nth-child(3) input:checked + span svg { --y: 7px; }
+
+  .volet .bouton { position: relative; overflow: hidden; transition: background-color 160ms ease-out, transform 120ms ease-out; }
+  .formulaire[aria-busy='true'] .bouton::after { content: ''; position: absolute; inset: auto 0 0; height: 3px; background: currentColor; transform-origin: left; animation: envoyer 1.1s ease-in-out infinite; }
+
+  .volet .erreur { animation: signaler 320ms ease-out; }
+  .merci > * { animation: monter 420ms cubic-bezier(0.16, 1, 0.3, 1) 260ms backwards; }
+  .merci > svg { animation: none; overflow: visible; }
+  /* Le cercle se trace, puis la coche. */
+  .merci > svg > * { stroke-dasharray: 64; animation: tracer 620ms cubic-bezier(0.65, 0, 0.35, 1) backwards; }
+  .merci > svg > :last-child { animation-delay: 380ms; animation-duration: 420ms; }
+
+  /* On se tait pendant que la personne tape. */
+  .volets:has(input:not([type='radio']):focus) .enseigne i { animation-play-state: paused; }
+}
+@keyframes devoiler { from { clip-path: inset(0 100% 0 0 round 8px); } to { clip-path: inset(0 0 0 0 round 8px); } }
+@keyframes monter { from { transform: translateY(14px); opacity: 0; } }
+@keyframes apparaitre { from { opacity: 0; } }
+@keyframes repondre { 40% { transform: translateY(var(--y, 0)) scale(1.18); } }
+@keyframes envoyer { 0% { transform: scaleX(0); } 60% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+@keyframes signaler { 25% { transform: translateX(-5px); } 60% { transform: translateX(4px); } }
+@keyframes tracer { from { stroke-dashoffset: 64; } to { stroke-dashoffset: 0; } }

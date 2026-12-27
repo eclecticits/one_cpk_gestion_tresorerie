@@ -4,6 +4,7 @@ import PageHeader from '../../components/PageHeader'
 import { Onglets } from './composants'
 import Preter from './Preter'
 import Rendre from './Rendre'
+import circulation from './Circulation.module.css'
 
 type Mode = 'preter' | 'rendre'
 
@@ -31,7 +32,7 @@ export default function Comptoir() {
   }, [])
 
   return (
-    <>
+    <div className={circulation.comptoir}>
       <PageHeader
         title="Prêter / Rendre"
         actions={(
@@ -42,6 +43,6 @@ export default function Comptoir() {
         )}
       />
       {mode === 'preter' ? <Preter champ={champ} initial={initial} /> : <Rendre champ={champ} initial={initial} />}
-    </>
+    </div>
   )
 }

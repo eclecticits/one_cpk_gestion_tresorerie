@@ -7,6 +7,7 @@ import { EtatListe, Onglets, PAR_PAGE, Pagination, Recherche } from './composant
 import TablePrets from './TablePrets'
 import { useBiblio } from './outils'
 import styles from './Bibliotheque.module.css'
+import circulation from './Circulation.module.css'
 
 type Filtre = 'ouverts' | 'retard' | 'litiges' | 'perdus' | 'tous'
 const FILTRES: Record<Filtre, Record<string, unknown>> = {
@@ -34,9 +35,13 @@ export default function Prets() {
         choix={[['ouverts', 'En cours'], ['retard', 'En retard'], ['litiges', 'Litiges'], ['perdus', 'Perdus'], ['tous', 'Tous']]}
       />
       <div className={styles.outils}>
-        <Recherche valeur={saisie} onChange={auDebut(setSaisie)} libelle="Titre, lecteur, code ou numéro de bon" />
-        <input type="date" aria-label="Sorti à partir du" title="Sorti à partir du" value={du} max={au || undefined} onChange={e => auDebut(setDu)(e.target.value)} />
-        <input type="date" aria-label="Sorti jusqu'au" title="Sorti jusqu'au" value={au} min={du || undefined} onChange={e => auDebut(setAu)(e.target.value)} />
+        <div className={circulation.rechercheBornee}><Recherche valeur={saisie} onChange={auDebut(setSaisie)} libelle="Titre, lecteur, code ou numéro de bon" /></div>
+        <div className={circulation.periode}>
+          <span aria-hidden="true">Du</span>
+          <input type="date" aria-label="Sorti à partir du" title="Sorti à partir du" value={du} max={au || undefined} onChange={e => auDebut(setDu)(e.target.value)} />
+          <span aria-hidden="true">au</span>
+          <input type="date" aria-label="Sorti jusqu'au" title="Sorti jusqu'au" value={au} min={du || undefined} onChange={e => auDebut(setAu)(e.target.value)} />
+        </div>
       </div>
       <EtatListe requete={requete} vide={page?.items.length === 0 ? (q || du || au ? 'Aucun prêt ne correspond à la recherche.' : 'Aucun prêt ici.') : undefined}>
         {page && <><TablePrets prets={page.items} /><Pagination total={page.total} offset={offset} onChange={setOffset} /></>}

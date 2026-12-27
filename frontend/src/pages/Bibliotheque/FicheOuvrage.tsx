@@ -14,6 +14,7 @@ import FormulaireOuvrage from './FormulaireOuvrage'
 import TablePrets from './TablePrets'
 import { DISPONIBILITES, ETATS, MOTIFS_RETRAIT, TYPES, auteurs, jour, useAction, useBiblio } from './outils'
 import styles from './Bibliotheque.module.css'
+import fonds from './Fonds.module.css'
 
 type Fenetre = { genre: 'modifier' | 'ajouter' | 'reserver' } | { genre: 'exemplaire' | 'retirer'; exemplaire: Exemplaire } | null
 
@@ -50,13 +51,10 @@ export default function FicheOuvrage() {
             )}
           />
           <p><Link className={styles.lien} to="/bibliotheque/catalogue">Tout le catalogue</Link></p>
-          <section className={`${styles.bloc} ${styles.fiche}`}>
-            <div>
-              <Couverture grande chemin={o.couverture} titre={o.titre} />
-              {catalogue && <ChangerCouverture ouvrage={o} />}
-            </div>
-            <div>
-              <dl className={styles.details}>
+          <section className={`${styles.bloc} ${fonds.notice}`}>
+            <Couverture grande chemin={o.couverture} titre={o.titre} />
+            <div className={fonds.corps}>
+              <dl>
                 <div><dt>Situation</dt><dd><Pastille libelle={DISPONIBILITES[o.disponibilite]?.[0] ?? o.disponibilite} ton={DISPONIBILITES[o.disponibilite]?.[1]} /></dd></div>
                 <div><dt>Domaine</dt><dd>{o.domaine}</dd></div>
                 <div><dt>Type</dt><dd>{TYPES[o.type_ouvrage]}{o.format === 'ELECTRONIQUE' ? ', électronique' : ''}</dd></div>
@@ -72,6 +70,7 @@ export default function FicheOuvrage() {
                 {o.mots_cles.length > 0 && <div><dt>Mots-clés</dt><dd>{o.mots_cles.join(', ')}</dd></div>}
               </dl>
               {o.resume && <p className={styles.resume}>{o.resume}</p>}
+              {catalogue && <ChangerCouverture ouvrage={o} />}
             </div>
           </section>
 
@@ -81,7 +80,7 @@ export default function FicheOuvrage() {
                 <h2>Exemplaires</h2>
                 {catalogue && (
                   <div className={styles.boutons}>
-                    {o.nb_exemplaires > 0 && <Link className={styles.lien} to={`/bibliotheque/etiquettes?ouvrage=${o.id}`}><Printer size={15} aria-hidden="true" /> Étiquettes</Link>}
+                    {o.nb_exemplaires > 0 && <Link className={`${styles.lien} ${fonds.avecIcone}`} to={`/bibliotheque/etiquettes?ouvrage=${o.id}`}><Printer size={15} aria-hidden="true" /> Étiquettes</Link>}
                     <button type="button" className={styles.secondaire} onClick={() => setFenetre({ genre: 'ajouter' })}>Ajouter des exemplaires</button>
                   </div>
                 )}
@@ -112,7 +111,7 @@ export default function FicheOuvrage() {
           )}
 
           {Boolean(file.data?.items.length) && (
-            <section className={styles.bloc}>
+            <section className={`${styles.bloc} ${fonds.attente}`}>
               <h2>File d'attente</h2>
               <ol className={styles.livres}>
                 {file.data?.items.map(r => (
@@ -150,7 +149,7 @@ function ChangerCouverture({ ouvrage }: { ouvrage: Ouvrage }) {
     if (fichier) void lancer(() => action(() => envoyerFichier(`/ouvrages/${ouvrage.id}/couverture`, fichier), 'Couverture enregistrée.'))
   }
   return (
-    <div className={styles.sousImage}>
+    <div className={fonds.image}>
       <input ref={champ} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={choisir} />
       <button type="button" className={styles.discret} disabled={occupe} onClick={() => champ.current?.click()}>{ouvrage.couverture ? "Changer l'image" : 'Ajouter une image'}</button>
       {ouvrage.isbn13 && !ouvrage.couverture && (
@@ -168,7 +167,7 @@ function Exemplaires({ ouvrage, exemplaire, onFermer }: { ouvrage: Ouvrage; exem
   const action = useAction()
   const { occupe, lancer } = useOccupe()
   return (
-    <ResponsiveModal isOpen onClose={onFermer} title={exemplaire ? `Modifier ${exemplaire.code_inventaire}` : 'Ajouter des exemplaires'} size="md">
+    <ResponsiveModal isOpen onClose={onFermer} title={exemplaire ? `Modifier ${exemplaire.code_inventaire}` : 'Ajouter des exemplaires'} size="lg" className={fonds.fenetre}>
       <form
         className={styles.formulaire}
         onSubmit={e => {
@@ -184,10 +183,10 @@ function Exemplaires({ ouvrage, exemplaire, onFermer }: { ouvrage: Ouvrage; exem
           })
         }}
       >
-        <div className={styles.grille}>
-          {!exemplaire && <Champ libelle="Nombre">{id => <input id={id} type="number" required min={1} max={100} value={nombre} onChange={e => setNombre(e.target.value)} />}</Champ>}
+        <div className={`${styles.grille} ${fonds.exemplaire}`}>
+          {!exemplaire && <Champ libelle="Nombre" taille="court">{id => <input id={id} type="number" required min={1} max={100} value={nombre} onChange={e => setNombre(e.target.value)} />}</Champ>}
           {exemplaire && (
-            <Champ libelle="Situation" aide={exemplaire.statut === 'PERDU' ? 'Un livre perdu puis retrouvé se rend au comptoir.' : undefined}>
+            <Champ libelle="Situation" taille="moyen" aide={exemplaire.statut === 'PERDU' ? 'Un livre perdu puis retrouvé se rend au comptoir.' : undefined}>
               {id => (
                 <select id={id} value={statut} disabled={exemplaire.statut === 'PERDU'} onChange={e => setStatut(e.target.value)}>
                   <option value="EN_SERVICE">En service</option><option value="EN_REPARATION">En réparation</option><option value="PERDU">Perdu</option>
@@ -214,7 +213,7 @@ function Retrait({ exemplaire, onFermer }: { exemplaire: Exemplaire; onFermer: (
     <ResponsiveModal isOpen onClose={onFermer} title={`Retirer ${exemplaire.code_inventaire} du fonds`} size="sm">
       <form className={styles.formulaire} onSubmit={e => { e.preventDefault(); void lancer(async () => { if (await action(() => creer(`/exemplaires/${exemplaire.id}/retrait`, { motif }), 'Exemplaire retiré du fonds.')) onFermer() }) }}>
         <p>Le retrait est définitif. L'historique de l'exemplaire reste consultable.</p>
-        <Champ libelle="Motif">
+        <Champ libelle="Motif" taille="moyen">
           {id => <select id={id} required value={motif} onChange={e => setMotif(e.target.value)}><option value="">Choisir</option>{Object.entries(MOTIFS_RETRAIT).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
         </Champ>
         <div className={styles.boutons}>

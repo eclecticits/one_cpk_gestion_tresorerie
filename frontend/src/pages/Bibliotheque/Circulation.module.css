@@ -1,0 +1,99 @@
+/* Prêts, retours, visites, lecteurs : ce qui n'appartient qu'à ces écrans. */
+
+/* ── Poste de travail du comptoir : une seule surface, lue de haut en bas ── */
+/* Titre, onglets et surface partagent les mêmes bords, même sur un écran de 1920 px. */
+.comptoir { display: flex; flex-direction: column; gap: 18px; width: 100%; max-width: 1030px; }
+.comptoir > header { margin-bottom: 0; }
+.poste { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.zoneScan { padding: 16px 20px; }
+/* Un code tient en 40 caractères : le champ s'arrête là, boutons compris. */
+.zoneScan > form { max-width: 560px; }
+.option { margin-top: 12px; }
+.precisions { margin-top: 12px; }
+/* La zone annoncée reste toujours dans la page : seul son contenu porte la marge. */
+.retour { display: flex; flex-direction: column; gap: 8px; padding: 0 20px 16px; }
+.retour > ul { margin-top: 0; max-width: 560px; }
+.partie { padding: 16px 20px; border-top: 1px solid var(--color-border); }
+.tete { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--control-h); margin-bottom: 4px; }
+.tete h2, .titre { margin: 0; font-size: 1.0625rem; }
+
+.rangee { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 16px; padding: 12px 0; border-top: 1px solid var(--color-border); font-size: 14px; }
+.intitule { font-size: 13px; font-weight: 600; line-height: 21px; color: #475569; }
+.attente { font-size: 14px; color: var(--color-text-muted); }
+.personne { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.personne small { font-size: 13px; color: var(--color-text-muted); }
+.personne a { font-size: inherit; }
+/* La rangée porte déjà le filet et la marge : la liste ne les répète pas. */
+.rangee > ul { border-top: 0; margin: -10px 0 -12px; }
+.rangee > ul > li:last-child { border-bottom: 0; }
+.suite { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; padding-top: 16px; border-top: 1px solid var(--color-border); }
+.suite > * { max-width: min(100%, 620px); }
+.suite > details { width: 100%; max-width: 620px; }
+
+/* ── Visites : deux saisies côte à côte dans la même surface ── */
+.saisies { display: grid; grid-template-columns: minmax(0, 1fr) 340px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.saisies > section { padding: 16px 20px; min-width: 0; }
+.saisies > section + section { border-left: 1px solid var(--color-border); }
+.saisies h2 { margin-bottom: 12px; font-size: 1.0625rem; }
+/* Ici le scan est une saisie parmi d'autres : mêmes hauteurs que les champs voisins. */
+.saisies form label { margin-bottom: 5px; font-size: 13px; color: #475569; }
+.saisies form input { height: var(--control-h); font-size: 14px; border-width: 1px; }
+.saisies form button { height: var(--control-h); }
+.visite { display: flex; flex-direction: column; gap: 12px; }
+.visiteur { flex: 1 1 230px; min-width: 0; max-width: 340px; }
+.quand { flex: 0 1 180px; min-width: 0; }
+.visiteur .intitule { display: block; margin-bottom: 5px; line-height: 1.5; }
+
+/* ── Filtres ── */
+.periode { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: #475569; }
+
+/* ── Fiche d'un lecteur ── */
+.retourListe { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; }
+.identite { display: flex; flex-wrap: wrap; gap: 8px 40px; padding: 12px 20px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.identite dt { font-size: 13px; color: var(--color-text-muted); }
+.identite dd { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.section { display: flex; flex-direction: column; gap: 8px; }
+.reservations { max-width: 720px; padding: 0 20px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); }
+.reservations > ul { border-top: 0; }
+.reservations > ul > li:last-child { border-bottom: 0; }
+
+/* Une observation longue ne doit pas étirer la colonne. */
+.situation small { max-width: 44ch; overflow-wrap: anywhere; }
+
+@media (min-width: 721px) {
+  .rechercheBornee { flex: 0 1 380px; min-width: 220px; }
+  .periode { margin-right: 8px; }
+  /* Profil et numéro d'ordre tiennent sur une ligne : une rangée de moins par prêt. */
+  .emprunteur { width: 250px; }
+}
+
+@media (max-width: 1100px) {
+  .saisies { grid-template-columns: minmax(0, 1fr); }
+  .saisies > section + section { border-left: 0; border-top: 1px solid var(--color-border); }
+  .saisies > section > form { max-width: 560px; }
+}
+
+/* Au téléphone les champs passent à 16 px (sinon iOS agrandit la page) : la date a besoin de plus de place. */
+@media (max-width: 768px) {
+  .saisies form input { font-size: 16px; }
+  .quand { flex-basis: 240px; }
+}
+
+@media (max-width: 720px) {
+  /* Le menu d'une fiche se loge en haut à droite, au lieu de prendre une ligne à lui seul. */
+  .ligne { position: relative; }
+  .ligne > td:first-child { padding-right: 52px; }
+  .ligne > td.menu { position: absolute; top: 8px; right: 10px; padding: 0; }
+  .zoneScan, .partie, .saisies > section { padding: 12px 14px; }
+  .retour { padding: 0 14px 12px; }
+  .rangee { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .rangee > ul { margin-top: -6px; }
+  .suite > button { width: 100%; }
+  .visiteur { flex-basis: 100%; max-width: 420px; }
+  .periode { gap: 6px; }
+  .periode > input[type='date'] { flex: 1 1 0; width: auto; min-width: 0; padding: 0 6px; }
+  .tactile { min-height: var(--touch-target-min); }
+  .identite { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; padding: 12px 14px; }
+  .identite > .entier { grid-column: 1 / -1; }
+  .reservations { padding: 0 14px; }
+}

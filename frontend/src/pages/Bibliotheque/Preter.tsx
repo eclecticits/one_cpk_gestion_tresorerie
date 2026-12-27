@@ -7,6 +7,7 @@ import {
 import { ChampScan, Champ, LigneLecteur, Message, cleLecteur } from './composants'
 import { blocagesDe, codeErreur, jour, messageErreur, pluriel, relire, sonner, useAction, type Ton } from './outils'
 import styles from './Bibliotheque.module.css'
+import circulation from './Circulation.module.css'
 
 interface Livre { id: number; code: string; titre: string; cote: string }
 type Annonce = { ton: Ton; texte: string; bon?: string }
@@ -138,30 +139,30 @@ export default function Preter({ champ, initial }: { champ: RefObject<HTMLInputE
   const imprimer = (numero: string) => action(() => obtenirFichier(`/bons/${encodeURIComponent(numero)}`))
 
   return (
-    <div className={styles.colonnes}>
-      <div className={styles.pile}>
-        <section className={styles.bloc}>
-          <ChampScan
-            initial={initial} champ={champ} occupe={occupe} onCode={code => void traiter(code)} onVide={() => void valider()}
-            libelle={!lecteur ? 'Lecteur ou livre' : livres.length ? 'Livre suivant, ou Entrée pour valider' : 'Livre'}
-            aide="Scannez l'étiquette, ou tapez un numéro d'ordre, un nom ou un code d'inventaire."
-          />
-        </section>
-        <div aria-live="polite">
-          {annonce && (
-            <div className={styles.annonceZone}>
-              <Message ton={annonce.ton}>
-                <span>{annonce.texte}</span>
-                {annonce.bon && (
-                  <button type="button" className={styles.secondaire} onClick={() => void imprimer(annonce.bon!)}>
-                    <Printer size={16} aria-hidden="true" /> Bon {annonce.bon}
-                  </button>
-                )}
-              </Message>
-            </div>
-          )}
-        </div>
-        {candidats.length > 0 && (
+    <div className={circulation.poste}>
+      <div className={circulation.zoneScan}>
+        <ChampScan
+          initial={initial} champ={champ} occupe={occupe} onCode={code => void traiter(code)} onVide={() => void valider()}
+          libelle={!lecteur ? 'Lecteur ou livre' : livres.length ? 'Livre suivant, ou Entrée pour valider' : 'Livre'}
+          aide="Scannez l'étiquette, ou tapez un numéro d'ordre, un nom ou un code d'inventaire."
+        />
+      </div>
+      <div aria-live="polite">
+        {annonce && (
+          <div className={`${styles.annonceZone} ${circulation.retour}`}>
+            <Message ton={annonce.ton}>
+              <span>{annonce.texte}</span>
+              {annonce.bon && (
+                <button type="button" className={styles.secondaire} onClick={() => void imprimer(annonce.bon!)}>
+                  <Printer size={16} aria-hidden="true" /> Bon {annonce.bon}
+                </button>
+              )}
+            </Message>
+          </div>
+        )}
+      </div>
+      {candidats.length > 0 && (
+        <div className={circulation.retour}>
           <ul className={styles.resultats}>
             {candidats.map((c, i) => (
               <li key={c.id ?? c.expert_id}>
@@ -169,48 +170,54 @@ export default function Preter({ champ, initial }: { champ: RefObject<HTMLInputE
               </li>
             ))}
           </ul>
-        )}
-      </div>
+        </div>
+      )}
 
-      <section className={styles.bloc} aria-label="Prêt en préparation">
-        <div className={styles.blocTete}>
+      <section className={circulation.partie} aria-label="Prêt en préparation">
+        <div className={circulation.tete}>
           <h2>Prêt en préparation</h2>
           {(lecteur || livres.length > 0) && <button type="button" className={styles.discret} onClick={() => { vider(); setAnnonce(null); champ.current?.focus() }}>Tout effacer</button>}
         </div>
-        {lecteur ? (
-          <div className={styles.choisi}>
-            <div>
-              <LigneLecteur lecteur={evaluation?.lecteur ?? lecteur} />
-              <small>{pluriel(evaluation?.lecteur.prets_ouverts ?? lecteur.prets_ouverts, 'livre déjà sorti', 'livres déjà sortis')}{lecteur.id !== null && <>, <Link className={styles.lien} to={`/bibliotheque/lecteurs/${lecteur.id}`}>voir la fiche</Link></>}</small>
+        <div className={circulation.rangee}>
+          <span className={circulation.intitule}>Lecteur</span>
+          {lecteur ? (
+            <div className={circulation.personne}>
+              <div>
+                <LigneLecteur lecteur={evaluation?.lecteur ?? lecteur} />
+                <small>{pluriel(evaluation?.lecteur.prets_ouverts ?? lecteur.prets_ouverts, 'livre déjà sorti', 'livres déjà sortis')}{lecteur.id !== null && <>, <Link className={styles.lien} to={`/bibliotheque/lecteurs/${lecteur.id}`}>voir la fiche</Link></>}</small>
+              </div>
+              <button type="button" className={styles.discret} onClick={() => { setLecteur(null); champ.current?.focus() }}>Changer</button>
             </div>
-            <button type="button" className={styles.discret} onClick={() => { setLecteur(null); champ.current?.focus() }}>Changer</button>
-          </div>
-        ) : <p className={styles.aide}>Aucun lecteur choisi.</p>}
+          ) : <p className={circulation.attente}>Aucun lecteur choisi.</p>}
+        </div>
+        <div className={circulation.rangee}>
+          <span className={circulation.intitule}>Livres</span>
+          {livres.length === 0 ? <p className={circulation.attente}>Aucun livre scanné.</p> : (
+            <ul className={styles.livres}>
+              {livres.map(l => {
+                const siennes = evaluation?.situations.filter(s => s.exemplaire_id === l.id) ?? []
+                const echeance = evaluation?.livres.find(e => e.exemplaire_id === l.id)?.echeance
+                return (
+                  <li key={l.id}>
+                    <div>
+                      <strong>{l.titre}</strong>
+                      <small>{l.code}, {l.cote}{echeance && !siennes.some(x => x.effet !== 'AVERTISSEMENT') ? `, retour le ${jour(echeance)}` : ''}</small>
+                      {siennes.map(s => <p key={s.code} className={s.effet === 'AVERTISSEMENT' ? styles.avis : styles.refus}>{s.message}</p>)}
+                    </div>
+                    <button type="button" className={styles.icone} aria-label={`Retirer ${l.titre}`} onClick={() => { setLivres(liste => liste.filter(x => x.id !== l.id)); champ.current?.focus() }}><X size={16} /></button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
 
-        <ul className={styles.livres} style={{ marginTop: 14 }}>
-          {livres.map(l => {
-            const siennes = evaluation?.situations.filter(s => s.exemplaire_id === l.id) ?? []
-            const echeance = evaluation?.livres.find(e => e.exemplaire_id === l.id)?.echeance
-            return (
-              <li key={l.id}>
-                <div>
-                  <strong>{l.titre}</strong>
-                  <small>{l.code}, {l.cote}{echeance && !siennes.some(x => x.effet !== 'AVERTISSEMENT') ? `, retour le ${jour(echeance)}` : ''}</small>
-                  {siennes.map(s => <p key={s.code} className={s.effet === 'AVERTISSEMENT' ? styles.avis : styles.refus}>{s.message}</p>)}
-                </div>
-                <button type="button" className={styles.icone} aria-label={`Retirer ${l.titre}`} onClick={() => { setLivres(liste => liste.filter(x => x.id !== l.id)); champ.current?.focus() }}><X size={16} /></button>
-              </li>
-            )
-          })}
-        </ul>
-        {livres.length === 0 && <p className={styles.aide}>Aucun livre scanné.</p>}
-
-        <div className={styles.formulaire} style={{ marginTop: 14 }}>
+        <div className={circulation.suite}>
           {evaluation?.situations.filter(s => s.exemplaire_id === null).map(s => (
             <Message key={s.code} ton={s.effet === 'AVERTISSEMENT' ? 'alerte' : 'danger'}>{s.message}</Message>
           ))}
           {deroger && (
-            <Champ libelle="Motif de la dérogation" aide="Conservé avec le prêt. Entrée valide.">
+            <Champ libelle="Motif de la dérogation" large aide="Conservé avec le prêt. Entrée valide.">
               {id => (
                 <textarea
                   id={id} ref={champMotif} rows={2} maxLength={500} value={motif} onChange={e => setMotif(e.target.value)}

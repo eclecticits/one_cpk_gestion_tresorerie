@@ -4,6 +4,7 @@ import { lire, lirePublic, type OuvragePublic } from '../../../api/bibliotheque'
 import { useAuth } from '../../../contexts/AuthContext'
 import { usePermissions } from '../../../hooks/usePermissions'
 import { ApiError } from '../../../lib/apiClient'
+import EnTete from './EnTete'
 import Fiche from './Fiche'
 import styles from './Public.module.css'
 
@@ -22,16 +23,17 @@ export default function LivreScanne() {
     return () => { actif = false }
   }, [jeton, essai])
   return (
-    <main className={styles.page}>
-      <div className={styles.contenu}>
+    <div className={styles.page}>
+      <EnTete />
+      <main className={styles.contenu}>
         {livre ? <><Fiche livre={livre} /><Actions jeton={jeton} /></> : (
           <div className={styles.etat} role="status">
             {erreur || 'Chargement…'}
             {erreur && <button type="button" className={styles.secondaire} onClick={() => setEssai(n => n + 1)}>Réessayer</button>}
           </div>
         )}
-      </div>
-    </main>
+      </main>
+    </div>
   )
 }
 

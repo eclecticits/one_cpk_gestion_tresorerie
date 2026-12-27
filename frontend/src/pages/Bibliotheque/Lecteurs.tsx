@@ -9,6 +9,7 @@ import { EtatListe, LigneLecteur, PAR_PAGE, Pagination, Pastille, Recherche } fr
 import FormulaireLecteur from './FormulaireLecteur'
 import { PROFILS, jour, useBiblio } from './outils'
 import styles from './Bibliotheque.module.css'
+import circulation from './Circulation.module.css'
 
 export default function Lecteurs() {
   const { hasPermission } = usePermissions()
@@ -29,12 +30,12 @@ export default function Lecteurs() {
         actions={hasPermission('bibliotheque.lecteurs') && <button type="button" className={styles.principal} onClick={() => setAjout(true)}><UserPlus size={17} aria-hidden="true" /> Ajouter un lecteur</button>}
       />
       <div className={styles.outils}>
-        <Recherche valeur={saisie} onChange={v => { setSaisie(v); setOffset(0) }} libelle="Nom, numéro d'ordre, e-mail ou téléphone" />
+        <div className={circulation.rechercheBornee}><Recherche valeur={saisie} onChange={v => { setSaisie(v); setOffset(0) }} libelle="Nom, numéro d'ordre, e-mail ou téléphone" /></div>
         <select aria-label="Profil" value={profil} onChange={e => { setProfil(e.target.value); setOffset(0) }}>
           <option value="">Tous les profils</option>
           {Object.entries(PROFILS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        <label className={styles.case}><input type="checkbox" checked={suspendus} onChange={e => { setSuspendus(e.target.checked); setOffset(0) }} /> Suspendus</label>
+        <label className={`${styles.case} ${circulation.tactile}`}><input type="checkbox" checked={suspendus} onChange={e => { setSuspendus(e.target.checked); setOffset(0) }} /> Suspendus</label>
       </div>
       <EtatListe requete={requete} vide={page?.items.length === 0 ? (q || profil || suspendus ? 'Aucun lecteur ne correspond.' : 'Aucun lecteur pour le moment.') : undefined}>
         {page && (
@@ -46,7 +47,7 @@ export default function Lecteurs() {
                   {page.items.map(l => (
                     <tr key={l.id}>
                       <td><Link to={`/bibliotheque/lecteurs/${l.id}`}><LigneLecteur lecteur={l} /></Link></td>
-                      <td>{l.email}{l.telephone && <small>{l.telephone}</small>}</td>
+                      <td data-titre="Contact">{l.email}{l.telephone && <small>{l.telephone}</small>}</td>
                       <td data-titre="Livres sortis" className={styles.nombre}>{l.prets_ouverts}</td>
                       <td>
                         {l.suspendu ? <Pastille ton="danger" libelle={`Suspendu jusqu'au ${jour(l.suspendu_jusqu_au)}`} />

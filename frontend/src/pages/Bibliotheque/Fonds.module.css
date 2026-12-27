@@ -1,0 +1,124 @@
+/* Écrans du fonds : catalogue, fiche, réglages, imports, étiquettes.
+   Complète Bibliotheque.module.css. L'ordre des deux feuilles n'est pas garanti :
+   toute surcharge d'une classe partagée porte ici un sélecteur plus précis. */
+
+/* ── Barres de filtres ── */
+@media (min-width: 721px) {
+  .barre > div:first-child { flex: 0 1 420px; }
+}
+
+/* Le titre est la colonne qu'on lit : il passe avant le domaine. */
+@media (min-width: 721px) {
+  .livres th:first-child { width: 40%; }
+  .aCocher th, .aCocher td:nth-child(3) { white-space: nowrap; }
+}
+/* Les onglets défilent au téléphone au lieu de se chevaucher. */
+.defile { min-width: 0; }
+.defile button { flex: none; }
+
+/* ── Saisie d'un ouvrage : la fenêtre s'arrête au champ le plus long ── */
+/* 620 px de champ + 2 × 24 px de marge + la barre de défilement. */
+.fenetre.fenetre { max-width: 684px; }
+.fenetre form { max-width: 620px; }
+.saisie { display: flex; flex-direction: column; gap: 14px; max-width: 620px; }
+.edition, .classement, .numerique { display: grid; gap: 14px 16px; align-items: start; }
+.edition { grid-template-columns: minmax(0, 1fr) 150px 88px 88px; }
+.classement { grid-template-columns: minmax(0, 1fr) 170px 124px; }
+.numerique { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 112px; }
+.isbn { display: flex; gap: 8px; }
+.isbn input { flex: 0 1 220px; min-width: 0; font-variant-numeric: tabular-nums; }
+.isbn button { flex: none; }
+.exemplaire { max-width: 620px; }
+/* La case se cale sur la ligne des champs, pas sur celle des libellés. */
+.caseAlignee.caseAlignee { align-self: flex-end; min-height: var(--control-h); }
+
+/* ── Fiche d'un ouvrage ── */
+.notice { display: flex; gap: 20px; align-items: flex-start; }
+.notice > :first-child { width: 84px; height: 120px; border-radius: 4px; box-shadow: none; border: 1px solid var(--color-border); }
+.corps { flex: 1; min-width: 0; min-height: 120px; display: flex; flex-direction: column; gap: 12px; }
+/* auto-fill et non auto-fit : peu de renseignements ne s'étalent pas sur l'écran. */
+.corps dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 12px 20px; }
+.corps dt { font-size: 12.5px; color: var(--color-text-muted); }
+.corps dd { font-size: 14.5px; overflow-wrap: anywhere; }
+.corps > p { margin: 0; }
+.image { display: flex; flex-wrap: wrap; gap: 4px; margin: auto 0 0 -8px; }
+.image:empty { display: none; }
+.avecIcone { display: inline-flex; align-items: center; gap: 6px; min-height: var(--control-h); padding: 0 6px; }
+.attente { max-width: 720px; }
+
+/* ── Contenu + volet : chacun à sa largeur utile ── */
+.general, .listeEtAjout, .planche { display: grid; gap: 20px; align-items: start; }
+.general { grid-template-columns: minmax(0, 680px) minmax(0, 340px); }
+.listeEtAjout { grid-template-columns: minmax(0, 760px) 340px; }
+.planche { grid-template-columns: minmax(0, 1fr) 340px; }
+.planche > form { position: sticky; top: 0; }
+.listeEtAjout td > div { flex-wrap: nowrap; }
+.deux { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-items: start; }
+.deux input[type='number'] { max-width: 112px; }
+
+/* ── Réglages : libellé à gauche, valeur à droite, une ligne chacun ── */
+.lignes { max-width: 520px; border-top: 1px solid var(--color-border); }
+.lignes > div { display: grid; grid-template-columns: minmax(0, 1fr) 112px; column-gap: 16px; align-items: center; max-width: none; padding: 8px 0; border-bottom: 1px solid var(--color-border); }
+.lignes > div > label { margin: 0; }
+/* Sans aide sous lui, le libellé se centre sur son champ. */
+.lignes > div > label:nth-last-child(2) { grid-row: 1 / span 2; }
+.lignes > div > input { grid-column: 2; grid-row: 1 / span 2; }
+.lignes > div > p { grid-column: 1; margin: 2px 0 0; }
+.legende { margin-bottom: 6px; font-size: 13px; color: var(--color-text-muted); }
+/* Champ court dont l'aide, elle, a besoin de toute la ligne. */
+.code > div { max-width: none; }
+.code input { max-width: 112px; }
+.titre.titre { margin: 0; }
+.publique { display: flex; flex-direction: column; gap: 12px; }
+.publique > * { margin: 0; }
+.publique img { width: 160px; height: 160px; }
+
+.regles.regles { width: fit-content; max-width: 100%; }
+.regles table { width: auto; }
+.regles th { white-space: nowrap; }
+.regles th, .regles td { padding: 8px 10px; }
+.regles select { width: 176px; }
+.regles input { width: 76px; }
+
+@media (max-width: 1180px) {
+  .regles th { white-space: normal; }
+}
+
+@media (max-width: 1024px) {
+  .general, .listeEtAjout, .planche { grid-template-columns: minmax(0, 1fr); }
+  .general > *, .listeEtAjout > form, .planche > form { max-width: 680px; width: 100%; }
+  .planche > form { position: static; }
+}
+
+@media (max-width: 720px) {
+  .barre.barre > select { flex: 1 1 calc(50% - 4px); width: auto; min-width: 0; }
+  .barre > label, .jours label { min-height: var(--touch-target-min, 44px); }
+
+  .jours.jours { gap: 0 16px; }
+
+  .edition { grid-template-columns: minmax(0, 1fr) 80px 80px; }
+  .edition > :first-child, .classement > :first-child { grid-column: 1 / -1; }
+  .classement, .numerique { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .isbn input { flex: 1 1 auto; }
+  .exemplaire input[type='date'] { padding: 0 6px; }
+  /* Deux champs par ligne ; le prix garde la sienne pour loger sa devise. */
+  .exemplaire.exemplaire > div { flex: 1 1 calc(50% - 8px); max-width: calc(50% - 8px); }
+  .exemplaire.exemplaire > div:last-of-type { flex: 0 1 200px; max-width: 200px; }
+
+  .notice { gap: 14px; }
+  .notice > :first-child { width: 72px; height: 103px; }
+  .corps { min-height: 0; }
+  .corps dl { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .corps dl > div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; align-items: baseline; }
+
+  /* Une règle par fiche : libellé à gauche, champ à droite. */
+  .regles.regles { width: 100%; }
+  .regles table { width: 100%; }
+  .regles tbody td { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
+  .regles tbody td:last-child { justify-content: flex-end; }
+  .regles select { width: 190px; }
+
+  /* La case à cocher à gauche du livre, pas au-dessus. */
+  .aCocher tbody tr { position: relative; padding-left: 50px; }
+  .aCocher tbody td:first-child { position: absolute; left: 14px; top: 12px; }
+}

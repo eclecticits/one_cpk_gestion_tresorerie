@@ -7,12 +7,13 @@ import { obtenirFichier, type ExemplaireEtiquette, type Page, type Reglages } fr
 import { Champ, EtatListe, Message, Pagination, Recherche, useOccupe } from './composants'
 import { jour, pluriel, useAction, useBiblio } from './outils'
 import styles from './Bibliotheque.module.css'
+import fonds from './Fonds.module.css'
 
 const PAR_PAGE = 100
 const PLANCHE = { colonnes: '3', lignes: '8', marge_haut: '10', marge_gauche: '8', ecart_horizontal: '2', ecart_vertical: '0', premiere_case: '1' }
 const CHAMPS: [keyof typeof PLANCHE, string, number, number][] = [
-  ['colonnes', 'Colonnes', 1, 6], ['lignes', 'Lignes', 1, 20], ['premiere_case', 'Première case libre', 1, 120], ['marge_haut', 'Marge haute (mm)', 0, 50],
-  ['marge_gauche', 'Marge gauche (mm)', 0, 50], ['ecart_horizontal', 'Écart horizontal (mm)', 0, 20], ['ecart_vertical', 'Écart vertical (mm)', 0, 20],
+  ['colonnes', 'Colonnes', 1, 6], ['lignes', 'Lignes', 1, 20], ['marge_haut', 'Marge haute (mm)', 0, 50],
+  ['marge_gauche', 'Marge gauche (mm)', 0, 50], ['ecart_horizontal', 'Écart horizontal (mm)', 0, 20], ['ecart_vertical', 'Écart vertical (mm)', 0, 20], ['premiere_case', 'Première case libre', 1, 120],
 ]
 const CLE = 'onec_biblio_planche'
 
@@ -52,16 +53,16 @@ export default function Etiquettes() {
     <>
       <PageHeader title="Étiquettes" subtitle="Imprimez à 100 %, sans « ajuster à la page » : le QR code doit garder ses 2 cm." />
       {reglages.data && !reglages.data.url_publique && <Message ton="alerte">L'adresse publique n'est pas réglée. Un responsable doit la saisir dans les réglages avant toute impression : elle est inscrite dans chaque QR code.</Message>}
-      <div className={styles.colonnes}>
+      <div className={fonds.planche}>
         <div className={styles.pile}>
-          <div className={styles.outils}><Recherche valeur={saisie} onChange={v => { setSaisie(v); setOffset(0) }} libelle="Titre, auteur ou code d'inventaire" /></div>
+          <div className={`${styles.outils} ${fonds.barre}`}><Recherche valeur={saisie} onChange={v => { setSaisie(v); setOffset(0) }} libelle="Titre, auteur ou code d'inventaire" /></div>
           <EtatListe requete={requete} vide={page?.items.length === 0 ? 'Aucun exemplaire à étiqueter.' : undefined}>
             {page && (
               <>
                 <label className={styles.case}>
                   <input type="checkbox" checked={page.items.every(e => choisis.has(e.id))} onChange={e => cocher(page.items, e.target.checked)} /> Cocher les {page.items.length} de la page
                 </label>
-                <div className={styles.cadre}>
+                <div className={`${styles.cadre} ${fonds.aCocher}`}>
                   <table>
                     <thead><tr><th aria-label="Choix" /><th>Exemplaire</th><th>Cote</th><th>Enregistré le</th></tr></thead>
                     <tbody>
@@ -82,8 +83,8 @@ export default function Etiquettes() {
           </EtatListe>
         </div>
         <form className={`${styles.bloc} ${styles.formulaire}`} onSubmit={e => { e.preventDefault(); void imprimer() }}>
-          <h2 className={styles.titreBloc} style={{ margin: 0 }}>Planche A4</h2>
-          <div className={styles.grille}>
+          <h2 className={`${styles.titreBloc} ${fonds.titre}`}>Planche A4</h2>
+          <div className={fonds.deux}>
             {CHAMPS.map(([cle, libelle, min, max]) => (
               <Champ key={cle} libelle={libelle}>{id => <input id={id} type="number" required min={min} max={max} step={max > 20 && cle !== 'premiere_case' ? 0.5 : 1} value={planche[cle]} onChange={e => setPlanche(p => ({ ...p, [cle]: e.target.value }))} />}</Champ>
             ))}

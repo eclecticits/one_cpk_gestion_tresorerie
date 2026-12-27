@@ -2,6 +2,7 @@ import type { Emplacement, Exemplaire } from '../../api/bibliotheque'
 import { Champ } from './composants'
 import { ETATS, ORIGINES } from './outils'
 import styles from './Bibliotheque.module.css'
+import fonds from './Fonds.module.css'
 
 export interface ValeursExemplaire {
   cote: string; emplacement_id: string; etat: string; pret_autorise: boolean; origine: string; date_acquisition: string
@@ -37,10 +38,10 @@ export function ChampsExemplaire({ valeurs, onChange, emplacements, coteAide }: 
           </select>
         )}
       </Champ>
-      <Champ libelle="État">{id => <select id={id} value={valeurs.etat} onChange={e => poser({ etat: e.target.value })}>{Object.entries(ETATS).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</Champ>
-      <Champ libelle="Origine">{id => <select id={id} value={valeurs.origine} onChange={e => poser({ origine: e.target.value })}>{Object.entries(ORIGINES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</Champ>
-      <Champ libelle="Date d'acquisition">{id => <input id={id} type="date" value={valeurs.date_acquisition} onChange={e => poser({ date_acquisition: e.target.value })} />}</Champ>
-      <Champ libelle="Prix">
+      <Champ libelle="État" taille="moyen">{id => <select id={id} value={valeurs.etat} onChange={e => poser({ etat: e.target.value })}>{Object.entries(ETATS).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</Champ>
+      <Champ libelle="Origine" taille="moyen">{id => <select id={id} value={valeurs.origine} onChange={e => poser({ origine: e.target.value })}>{Object.entries(ORIGINES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</Champ>
+      <Champ libelle="Date d'acquisition" taille="moyen">{id => <input id={id} type="date" value={valeurs.date_acquisition} onChange={e => poser({ date_acquisition: e.target.value })} />}</Champ>
+      <Champ libelle="Prix" taille="moyen">
         {id => (
           <div className={styles.prix}>
             <input id={id} type="number" min={0} step="0.01" value={valeurs.prix} onChange={e => poser({ prix: e.target.value })} />
@@ -50,7 +51,7 @@ export function ChampsExemplaire({ valeurs, onChange, emplacements, coteAide }: 
           </div>
         )}
       </Champ>
-      <label className={styles.case}><input type="checkbox" checked={valeurs.pret_autorise} onChange={e => poser({ pret_autorise: e.target.checked })} /> Peut sortir de la salle</label>
+      <label className={`${styles.case} ${fonds.caseAlignee}`}><input type="checkbox" checked={valeurs.pret_autorise} onChange={e => poser({ pret_autorise: e.target.checked })} /> Peut sortir de la salle</label>
     </>
   )
 }

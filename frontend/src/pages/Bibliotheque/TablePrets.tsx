@@ -10,6 +10,7 @@ import { LigneLecteur, Pastille } from './composants'
 import ReglementPerte from './ReglementPerte'
 import { STATUTS_PRET, blocagesDe, jour, messageErreur, pluriel, relire, useAction } from './outils'
 import styles from './Bibliotheque.module.css'
+import circulation from './Circulation.module.css'
 
 /** Registre : utilisé par la page des prêts, la fiche d'un lecteur et celle d'un livre. */
 export default function TablePrets({ prets, sans }: { prets: Pret[]; sans?: 'lecteur' | 'livre' }) {
@@ -84,10 +85,10 @@ export default function TablePrets({ prets, sans }: { prets: Pret[]; sans?: 'lec
         </thead>
         <tbody>
           {prets.map(p => (
-            <tr key={p.id}>
+            <tr key={p.id} className={circulation.ligne}>
               {sans !== 'livre' && <td><Link className={styles.lien} to={`/bibliotheque/catalogue/${p.ouvrage_id}`}>{p.titre}</Link><small>{p.code_inventaire}, bon {p.numero_bon}</small></td>}
               {sans !== 'lecteur' && (
-                <td>
+                <td className={circulation.emprunteur}>
                   {p.lecteur.id !== null && !p.lecteur.anonyme ? <Link to={`/bibliotheque/lecteurs/${p.lecteur.id}`}><LigneLecteur lecteur={p.lecteur} /></Link> : <LigneLecteur lecteur={p.lecteur} />}
                   {sans === 'livre' && <small>{p.code_inventaire}</small>}
                 </td>
@@ -97,14 +98,14 @@ export default function TablePrets({ prets, sans }: { prets: Pret[]; sans?: 'lec
                 {p.rendu_le ? jour(p.rendu_le) : jour(p.echeance)}
                 {p.rendu_le === null && p.nb_prolongations > 0 && <small>prolongé {p.nb_prolongations} fois</small>}
               </td>
-              <td>
+              <td className={circulation.situation}>
                 {p.en_retard ? <Pastille ton="danger" libelle={`Retard de ${pluriel(p.jours_de_retard, 'jour')}`} /> : <Pastille libelle={STATUTS_PRET[p.statut][0]} ton={STATUTS_PRET[p.statut][1]} />}
                 {p.statut === 'PERDU' && <small>{p.dossier_perte?.clos_le ? 'Dossier réglé' : 'Dossier à régler'}</small>}
                 {p.statut === 'RENDU' && p.jours_de_retard > 0 && <small>avec {pluriel(p.jours_de_retard, 'jour')} de retard</small>}
                 {p.derogation_motif && <small>Dérogation : {p.derogation_motif}</small>}
                 {p.observations && <small>{p.observations}</small>}
               </td>
-              {peutPreter && <td><div className={styles.actions}><RowActionsMenu items={actions(p)} libelle={`Actions pour ${p.titre}`} /></div></td>}
+              {peutPreter && <td className={circulation.menu}><div className={styles.actions}><RowActionsMenu items={actions(p)} libelle={`Actions pour ${p.titre}`} /></div></td>}
             </tr>
           ))}
         </tbody>

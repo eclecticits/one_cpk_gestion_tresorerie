@@ -23,23 +23,27 @@ export default function ReglementPerte({ pret, onFermer }: { pret: Pret; onFerme
   return (
     <ResponsiveModal isOpen onClose={onFermer} title="Régler le dossier de perte" size="sm">
       <form className={styles.formulaire} onSubmit={envoyer}>
-        <p>« {pret.titre} », perdu par {pret.lecteur.nom}.</p>
-        <Champ libelle="Règlement">
-          {id => (
-            <select id={id} value={mode} onChange={e => setMode(e.target.value)}>
-              <option value="REMBOURSEMENT">Remboursé à la caisse</option>
-              <option value="REMPLACEMENT">Livre remplacé</option>
-            </select>
-          )}
-        </Champ>
+        <p>{`«\u00a0${pret.titre}\u00a0»`}, perdu par {pret.lecteur.nom}.</p>
+        <div className={styles.grille}>
+          <Champ libelle="Règlement">
+            {id => (
+              <select id={id} value={mode} onChange={e => setMode(e.target.value)}>
+                <option value="REMBOURSEMENT">Remboursé à la caisse</option>
+                <option value="REMPLACEMENT">Livre remplacé</option>
+              </select>
+            )}
+          </Champ>
+        </div>
         {mode === 'REMBOURSEMENT' ? (
-          <div className={styles.grille}>
-            <Champ libelle="Montant">{id => <input id={id} type="number" min={0} step="0.01" required value={montant} onChange={e => setMontant(e.target.value)} />}</Champ>
-            <Champ libelle="Devise">{id => <select id={id} value={devise} onChange={e => setDevise(e.target.value)}><option>USD</option><option>CDF</option></select>}</Champ>
-            <Champ libelle="Référence du reçu" large aide="Le paiement s'enregistre à la caisse ; reportez ici le numéro de son reçu.">
+          <>
+            <div className={styles.grille}>
+              <Champ libelle="Montant" taille="moyen">{id => <input id={id} type="number" min={0} step="0.01" required value={montant} onChange={e => setMontant(e.target.value)} />}</Champ>
+              <Champ libelle="Devise" taille="court">{id => <select id={id} value={devise} onChange={e => setDevise(e.target.value)}><option>USD</option><option>CDF</option></select>}</Champ>
+            </div>
+            <Champ libelle="Référence du reçu" aide="Le paiement s'enregistre à la caisse ; reportez ici le numéro de son reçu.">
               {id => <input id={id} required maxLength={100} value={recu} onChange={e => setRecu(e.target.value)} />}
             </Champ>
-          </div>
+          </>
         ) : <p className={styles.aide}>Enregistrez le nouveau livre comme un exemplaire de cet ouvrage.</p>}
         <div className={styles.boutons}>
           <button type="submit" className={styles.principal} disabled={occupe}>Clore le dossier</button>

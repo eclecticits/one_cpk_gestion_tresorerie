@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Printer } from 'lucide-react'
+import { ArrowLeft, Printer } from 'lucide-react'
 import PageHeader from '../../components/PageHeader'
 import { useConfirm } from '../../contexts/ConfirmContext'
 import {
@@ -9,6 +9,7 @@ import {
 import { Champ, ChampScan, EtatListe, Message, PAR_PAGE, Pagination, Pastille, useOccupe } from './composants'
 import { DECISIONS, RESULTATS, jourHeure, messageErreur, relire, sonner, useAction, useBiblio, type Ton } from './outils'
 import styles from './Bibliotheque.module.css'
+import suivi from './Suivi.module.css'
 
 const ORDRE = Object.keys(RESULTATS) as Resultat[]
 
@@ -58,22 +59,22 @@ export default function Recolement() {
     <EtatListe requete={requete}>
       {c && (
         <>
+          <p><Link className={`${styles.lien} ${suivi.retour}`} to="/bibliotheque/recolement"><ArrowLeft size={16} aria-hidden="true" /> Toutes les campagnes</Link></p>
           <PageHeader
             title={c.libelle} subtitle={ouverte ? `Ouverte le ${jourHeure(c.ouvert_le)}` : `Close le ${jourHeure(c.clos_le)}`}
             actions={ouverte
               ? <button type="button" className={styles.secondaire} onClick={() => void clore()}>Clore la campagne</button>
               : <button type="button" className={styles.principal} onClick={() => void action(() => obtenirFichier(`${base}/pv`))}><Printer size={17} aria-hidden="true" /> Procès-verbal</button>}
           />
-          <p><Link className={styles.lien} to="/bibliotheque/recolement">Toutes les campagnes</Link></p>
           {ouverte && <Scans base={base} />}
-          <div className={styles.filtres} role="group" aria-label="Résultat">
+          <div className={suivi.resultats} role="group" aria-label="Résultat">
             <button type="button" aria-pressed={filtre === ''} onClick={() => { setFiltre(''); setOffset(0) }}>Tout</button>
             {ORDRE.map(r => (
               <button key={r} type="button" aria-pressed={filtre === r} onClick={() => { setFiltre(r); setOffset(0) }}>{RESULTATS[r][0]} <strong>{c.compte[r] ?? 0}</strong></button>
             ))}
           </div>
           {ouverte && choisies.length > 0 && (
-            <div className={styles.outils}>
+            <div className={`${styles.outils} ${suivi.selection}`}>
               <span>{choisies.length} ligne(s) cochée(s)</span>
               {possibles.length ? (
                 <>
@@ -87,18 +88,18 @@ export default function Recolement() {
             </div>
           )}
           <EtatListe requete={lignes} vide={vues.length === 0 ? 'Aucune ligne ici.' : undefined}>
-            <div className={styles.cadre}>
+            <div className={`${styles.cadre} ${suivi.dense}`}>
               <table>
                 <thead>
                   <tr>
-                    {ouverte && <th><input type="checkbox" aria-label="Tout cocher sur la page" checked={vues.length > 0 && choisies.length === vues.length} onChange={e => cocher(vues.map(l => l.id), e.target.checked)} /></th>}
+                    {ouverte && <th className={suivi.caseACocher}><input type="checkbox" aria-label="Tout cocher sur la page" checked={vues.length > 0 && choisies.length === vues.length} onChange={e => cocher(vues.map(l => l.id), e.target.checked)} /></th>}
                     <th>Livre</th><th>Attendu</th><th>Trouvé</th><th>Résultat</th><th>Décision</th>
                   </tr>
                 </thead>
                 <tbody>
                   {vues.map(l => (
                     <tr key={l.id}>
-                      {ouverte && <td>{l.decisions_possibles.length > 0 && <input type="checkbox" aria-label={`Cocher ${l.titre ?? l.code}`} checked={coches.has(l.id)} onChange={e => cocher([l.id], e.target.checked)} />}</td>}
+                      {ouverte && <td className={suivi.caseACocher}>{l.decisions_possibles.length > 0 && <label className={suivi.coche}><input type="checkbox" aria-label={`Cocher ${l.titre ?? l.code}`} checked={coches.has(l.id)} onChange={e => cocher([l.id], e.target.checked)} /></label>}</td>}
                       <td>{l.titre ?? 'Livre non reconnu'}<small>{l.code}</small></td>
                       <td data-titre="Attendu">{l.attendu ? (l.emplacement_attendu ?? 'Sans emplacement') : ''}</td>
                       <td data-titre="Trouvé">{l.scanne_le ? (l.emplacement_scanne ?? 'Vu') : ''}</td>
@@ -142,8 +143,8 @@ function Scans({ base }: { base: string }) {
   }
 
   return (
-    <section className={styles.bloc}>
-      <div className={styles.formulaire}>
+    <section className={`${styles.bloc} ${suivi.scans}`}>
+      <div className={suivi.poste}>
         <Champ libelle="Étagère où vous scannez" aide="Choisissez-la d'abord : un livre qui n'y a pas sa place sera signalé.">
           {id => <select id={id} value={emplacement} onChange={e => { setEmplacement(e.target.value); champ.current?.focus() }}><option value="">Sans contrôle de l'emplacement</option>{emplacements.data?.map(e => <option key={e.id} value={e.id}>{e.libelle}</option>)}</select>}
         </Champ>

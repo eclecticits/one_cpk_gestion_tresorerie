@@ -5,6 +5,7 @@ import { creer, modifier, type Lecteur, type Page, type Visite } from '../../api
 import { Champ, ChampScan, ChoixLecteur, EtatListe, LigneLecteur, PAR_PAGE, Pagination, Pastille, cleLecteur, useOccupe } from './composants'
 import { MOTIFS_VISITE, aujourdhui, jourHeure, sonner, useAction, useBiblio } from './outils'
 import styles from './Bibliotheque.module.css'
+import circulation from './Circulation.module.css'
 
 export default function Visites() {
   const [du, setDu] = useState(aujourdhui())
@@ -20,9 +21,9 @@ export default function Visites() {
   return (
     <>
       <PageHeader title="Visites" />
-      <div className={styles.colonnes}>
+      <div className={circulation.saisies}>
         <Saisie />
-        <section className={styles.bloc}>
+        <section>
           <h2>Consultation sur place</h2>
           <ChampScan
             libelle="Livre lu dans la salle" aide="Scannez les livres laissés sur les tables avant de les ranger."
@@ -31,9 +32,13 @@ export default function Visites() {
         </section>
       </div>
       <div className={styles.outils}>
-        <input type="date" aria-label="Du" required value={du} max={au} onChange={e => { if (e.target.value) { setDu(e.target.value); setOffset(0) } }} />
-        <input type="date" aria-label="Au" required value={au} min={du} onChange={e => { if (e.target.value) { setAu(e.target.value); setOffset(0) } }} />
-        <label className={styles.case}><input type="checkbox" checked={aVerifier} onChange={e => { setAVerifier(e.target.checked); setOffset(0) }} /> À vérifier</label>
+        <div className={circulation.periode}>
+          <span aria-hidden="true">Du</span>
+          <input type="date" aria-label="Du" required value={du} max={au} onChange={e => { if (e.target.value) { setDu(e.target.value); setOffset(0) } }} />
+          <span aria-hidden="true">au</span>
+          <input type="date" aria-label="Au" required value={au} min={du} onChange={e => { if (e.target.value) { setAu(e.target.value); setOffset(0) } }} />
+        </div>
+        <label className={`${styles.case} ${circulation.tactile}`}><input type="checkbox" checked={aVerifier} onChange={e => { setAVerifier(e.target.checked); setOffset(0) }} /> À vérifier</label>
       </div>
       <EtatListe requete={requete} vide={page?.items.length === 0 ? 'Aucune visite sur cette période.' : undefined}>
         {page && (
@@ -46,8 +51,8 @@ export default function Visites() {
                     <tr key={v.id}>
                       <td className={styles.code}>{jourHeure(v.visite_le)}</td>
                       <td>{v.lecteur ? <LigneLecteur lecteur={v.lecteur} /> : (v.identifiant_saisi ?? 'Anonyme')}</td>
-                      <td>{MOTIFS_VISITE[v.motif]}</td>
-                      <td>{v.source === 'QR' ? 'QR code de la salle' : 'Saisie au bureau'}</td>
+                      <td data-titre="Motif">{MOTIFS_VISITE[v.motif]}</td>
+                      <td data-titre="Origine">{v.source === 'QR' ? 'QR code de la salle' : 'Saisie au bureau'}</td>
                       <td>
                         {v.a_verifier && (
                           <div className={styles.actions}>
@@ -87,13 +92,18 @@ function Saisie() {
     }
   })
   return (
-    <section className={styles.bloc}>
+    <section>
       <h2>Noter une visite</h2>
-      <div className={styles.formulaire}>
-        <ChoixLecteur valeur={lecteur} onChange={setLecteur} libelle="Visiteur" />
+      <div className={circulation.visite}>
         <div className={styles.grille}>
-          <Champ libelle="Motif">{id => <select id={id} value={motif} onChange={e => setMotif(e.target.value)}>{Object.entries(MOTIFS_VISITE).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</Champ>
-          <Champ libelle="Date et heure" aide="Vide : maintenant. À remplir après une coupure.">{id => <input id={id} type="datetime-local" max={`${aujourdhui()}T23:59`} value={quand} onChange={e => setQuand(e.target.value)} />}</Champ>
+          <div className={circulation.visiteur}>
+            {lecteur && <span className={circulation.intitule}>Visiteur</span>}
+            <ChoixLecteur valeur={lecteur} onChange={setLecteur} libelle="Visiteur" />
+          </div>
+          <Champ libelle="Motif" taille="moyen">{id => <select id={id} value={motif} onChange={e => setMotif(e.target.value)}>{Object.entries(MOTIFS_VISITE).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}</Champ>
+          <div className={circulation.quand}>
+            <Champ libelle="Date et heure" aide="Vide : maintenant. À remplir après une coupure.">{id => <input id={id} type="datetime-local" max={`${aujourdhui()}T23:59`} value={quand} onChange={e => setQuand(e.target.value)} />}</Champ>
+          </div>
         </div>
         <div className={styles.boutons}><button type="button" className={styles.principal} disabled={!lecteur || occupe} onClick={() => void enregistrer()}>Enregistrer la visite</button></div>
       </div>

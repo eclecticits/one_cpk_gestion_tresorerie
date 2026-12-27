@@ -9,6 +9,7 @@ import { Couverture, EtatListe, PAR_PAGE, Pagination, Pastille, Recherche } from
 import FormulaireOuvrage from './FormulaireOuvrage'
 import { DISPONIBILITES, TYPES, auteurs, useBiblio } from './outils'
 import styles from './Bibliotheque.module.css'
+import fonds from './Fonds.module.css'
 
 export default function Catalogue() {
   const { hasPermission } = usePermissions()
@@ -35,7 +36,7 @@ export default function Catalogue() {
         title="Catalogue"
         actions={peutCataloguer && <button type="button" className={styles.principal} onClick={() => setAjout(true)}><BookPlus size={17} aria-hidden="true" /> Ajouter un livre</button>}
       />
-      <div className={styles.outils}>
+      <div className={`${styles.outils} ${fonds.barre}`}>
         <Recherche valeur={saisie} onChange={v => { setSaisie(v); setOffset(0) }} libelle="Titre, auteur, éditeur, mot-clé, ISBN ou cote" />
         <select aria-label="Domaine" value={domaine} onChange={e => { setDomaine(e.target.value); setOffset(0) }}>
           <option value="">Tous les domaines</option>
@@ -53,7 +54,7 @@ export default function Catalogue() {
       >
         {page && (
           <>
-            <div className={styles.cadre}>
+            <div className={`${styles.cadre} ${fonds.livres}`}>
               <table>
                 <thead><tr><th>Livre</th><th>Domaine</th><th>Cote et emplacement</th><th className={styles.nombre}>Exemplaires</th><th>Situation</th></tr></thead>
                 <tbody>

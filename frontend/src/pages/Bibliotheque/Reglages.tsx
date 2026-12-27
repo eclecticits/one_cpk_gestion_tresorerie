@@ -8,6 +8,7 @@ import {
 import { Champ, EtatListe, Onglets, useOccupe } from './composants'
 import { PROFILS, TYPES, jour, useAction, useBiblio } from './outils'
 import styles from './Bibliotheque.module.css'
+import fonds from './Fonds.module.css'
 
 type Vue = 'general' | 'regles' | 'domaines' | 'emplacements' | 'fermetures'
 const JOURS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche']
@@ -19,10 +20,12 @@ export default function Reglages() {
   return (
     <>
       <PageHeader title="Réglages de la bibliothèque" />
-      <Onglets
-        libelle="Réglage" valeur={vue} onChange={setVue}
-        choix={[['general', 'Général'], ['regles', 'Règles de prêt'], ['domaines', 'Domaines'], ['emplacements', 'Emplacements'], ['fermetures', 'Fermetures']]}
-      />
+      <div className={fonds.defile}>
+        <Onglets
+          libelle="Réglage" valeur={vue} onChange={setVue}
+          choix={[['general', 'Général'], ['regles', 'Règles de prêt'], ['domaines', 'Domaines'], ['emplacements', 'Emplacements'], ['fermetures', 'Fermetures']]}
+        />
+      </div>
       {vue === 'general' && <EtatListe requete={reglages}>{reglages.data && <General valeurs={reglages.data} />}</EtatListe>}
       {vue === 'regles' && <EtatListe requete={regles}>{regles.data && <Regles initiales={regles.data} />}</EtatListe>}
       {vue === 'domaines' && <Domaines />}
@@ -51,20 +54,20 @@ function General({ valeurs }: { valeurs: Valeurs }) {
     }), 'Réglages enregistrés.'))
   }
   return (
-    <div className={styles.colonnes}>
+    <div className={fonds.general}>
       <form className={`${styles.bloc} ${styles.formulaire}`} onSubmit={envoyer}>
         <Champ libelle="Adresse publique" aide="Inscrite dans chaque QR code. Fixez-la avant d'imprimer : la changer ensuite oblige à refaire les étiquettes.">
           {id => <input id={id} type="url" maxLength={255} placeholder="https://" value={v.url_publique} onChange={e => poser({ url_publique: e.target.value })} />}
         </Champ>
         <div role="group" aria-label="Jours d'ouverture">
-          <p className={styles.aide} style={{ margin: '0 0 6px' }}>Jours d'ouverture. Une échéance tombant un jour fermé est repoussée.</p>
-          <div className={styles.jours}>
+          <p className={fonds.legende}>Jours d'ouverture. Une échéance tombant un jour fermé est repoussée.</p>
+          <div className={`${styles.jours} ${fonds.jours}`}>
             {JOURS.map((nom, i) => (
               <label key={nom} className={styles.case}><input type="checkbox" checked={v.jours.includes(i + 1)} onChange={e => poser({ jours: e.target.checked ? [...v.jours, i + 1].sort() : v.jours.filter(j => j !== i + 1) })} /> {nom}</label>
             ))}
           </div>
         </div>
-        <div className={styles.grille}>
+        <div className={fonds.lignes}>
           <Champ libelle="Livre mis de côté pendant (jours ouverts)">{id => <input id={id} type="number" required min={1} max={30} value={v.delai} onChange={e => poser({ delai: e.target.value })} />}</Champ>
           <Champ libelle="Conservation des noms (mois)" aide="Après le retour ou la visite.">{id => <input id={id} type="number" required min={1} max={120} value={v.conservation} onChange={e => poser({ conservation: e.target.value })} />}</Champ>
           <Champ libelle="Rappels avant l'échéance (jours)">{id => <input id={id} inputMode="numeric" value={v.avant} onChange={e => poser({ avant: e.target.value })} />}</Champ>
@@ -86,15 +89,19 @@ function PagesPubliques({ valeurs }: { valeurs: Valeurs }) {
   const [image, setImage] = useState('')
   useEffect(() => { void QRCode.toDataURL(visite, { margin: 4, width: 760, errorCorrectionLevel: 'M' }).then(setImage) }, [visite])
   return (
-    <section className={styles.bloc}>
+    <section className={`${styles.bloc} ${fonds.publique}`}>
       <h2>Pages publiques</h2>
-      <p><a className={styles.lien} href={catalogue} target="_blank" rel="noopener noreferrer">Catalogue public</a></p>
-      <p className={styles.adresse}>{catalogue}</p>
-      <p style={{ marginTop: 14 }}><a className={styles.lien} href={visite} target="_blank" rel="noopener noreferrer">Page de visite</a></p>
-      <p className={styles.adresse}>{visite}</p>
+      <div>
+        <p><a className={styles.lien} href={catalogue} target="_blank" rel="noopener noreferrer">Catalogue public</a></p>
+        <p className={styles.adresse}>{catalogue}</p>
+      </div>
+      <div>
+        <p><a className={styles.lien} href={visite} target="_blank" rel="noopener noreferrer">Page de visite</a></p>
+        <p className={styles.adresse}>{visite}</p>
+      </div>
       {!valeurs.visites_publiques ? <p className={styles.aide}>Fermée : la case ci-contre n'est pas cochée.</p> : image && (
         <>
-          <img className={styles.qr} src={image} alt="QR code de la page de visite" style={{ marginTop: 10 }} />
+          <img className={styles.qr} src={image} alt="QR code de la page de visite" />
           <p><a className={styles.lien} href={image} download="qr_visite_bibliotheque.png">Télécharger le QR code à afficher dans la salle</a></p>
         </>
       )}
@@ -113,14 +120,14 @@ function Regles({ initiales }: { initiales: Regle[] }) {
   return (
     <form className={styles.pile} onSubmit={e => { e.preventDefault(); void lancer(() => action(() => remplacer('/regles', { regles }), 'Règles enregistrées.')) }}>
       <p className={styles.aide}>La règle la plus précise l'emporte. Une règle vaut pour les prêts à venir : les échéances en cours ne bougent pas.</p>
-      <div className={styles.cadre}>
+      <div className={`${styles.cadre} ${fonds.regles}`}>
         <table>
           <thead><tr><th>Lecteurs</th><th>Livres</th>{colonnes.map(c => <th key={c[0]}>{c[1]}</th>)}<th aria-label="Actions" /></tr></thead>
           <tbody>
             {regles.map((r, i) => (
               <tr key={i}>
-                <td><select aria-label="Lecteurs" value={r.profil ?? ''} onChange={e => poser(i, { profil: (e.target.value || null) as Profil | null })}><option value="">Tous</option>{Object.entries(PROFILS).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></td>
-                <td><select aria-label="Livres" value={r.type_ouvrage ?? ''} onChange={e => poser(i, { type_ouvrage: (e.target.value || null) as TypeOuvrage | null })}><option value="">Tous</option>{Object.entries(TYPES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></td>
+                <td data-titre="Lecteurs"><select aria-label="Lecteurs" value={r.profil ?? ''} onChange={e => poser(i, { profil: (e.target.value || null) as Profil | null })}><option value="">Tous</option>{Object.entries(PROFILS).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></td>
+                <td data-titre="Livres"><select aria-label="Livres" value={r.type_ouvrage ?? ''} onChange={e => poser(i, { type_ouvrage: (e.target.value || null) as TypeOuvrage | null })}><option value="">Tous</option>{Object.entries(TYPES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></td>
                 {colonnes.map(([cle, libelle, min, max]) => <td key={cle} data-titre={libelle}><input type="number" aria-label={libelle} required min={min} max={max} value={Number.isNaN(r[cle]) ? '' : r[cle]} onChange={e => poser(i, { [cle]: e.target.valueAsNumber })} /></td>)}
                 <td><button type="button" className={styles.discret} disabled={regles.length === 1} onClick={() => setRegles(l => l.filter((_, j) => j !== i))}>Supprimer</button></td>
               </tr>
@@ -151,7 +158,7 @@ function Domaines() {
     })
   }
   return (
-    <div className={styles.colonnes}>
+    <div className={fonds.listeEtAjout}>
       <EtatListe requete={requete}>
         <div className={styles.cadre}>
           <table>
@@ -171,10 +178,10 @@ function Domaines() {
         </div>
       </EtatListe>
       <form className={`${styles.bloc} ${styles.formulaire}`} onSubmit={envoyer}>
-        <h2 className={styles.titreBloc} style={{ margin: 0 }}>{corrige ? 'Modifier le domaine' : 'Ajouter un domaine'}</h2>
-        <Champ libelle="Code" aide="2 à 10 lettres ou chiffres. Il commence les cotes proposées ; les cotes existantes ne changent pas.">{id => <input id={id} required pattern="[A-Za-z0-9]{2,10}" maxLength={10} value={v.code} onChange={e => setV({ ...v, code: e.target.value.toUpperCase() })} />}</Champ>
+        <h2 className={`${styles.titreBloc} ${fonds.titre}`}>{corrige ? 'Modifier le domaine' : 'Ajouter un domaine'}</h2>
+        <div className={fonds.code}><Champ libelle="Code" aide="2 à 10 lettres ou chiffres. Il commence les cotes proposées ; les cotes existantes ne changent pas.">{id => <input id={id} required pattern="[A-Za-z0-9]{2,10}" maxLength={10} value={v.code} onChange={e => setV({ ...v, code: e.target.value.toUpperCase() })} />}</Champ></div>
         <Champ libelle="Libellé">{id => <input id={id} required maxLength={150} value={v.libelle} onChange={e => setV({ ...v, libelle: e.target.value })} />}</Champ>
-        <Champ libelle="Indice Dewey">{id => <input id={id} maxLength={60} value={v.dewey} onChange={e => setV({ ...v, dewey: e.target.value })} />}</Champ>
+        <Champ libelle="Indice Dewey" taille="moyen">{id => <input id={id} maxLength={60} value={v.dewey} onChange={e => setV({ ...v, dewey: e.target.value })} />}</Champ>
         <div className={styles.boutons}><button type="submit" className={styles.principal} disabled={occupe}>Enregistrer</button>{corrige && <button type="button" className={styles.secondaire} onClick={() => { setCorrige(null); setV(vide) }}>Annuler</button>}</div>
       </form>
     </div>
@@ -201,7 +208,7 @@ function Emplacements() {
     if (await confirmer({ title: "Supprimer l'emplacement ?", description: e.libelle, confirmText: 'Supprimer', variant: 'danger' })) await action(() => supprimer(`/emplacements/${e.id}`), 'Emplacement supprimé.')
   }
   return (
-    <div className={styles.colonnes}>
+    <div className={fonds.listeEtAjout}>
       <EtatListe requete={requete} vide={requete.data?.length === 0 ? 'Aucun emplacement. Ajoutez vos armoires et leurs étagères.' : undefined}>
         <div className={styles.cadre}>
           <table>
@@ -221,13 +228,13 @@ function Emplacements() {
         </div>
       </EtatListe>
       <form className={`${styles.bloc} ${styles.formulaire}`} onSubmit={envoyer}>
-        <h2 className={styles.titreBloc} style={{ margin: 0 }}>{corrige ? "Modifier l'emplacement" : 'Ajouter un emplacement'}</h2>
-        <div className={styles.grille}>
-          <Champ libelle="Armoire">{id => <input id={id} required maxLength={50} value={v.armoire} onChange={e => setV({ ...v, armoire: e.target.value })} />}</Champ>
+        <h2 className={`${styles.titreBloc} ${fonds.titre}`}>{corrige ? "Modifier l'emplacement" : 'Ajouter un emplacement'}</h2>
+        <Champ libelle="Armoire">{id => <input id={id} required maxLength={50} value={v.armoire} onChange={e => setV({ ...v, armoire: e.target.value })} />}</Champ>
+        <div className={fonds.deux}>
           <Champ libelle="Étagère">{id => <input id={id} maxLength={50} value={v.etagere} onChange={e => setV({ ...v, etagere: e.target.value })} />}</Champ>
           <Champ libelle="Position">{id => <input id={id} maxLength={50} value={v.position} onChange={e => setV({ ...v, position: e.target.value })} />}</Champ>
-          <Champ libelle="Description" large>{id => <input id={id} maxLength={255} value={v.description} onChange={e => setV({ ...v, description: e.target.value })} />}</Champ>
         </div>
+        <Champ libelle="Description">{id => <input id={id} maxLength={255} value={v.description} onChange={e => setV({ ...v, description: e.target.value })} />}</Champ>
         <div className={styles.boutons}><button type="submit" className={styles.principal} disabled={occupe}>Enregistrer</button>{corrige && <button type="button" className={styles.secondaire} onClick={() => { setCorrige(null); setV(vide) }}>Annuler</button>}</div>
       </form>
     </div>
@@ -245,7 +252,7 @@ function Fermetures() {
     void lancer(async () => { if (await action(() => creer('/fermetures', { ...v, motif: v.motif.trim() || null }), 'Fermeture ajoutée.')) setV(vide) })
   }
   return (
-    <div className={styles.colonnes}>
+    <div className={fonds.listeEtAjout}>
       <EtatListe requete={requete} vide={requete.data?.length === 0 ? 'Aucune fermeture prévue.' : undefined}>
         <div className={styles.cadre}>
           <table>
@@ -259,13 +266,13 @@ function Fermetures() {
         </div>
       </EtatListe>
       <form className={`${styles.bloc} ${styles.formulaire}`} onSubmit={envoyer}>
-        <h2 className={styles.titreBloc} style={{ margin: 0 }}>Ajouter une fermeture</h2>
-        <p className={styles.aide} style={{ margin: 0 }}>Jours fériés, inventaire, congés. Vaut pour les échéances calculées ensuite.</p>
-        <div className={styles.grille}>
-          <Champ libelle="Du">{id => <input id={id} type="date" required value={v.du} onChange={e => setV({ ...v, du: e.target.value, au: v.au && v.au >= e.target.value ? v.au : e.target.value })} />}</Champ>
-          <Champ libelle="Au (inclus)">{id => <input id={id} type="date" required min={v.du} value={v.au} onChange={e => setV({ ...v, au: e.target.value })} />}</Champ>
-          <Champ libelle="Motif" large>{id => <input id={id} maxLength={200} value={v.motif} onChange={e => setV({ ...v, motif: e.target.value })} />}</Champ>
+        <h2 className={`${styles.titreBloc} ${fonds.titre}`}>Ajouter une fermeture</h2>
+        <p className={fonds.legende}>Jours fériés, inventaire, congés. Vaut pour les échéances calculées ensuite.</p>
+        <div className={fonds.deux}>
+          <Champ libelle="Du" taille="moyen">{id => <input id={id} type="date" required value={v.du} onChange={e => setV({ ...v, du: e.target.value, au: v.au && v.au >= e.target.value ? v.au : e.target.value })} />}</Champ>
+          <Champ libelle="Au (inclus)" taille="moyen">{id => <input id={id} type="date" required min={v.du} value={v.au} onChange={e => setV({ ...v, au: e.target.value })} />}</Champ>
         </div>
+        <Champ libelle="Motif">{id => <input id={id} maxLength={200} value={v.motif} onChange={e => setV({ ...v, motif: e.target.value })} />}</Champ>
         <div className={styles.boutons}><button type="submit" className={styles.principal} disabled={occupe}>Ajouter</button></div>
       </form>
     </div>

@@ -1,0 +1,87 @@
+/* Tableau de bord, rapports, récolement et journal.
+   Une classe doublée (`.bande.bande`) l'emporte sur la feuille partagée du module,
+   quel que soit l'ordre dans lequel les deux sont chargées. */
+
+/* ── Tableau de bord ── */
+.bande.bande > * { padding: 12px 16px; }
+.bande.bande strong { font-size: 1.5rem; }
+
+/* Libellé à gauche, valeur à droite : se lit de haut en bas, sans vide entre les colonnes. */
+.faits > div { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid var(--color-border); font-size: 14px; }
+.faits > div:first-child { padding-top: 0; }
+.faits > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.faits dt { color: #475569; }
+.faits dd { font-weight: 600; color: var(--color-title); font-variant-numeric: tabular-nums; text-align: right; }
+
+.lignes.lignes { border-top: 0; font-variant-numeric: tabular-nums; }
+.lignes.lignes li { padding: 8px 0; font-size: 14px; }
+.lignes.lignes li:first-child { padding-top: 0; }
+.lignes.lignes li:last-child { border-bottom: 0; padding-bottom: 0; }
+.lignes.lignes li > span { flex: none; white-space: nowrap; }
+.sousTitre { font-size: 14px; letter-spacing: 0; margin: 16px 0 8px; padding-top: 16px; border-top: 1px solid var(--color-border-strong); }
+
+/* ── Rapports ── */
+.periode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.periode label { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+.periode input[type='date'] { width: 150px; }
+.moities { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.titreGraphe { font-size: 14px; font-weight: 600; color: var(--color-title); margin-bottom: 8px; }
+.hauteur.hauteur { height: 128px; }
+.chiffresMois { margin-top: 12px; }
+.chiffresMois table { max-width: 420px; font-size: 14px; }
+.chiffresMois th, .chiffresMois td { padding: 6px 12px; }
+.documents.documents li { padding: 6px 0; }
+.documents.documents li > span:first-child { flex: 1 1 auto; white-space: normal; }
+.documents button { min-height: var(--control-h-sm); padding: 0 12px; font-size: 13px; }
+
+/* ── Récolement ── */
+.borne { display: flex; flex-direction: column; gap: 12px; max-width: 1120px; }
+.retour { display: inline-flex; align-items: center; gap: 6px; }
+.scans { max-width: 1120px; }
+.poste { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px 20px; align-items: start; }
+/* Même hauteur que le champ de scan voisin : les deux se lisent comme une seule ligne. */
+.poste select { height: 48px; font-size: 15px; }
+.poste.poste form label { font-size: 13px; margin-bottom: 5px; color: #475569; }
+.poste > [aria-live] { grid-column: 1 / -1; }
+.poste > [aria-live]:empty { display: none; }
+.resultats { display: flex; flex-wrap: wrap; gap: 6px; }
+.resultats button { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--control-h-sm); padding: 0 11px; background: var(--color-surface); color: var(--tenant-text); border-color: var(--color-border-strong); font-weight: 500; font-size: 13px; }
+.resultats button:hover { background: var(--color-bg-muted); }
+.resultats strong { font-weight: 700; font-variant-numeric: tabular-nums; }
+.resultats button[aria-pressed='true'] { background: var(--tenant-primary); border-color: var(--tenant-primary); color: var(--tenant-button-text); }
+.selection { padding: 8px 12px; background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md); font-size: 14px; }
+
+.coche.coche { margin: 0; }
+
+/* ── Tableaux denses (journal, récolement) : au téléphone, la mise en fiches partagée s'applique. ── */
+@media (min-width: 721px) {
+  .dense.dense th { padding: 8px 14px; }
+  .dense.dense td { padding: 7px 14px; }
+  .dense.dense input[type='checkbox'] { display: block; }
+  .journal td { vertical-align: top; }
+  .journal td:nth-child(2) { white-space: nowrap; }
+  .journal td:last-child { width: 50%; }
+  .caseACocher { width: 46px; }
+}
+
+@media (max-width: 1100px) {
+  .moities { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 720px) {
+  .periode { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .periode label { display: block; }
+  .periode label input[type='date'] { width: 100%; margin-top: 4px; }
+  .periode button { grid-column: 1 / -1; justify-self: start; }
+  .poste { grid-template-columns: minmax(0, 1fr); }
+  .poste select { font-size: 16px; }
+  .resultats { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* La case se place en haut à droite de la fiche ; toute la zone de 44 px coche la ligne. */
+  .dense tr { position: relative; }
+  .caseACocher.caseACocher { padding: 0; }
+  .dense.dense .caseACocher + td { padding-right: 48px; }
+  .coche { position: absolute; top: 4px; right: 4px; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; }
+  /* Douze noms de mois ne tiennent pas : un sur deux, en gardant le dernier. */
+  .moisAlternes span:nth-last-child(even) { visibility: hidden; }
+  .retour { min-height: 44px; }
+}

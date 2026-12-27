@@ -40,13 +40,15 @@ export default function FormulaireLecteur({ lecteur, onFermer, onFait }: {
   return (
     <ResponsiveModal isOpen onClose={onFermer} title={lecteur ? 'Modifier le lecteur' : 'Ajouter un lecteur'} size="md">
       <form className={styles.formulaire} onSubmit={envoyer}>
-        {!lecteur && <Onglets libelle="Genre de lecteur" valeur={genre} onChange={setGenre} choix={[['impetrant', 'Impétrant'], ['membre', "Membre de l'Ordre"]]} />}
+        {!lecteur && <div><Onglets libelle="Genre de lecteur" valeur={genre} onChange={setGenre} choix={[['impetrant', 'Impétrant'], ['membre', "Membre de l'Ordre"]]} /></div>}
         {!lecteur && genre === 'membre' ? <ChoixLecteur membresSeuls valeur={choisi} onChange={setChoisi} libelle="Membre" /> : (
-          <div className={styles.grille}>
-            {!membre && <Champ libelle="Nom complet" large>{id => <input id={id} required minLength={2} maxLength={200} value={nom} onChange={e => setNom(e.target.value)} />}</Champ>}
-            <Champ libelle="E-mail">{id => <input id={id} type="email" required={!membre} maxLength={200} value={email} onChange={e => setEmail(e.target.value)} />}</Champ>
-            <Champ libelle="Téléphone">{id => <input id={id} type="tel" required={!membre} maxLength={50} value={telephone} onChange={e => setTelephone(e.target.value)} />}</Champ>
-          </div>
+          <>
+            {!membre && <Champ libelle="Nom complet">{id => <input id={id} required minLength={2} maxLength={200} value={nom} onChange={e => setNom(e.target.value)} />}</Champ>}
+            <div className={styles.grille}>
+              <Champ libelle="E-mail">{id => <input id={id} type="email" required={!membre} maxLength={200} value={email} onChange={e => setEmail(e.target.value)} />}</Champ>
+              <Champ libelle="Téléphone" taille="moyen">{id => <input id={id} type="tel" required={!membre} maxLength={50} value={telephone} onChange={e => setTelephone(e.target.value)} />}</Champ>
+            </div>
+          </>
         )}
         {membre && <p className={styles.aide}>Un contact déjà inscrit dans la fiche du membre se corrige là-bas. Ici, on complète seulement ce qui manque.</p>}
         <div className={styles.boutons}>

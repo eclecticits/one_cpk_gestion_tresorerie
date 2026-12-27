@@ -1,4 +1,5 @@
 import styles from './Bibliotheque.module.css'
+import suivi from './Suivi.module.css'
 
 const nomMois = (mois: string, format: 'short' | 'long') =>
   new Date(`${mois}-15T12:00:00Z`).toLocaleDateString('fr-FR', { month: format, ...(format === 'long' ? { year: 'numeric' } : {}), timeZone: 'UTC' })
@@ -11,8 +12,8 @@ export default function BarresMois({ titre, valeurs }: { titre: string; valeurs:
   const rangMaximum = valeurs.findIndex(v => v.nombre === maximum)
   return (
     <figure>
-      <figcaption className={styles.titreBloc}>{titre}</figcaption>
-      <div className={styles.diagramme} style={colonnes}>
+      <figcaption className={suivi.titreGraphe}>{titre}</figcaption>
+      <div className={`${styles.diagramme} ${suivi.hauteur}`} style={colonnes}>
         {valeurs.map((v, i) => {
           const hauteur = `${(v.nombre / maximum) * 84}%`
           const texte = `${nomMois(v.mois, 'long')} : ${v.nombre}`
@@ -24,7 +25,7 @@ export default function BarresMois({ titre, valeurs }: { titre: string; valeurs:
           )
         })}
       </div>
-      <div className={styles.mois} style={colonnes} aria-hidden="true">
+      <div className={`${styles.mois} ${valeurs.length > 14 ? '' : suivi.moisAlternes}`} style={colonnes} aria-hidden="true">
         {valeurs.map((v, i) => <span key={v.mois}>{valeurs.length > 14 && i % 3 ? '' : nomMois(v.mois, 'short')}</span>)}
       </div>
     </figure>

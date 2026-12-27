@@ -4,6 +4,7 @@ import type { LigneJournal, Page } from '../../api/bibliotheque'
 import { EtatListe, PAR_PAGE, Pagination } from './composants'
 import { jour, jourHeure, useBiblio } from './outils'
 import styles from './Bibliotheque.module.css'
+import suivi from './Suivi.module.css'
 
 const ACTIONS: Record<string, string> = {
   'pret.creer': 'Prêt', 'pret.rendre': 'Retour', 'pret.prolonger': 'Prolongation', 'pret.litige': 'Litige', 'pret.perte': 'Perte déclarée',
@@ -54,14 +55,14 @@ export default function Journal() {
       <EtatListe requete={requete} vide={page?.items.length === 0 ? 'Aucune action.' : undefined}>
         {page && (
           <>
-            <div className={styles.cadre}>
+            <div className={`${styles.cadre} ${suivi.dense} ${suivi.journal}`}>
               <table>
                 <thead><tr><th>Date</th><th>Action</th><th>Par</th><th>Détail</th></tr></thead>
                 <tbody>
                   {page.items.map(l => (
                     <tr key={l.id}>
-                      <td className={styles.code}>{jourHeure(l.created_at)}</td><td>{ACTIONS[l.action] ?? l.action}</td><td>{l.utilisateur ?? 'Automatique ou public'}</td>
-                      <td className={styles.detail}>{enDetail(l.details)}</td>
+                      <td className={styles.code}>{jourHeure(l.created_at)}</td><td>{ACTIONS[l.action] ?? l.action}</td><td data-titre="Par">{l.utilisateur ?? 'Automatique ou public'}</td>
+                      <td data-titre="Détail" className={styles.detail}>{enDetail(l.details)}</td>
                     </tr>
                   ))}
                 </tbody>

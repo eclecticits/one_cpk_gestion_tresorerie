@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { ResponsiveModal } from '../../components/ResponsiveModal'
@@ -8,6 +8,7 @@ import { Champ, Message, useOccupe } from './composants'
 import { ChampsExemplaire, EXEMPLAIRE_NEUF, corpsExemplaire } from './ChampsExemplaire'
 import { TYPES, auteurs as joindre, messageErreur, useAction, useBiblio, type Ton } from './outils'
 import styles from './Bibliotheque.module.css'
+import fonds from './Fonds.module.css'
 
 const SOURCES = { BNF: 'Bibliothèque nationale de France', OPEN_LIBRARY: 'Open Library' }
 const decouper = (texte: string) => texte.split(';').map(t => t.trim()).filter(Boolean)
@@ -33,6 +34,7 @@ export default function FormulaireOuvrage({ ouvrage, onFermer, onFait }: {
   const emplacements = useBiblio<Emplacement[]>('/emplacements')
   const action = useAction()
   const { occupe, lancer } = useOccupe()
+  const idFormulaire = useId()
   const poser = (valeurs: Partial<typeof v>) => setV(avant => ({ ...avant, ...valeurs }))
 
   // Doublons : seulement à la création, une fois la frappe posée.
@@ -93,11 +95,20 @@ export default function FormulaireOuvrage({ ouvrage, onFermer, onFait }: {
   }
 
   return (
-    <ResponsiveModal isOpen onClose={onFermer} title={ouvrage ? "Modifier l'ouvrage" : 'Ajouter un livre'} size="lg">
-      <form className={styles.formulaire} onSubmit={envoyer}>
-        <div className={styles.scan}>
+    <ResponsiveModal
+      isOpen onClose={onFermer} title={ouvrage ? "Modifier l'ouvrage" : 'Ajouter un livre'} size="lg" className={fonds.fenetre}
+      // Hors du défilement : « Enregistrer » reste visible quelle que soit la longueur de la fiche.
+      footer={(
+        <div className={styles.boutons}>
+          <button type="submit" form={idFormulaire} className={styles.principal} disabled={occupe}>{occupe ? 'Enregistrement…' : 'Enregistrer'}</button>
+          <button type="button" className={styles.secondaire} onClick={onFermer}>Annuler</button>
+        </div>
+      )}
+    >
+      <form id={idFormulaire} className={styles.formulaire} onSubmit={envoyer}>
+        <div className={`${styles.champ} ${styles.champLarge}`}>
           <label htmlFor="biblio-isbn">ISBN</label>
-          <div className={styles.scanLigne}>
+          <div className={fonds.isbn}>
             <input
               id="biblio-isbn" value={v.isbn13} maxLength={40} autoComplete="off" onChange={e => poser({ isbn13: e.target.value })}
               // Une douchette envoie Entrée après le code-barres : elle cherche, elle n'enregistre pas.
@@ -118,56 +129,58 @@ export default function FormulaireOuvrage({ ouvrage, onFermer, onFait }: {
             </ul>
           </Message>
         )}
-        <div className={styles.grille}>
+        <div className={fonds.saisie}>
           <Champ libelle="Titre" large>{id => <input id={id} required maxLength={500} value={v.titre} onChange={e => poser({ titre: e.target.value })} />}</Champ>
           <Champ libelle="Sous-titre" large>{id => <input id={id} maxLength={500} value={v.sous_titre} onChange={e => poser({ sous_titre: e.target.value })} />}</Champ>
           <Champ libelle="Auteurs" large aide="NOM Prénom, séparés par un point-virgule. La cote reprend le premier nom.">{id => <input id={id} value={v.auteurs} onChange={e => poser({ auteurs: e.target.value })} />}</Champ>
-          <Champ libelle="Domaine">
-            {id => (
-              <select id={id} required value={v.domaine_id} onChange={e => poser({ domaine_id: e.target.value })}>
-                <option value="">Choisir</option>
-                {domaines.data?.filter(d => d.actif || d.id === ouvrage?.domaine_id).map(d => <option key={d.id} value={d.id}>{d.code}, {d.libelle}</option>)}
-              </select>
-            )}
-          </Champ>
-          <Champ libelle="Type">
-            {id => <select id={id} value={v.type_ouvrage} onChange={e => poser({ type_ouvrage: e.target.value as typeof v.type_ouvrage })}>{Object.entries(TYPES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
-          </Champ>
-          <Champ libelle="Éditeur">{id => <input id={id} maxLength={200} value={v.editeur} onChange={e => poser({ editeur: e.target.value })} />}</Champ>
-          <Champ libelle="Année">{id => <input id={id} type="number" min={1400} max={2100} value={v.annee} onChange={e => poser({ annee: e.target.value })} />}</Champ>
-          <Champ libelle="Édition">{id => <input id={id} maxLength={100} value={v.edition} onChange={e => poser({ edition: e.target.value })} />}</Champ>
-          <Champ libelle="Langue">{id => <input id={id} minLength={2} maxLength={30} value={v.langue} onChange={e => poser({ langue: e.target.value })} />}</Champ>
-          <Champ libelle="Format">
-            {id => (
-              <select id={id} value={v.format} onChange={e => poser({ format: e.target.value as typeof v.format })}>
-                <option value="PAPIER">Papier</option><option value="ELECTRONIQUE">Électronique</option>
-              </select>
-            )}
-          </Champ>
+          <div className={fonds.edition}>
+            <Champ libelle="Éditeur">{id => <input id={id} maxLength={200} value={v.editeur} onChange={e => poser({ editeur: e.target.value })} />}</Champ>
+            <Champ libelle="Édition" taille="moyen">{id => <input id={id} maxLength={100} value={v.edition} onChange={e => poser({ edition: e.target.value })} />}</Champ>
+            <Champ libelle="Année" taille="court">{id => <input id={id} type="number" min={1400} max={2100} value={v.annee} onChange={e => poser({ annee: e.target.value })} />}</Champ>
+            <Champ libelle="Langue" taille="court">{id => <input id={id} minLength={2} maxLength={30} value={v.langue} onChange={e => poser({ langue: e.target.value })} />}</Champ>
+          </div>
+          <div className={fonds.classement}>
+            <Champ libelle="Domaine">
+              {id => (
+                <select id={id} required value={v.domaine_id} onChange={e => poser({ domaine_id: e.target.value })}>
+                  <option value="">Choisir</option>
+                  {domaines.data?.filter(d => d.actif || d.id === ouvrage?.domaine_id).map(d => <option key={d.id} value={d.id}>{d.code}, {d.libelle}</option>)}
+                </select>
+              )}
+            </Champ>
+            <Champ libelle="Type" taille="moyen">
+              {id => <select id={id} value={v.type_ouvrage} onChange={e => poser({ type_ouvrage: e.target.value as typeof v.type_ouvrage })}>{Object.entries(TYPES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>}
+            </Champ>
+            <Champ libelle="Format" taille="moyen">
+              {id => (
+                <select id={id} value={v.format} onChange={e => poser({ format: e.target.value as typeof v.format })}>
+                  <option value="PAPIER">Papier</option><option value="ELECTRONIQUE">Électronique</option>
+                </select>
+              )}
+            </Champ>
+          </div>
           {v.format === 'ELECTRONIQUE' && (
             <>
-              <Champ libelle="Poste de lecture">{id => <input id={id} maxLength={150} value={v.poste_lecture} onChange={e => poser({ poste_lecture: e.target.value })} />}</Champ>
-              <Champ libelle="Logiciel">{id => <input id={id} maxLength={150} value={v.logiciel} onChange={e => poser({ logiciel: e.target.value })} />}</Champ>
-              <Champ libelle="Licences">{id => <input id={id} type="number" min={0} max={10000} value={v.nb_licences} onChange={e => poser({ nb_licences: e.target.value })} />}</Champ>
+              <div className={fonds.numerique}>
+                <Champ libelle="Poste de lecture">{id => <input id={id} maxLength={150} value={v.poste_lecture} onChange={e => poser({ poste_lecture: e.target.value })} />}</Champ>
+                <Champ libelle="Logiciel">{id => <input id={id} maxLength={150} value={v.logiciel} onChange={e => poser({ logiciel: e.target.value })} />}</Champ>
+                <Champ libelle="Licences" taille="court">{id => <input id={id} type="number" min={0} max={10000} value={v.nb_licences} onChange={e => poser({ nb_licences: e.target.value })} />}</Champ>
+              </div>
               <Champ libelle="Lien">{id => <input id={id} type="url" maxLength={500} value={v.lien} onChange={e => poser({ lien: e.target.value })} />}</Champ>
             </>
           )}
           <Champ libelle="Mots-clés" large aide="Séparés par un point-virgule.">{id => <input id={id} value={v.mots_cles} onChange={e => poser({ mots_cles: e.target.value })} />}</Champ>
-          <Champ libelle="Résumé" large>{id => <textarea id={id} rows={3} maxLength={5000} value={v.resume} onChange={e => poser({ resume: e.target.value })} />}</Champ>
+          <Champ libelle="Résumé" large>{id => <textarea id={id} rows={2} maxLength={5000} value={v.resume} onChange={e => poser({ resume: e.target.value })} />}</Champ>
         </div>
         {!ouvrage && v.format === 'PAPIER' && (
           <fieldset className={styles.groupe}>
             <legend>Exemplaires</legend>
-            <div className={styles.grille}>
-              <Champ libelle="Nombre">{id => <input id={id} type="number" min={0} max={100} required value={nombre} onChange={e => setNombre(e.target.value)} />}</Champ>
+            <div className={`${styles.grille} ${fonds.exemplaire}`}>
+              <Champ libelle="Nombre" taille="court">{id => <input id={id} type="number" min={0} max={100} required value={nombre} onChange={e => setNombre(e.target.value)} />}</Champ>
               <ChampsExemplaire valeurs={exemplaire} onChange={setExemplaire} emplacements={emplacements.data ?? []} coteAide="Vide : proposée d'après le domaine, l'auteur et l'année." />
             </div>
           </fieldset>
         )}
-        <div className={styles.boutons}>
-          <button type="submit" className={styles.principal} disabled={occupe}>{occupe ? 'Enregistrement…' : 'Enregistrer'}</button>
-          <button type="button" className={styles.secondaire} onClick={onFermer}>Annuler</button>
-        </div>
       </form>
     </ResponsiveModal>
   )

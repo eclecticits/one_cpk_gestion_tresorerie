@@ -78,12 +78,14 @@ export function Recherche({ valeur, onChange, libelle }: { valeur: string; onCha
   )
 }
 
-export function Champ({ libelle, aide, large, children }: {
-  libelle: string; aide?: string; large?: boolean; children: (id: string) => ReactNode
+/** La largeur dit ce qu'on attend : `court` pour un nombre ou une année, `moyen` pour une date ou un code. */
+export function Champ({ libelle, aide, large, taille, children }: {
+  libelle: string; aide?: string; large?: boolean; taille?: 'court' | 'moyen'; children: (id: string) => ReactNode
 }) {
   const id = useId()
+  const largeur = large ? styles.champLarge : taille === 'court' ? styles.champCourt : taille === 'moyen' ? styles.champMoyen : ''
   return (
-    <div className={large ? `${styles.champ} ${styles.champLarge}` : styles.champ}>
+    <div className={`${styles.champ} ${largeur}`}>
       <label htmlFor={id}>{libelle}</label>
       {children(id)}
       {aide && <p className={styles.aide}>{aide}</p>}

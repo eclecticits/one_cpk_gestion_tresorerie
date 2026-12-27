@@ -7,6 +7,7 @@ import { creer, envoyerFichier, obtenirFichier, type Import, type ImportResume, 
 import { EtatListe, Message, Onglets, Pagination, Pastille, useOccupe } from './composants'
 import { jourHeure, pluriel, useAction, useBiblio, type Ton } from './outils'
 import styles from './Bibliotheque.module.css'
+import fonds from './Fonds.module.css'
 
 const STATUTS: Record<LigneImport['statut'], [string, Ton]> = {
   NOUVEAU: ['Nouveau', 'bon'], EXEMPLAIRE_AJOUTE: ['Exemplaire ajouté', 'info'], DOUBLON: ['Déjà importé', 'neutre'], ERREUR: ['Erreur', 'danger'],
@@ -71,7 +72,7 @@ export default function Imports() {
               {apercu.erreurs ? 'Importer sans les lignes en erreur' : 'Confirmer l\'import'}
             </button>
             <button type="button" className={styles.secondaire} onClick={() => setApercu(null)}>Abandonner</button>
-            <Onglets libelle="Lignes" valeur={vue} onChange={v => { setVue(v); setOffset(0) }} choix={[['tout', 'Toutes'], ['NOUVEAU', 'Nouveaux'], ['EXEMPLAIRE_AJOUTE', 'Exemplaires'], ['DOUBLON', 'Doublons'], ['ERREUR', 'Erreurs']]} />
+            <div className={fonds.defile}><Onglets libelle="Lignes" valeur={vue} onChange={v => { setVue(v); setOffset(0) }} choix={[['tout', 'Toutes'], ['NOUVEAU', 'Nouveaux'], ['EXEMPLAIRE_AJOUTE', 'Exemplaires'], ['DOUBLON', 'Doublons'], ['ERREUR', 'Erreurs']]} /></div>
           </div>
           {lignes.length === 0 ? <div className={styles.etat}>Aucune ligne de ce type.</div> : (
             <>

@@ -6,6 +6,7 @@ import type { Page, Pret, Reservation, Stats } from '../../api/bibliotheque'
 import { EtatListe, LigneLecteur } from './composants'
 import { jour, pluriel, useBiblio } from './outils'
 import styles from './Bibliotheque.module.css'
+import suivi from './Suivi.module.css'
 
 export default function Accueil() {
   const { hasPermission } = usePermissions()
@@ -15,6 +16,8 @@ export default function Accueil() {
   const retards = useBiblio<Page<Pret>>('/prets', { en_retard: true, limit: 8 })
   const aServir = useBiblio<Page<Reservation>>('/reservations', { statut: 'DISPONIBLE', limit: 8 }, { actif: peutPreter })
   const s = stats.data
+  // Ce que la bibliothèque possède : prêtés et en réparation compris, perdus et retirés exclus.
+  const livres = s ? s.en_service + s.en_reparation : 0
 
   return (
     <>
@@ -27,7 +30,8 @@ export default function Accueil() {
       <EtatListe requete={stats}>
         {s && (
           <>
-            <div className={styles.chiffres}>
+            <div className={`${styles.chiffres} ${suivi.bande}`}>
+              <Link to="/bibliotheque/catalogue"><strong>{livres.toLocaleString('fr-FR')}</strong><span>{livres > 1 ? 'livres' : 'livre'}, {pluriel(s.ouvrages, 'titre')}</span></Link>
               <Link to="/bibliotheque/prets?filtre=ouverts"><strong>{s.livres_sortis}</strong><span>{s.livres_sortis > 1 ? 'livres sortis' : 'livre sorti'}</span></Link>
               <Link to="/bibliotheque/prets?filtre=retard" className={s.en_retard ? styles.enAlerte : undefined}><strong>{s.en_retard}</strong><span>en retard</span></Link>
               {peutPreter
@@ -46,7 +50,7 @@ export default function Accueil() {
                     {s.en_retard > 8 && <Link className={styles.lien} to="/bibliotheque/prets?filtre=retard">Tout voir</Link>}
                   </div>
                   <EtatListe requete={retards} vide={retards.data?.items.length === 0 ? 'Aucun livre en retard.' : undefined}>
-                    <ul className={styles.livres}>
+                    <ul className={`${styles.livres} ${suivi.lignes}`}>
                       {retards.data?.items.map(p => (
                         <li key={p.id}>
                           <div><Link className={styles.lien} to={`/bibliotheque/catalogue/${p.ouvrage_id}`}>{p.titre}</Link><LigneLecteur lecteur={p.lecteur} /></div>
@@ -60,7 +64,7 @@ export default function Accueil() {
                   <section className={styles.bloc}>
                     <h2>Livres mis de côté</h2>
                     <EtatListe requete={aServir} vide={aServir.data?.items.length === 0 ? 'Aucun livre à remettre à un lecteur.' : undefined}>
-                      <ul className={styles.livres}>
+                      <ul className={`${styles.livres} ${suivi.lignes}`}>
                         {aServir.data?.items.map(r => (
                           <li key={r.id}>
                             <div><strong>{r.titre}</strong><small>{r.code_inventaire}, pour {r.lecteur.nom}</small></div>
@@ -81,14 +85,15 @@ export default function Accueil() {
                   </p>
                 ) : (
                   <>
-                    <dl className={styles.details}>
+                    <dl className={suivi.faits}>
                       <div><dt>Ouvrages</dt><dd>{s.ouvrages.toLocaleString('fr-FR')}</dd></div>
                       <div><dt>Exemplaires en service</dt><dd>{s.en_service.toLocaleString('fr-FR')}</dd></div>
                       <div><dt>En réparation</dt><dd>{s.en_reparation}</dd></div>
                       <div><dt>Perdus</dt><dd>{s.perdus}</dd></div>
                       <div><dt>Sans emplacement</dt><dd>{s.sans_emplacement}</dd></div>
                     </dl>
-                    <ul className={styles.livres} style={{ marginTop: 16 }}>
+                    <h3 className={suivi.sousTitre}>Par domaine</h3>
+                    <ul className={`${styles.livres} ${suivi.lignes}`}>
                       {s.domaines.filter(d => d.ouvrages > 0).map(d => (
                         <li key={d.id}><Link className={styles.lien} to={`/bibliotheque/catalogue?domaine=${d.id}`}>{d.libelle}</Link><span>{d.ouvrages}</span></li>
                       ))}

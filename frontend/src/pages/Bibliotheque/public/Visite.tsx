@@ -1,12 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { useParams } from 'react-router-dom'
-import { CheckCircle2, XCircle } from 'lucide-react'
+import { Link, useParams } from 'react-router-dom'
+import { BookDown, BookOpen, BookUp, CheckCircle2, Monitor, MoreHorizontal, XCircle, type LucideIcon } from 'lucide-react'
 import { lirePublic, signalerVisite, type MotifVisite, type Salle } from '../../../api/bibliotheque'
 import { ApiError } from '../../../lib/apiClient'
+import Etagere from './Etagere'
 import styles from './Public.module.css'
 
-const MOTIFS: [MotifVisite, string][] = [
-  ['LECTURE', 'Lire sur place'], ['EMPRUNT', 'Emprunter un livre'], ['RETOUR', 'Rendre un livre'], ['ORDINATEUR', "Utiliser l'ordinateur"], ['AUTRE', 'Autre'],
+const MOTIFS: [MotifVisite, string, LucideIcon][] = [
+  ['LECTURE', 'Lire sur place', BookOpen], ['EMPRUNT', 'Emprunter un livre', BookUp], ['RETOUR', 'Rendre un livre', BookDown],
+  ['ORDINATEUR', "Utiliser l'ordinateur", Monitor], ['AUTRE', 'Autre', MoreHorizontal],
 ]
 
 /** Page ouverte par le QR code affiché dans la salle. */
@@ -42,42 +44,56 @@ export default function Visite() {
 
   const fermee = introuvable || (salle && !salle.visites_ouvertes)
   return (
-    <main className={styles.page}>
-      <div className={styles.contenu}>
-        <p className={styles.nom}>{salle?.nom}</p>
-        <section className={styles.feuille}>
-          {fermee ? <div className={styles.etat}>Cette page n'est pas ouverte. Signalez-vous au bureau de la bibliothèque.</div>
+    <div className={styles.volets}>
+      <header className={styles.enseigne}>
+        <span className={styles.plaque}><img src="/imge_onec.png" alt="ONEC-RDC" width={220} height={72} /></span>
+        <p className={styles.conseil}>{salle && <strong>{salle.nom}</strong>}<span>Bibliothèque</span></p>
+        <Etagere motif={motif} fini={merci !== ''} />
+      </header>
+      <main className={styles.volet}>
+        <div className={styles.saisie}>
+          {fermee ? <p className={styles.fermee}>Cette page n'est pas ouverte. Signalez-vous au bureau de la bibliothèque.</p>
             : merci ? (
               <div className={styles.merci} role="status">
-                <CheckCircle2 size={44} aria-hidden="true" />
+                <CheckCircle2 size={36} aria-hidden="true" />
                 <p>{merci}</p>
                 <button type="button" className={styles.secondaire} onClick={() => setMerci('')}>Enregistrer une autre personne</button>
               </div>
             ) : (
               <>
                 <h1>Signaler ma visite</h1>
-                <form className={styles.formulaire} onSubmit={e => void envoyer(e)}>
+                <form className={styles.formulaire} aria-busy={envoi} onSubmit={e => void envoyer(e)}>
                   <div>
                     <label htmlFor="visite-identifiant">Numéro d'ordre ou e-mail</label>
                     <input id="visite-identifiant" required minLength={3} maxLength={200} autoComplete="email" autoCapitalize="off" value={identifiant} onChange={e => setIdentifiant(e.target.value)} />
                   </div>
-                  <div>
-                    <label htmlFor="visite-motif">Je viens pour</label>
-                    <select id="visite-motif" value={motif} onChange={e => setMotif(e.target.value as MotifVisite)}>{MOTIFS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
-                  </div>
+                  <fieldset className={styles.motifs}>
+                    <legend>Je viens pour</legend>
+                    <div>
+                      {MOTIFS.map(([cle, texte, Icone]) => (
+                        <label key={cle}>
+                          <input type="radio" name="visite-motif" value={cle} checked={motif === cle} onChange={() => setMotif(cle)} />
+                          <span><Icone size={18} aria-hidden="true" /> {texte}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
                   {erreur && <p className={styles.erreur} role="alert"><XCircle size={18} aria-hidden="true" /> {erreur}</p>}
                   <button type="submit" className={styles.bouton} disabled={envoi}>{envoi ? 'Envoi…' : 'Enregistrer ma visite'}</button>
                 </form>
               </>
             )}
-        </section>
-        {salle && !fermee && (
-          <p className={styles.mention}>
+          {!introuvable && <Link className={styles.versCatalogue} to={`/biblio/${encodeURIComponent(slug)}`}>Catalogue</Link>}
+        </div>
+      </main>
+      {salle && !fermee && (
+        <footer className={styles.mention}>
+          <p>
             Votre identité sert à compter les visites de la bibliothèque et à suivre les prêts. Elle est effacée après {salle.conservation_mois} mois.
             Pour la faire corriger{salle.contact ? `, écrivez à ${salle.contact}` : ', adressez-vous au bureau de la bibliothèque'}.
           </p>
-        )}
-      </div>
-    </main>
+        </footer>
+      )}
+    </div>
   )
 }

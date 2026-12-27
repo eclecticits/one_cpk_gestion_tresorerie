@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ChevronLeft } from 'lucide-react'
 import PageHeader from '../../components/PageHeader'
 import { ResponsiveModal } from '../../components/ResponsiveModal'
 import { useConfirm } from '../../contexts/ConfirmContext'
@@ -10,6 +11,7 @@ import FormulaireLecteur from './FormulaireLecteur'
 import TablePrets from './TablePrets'
 import { PROFILS, STATUTS_RESERVATION, aujourdhui, jour, useAction, useBiblio } from './outils'
 import styles from './Bibliotheque.module.css'
+import circulation from './Circulation.module.css'
 
 export default function FicheLecteur() {
   const { id } = useParams()
@@ -35,6 +37,7 @@ export default function FicheLecteur() {
     <EtatListe requete={requete}>
       {l && (
         <>
+          <Link className={`${styles.lien} ${circulation.retourListe} ${circulation.tactile}`} to="/bibliotheque/lecteurs"><ChevronLeft size={16} aria-hidden="true" /> Tous les lecteurs</Link>
           <PageHeader
             title={l.nom} subtitle={[PROFILS[l.profil], l.numero_ordre].filter(Boolean).join(', ')}
             actions={gere && !l.anonyme && (
@@ -46,34 +49,35 @@ export default function FicheLecteur() {
               </>
             )}
           />
-          <p><Link className={styles.lien} to="/bibliotheque/lecteurs">Tous les lecteurs</Link></p>
           {l.suspendu && <Message ton="danger">Suspendu jusqu'au {jour(l.suspendu_jusqu_au)}{l.motif_suspension ? ` : ${l.motif_suspension}` : ''}.</Message>}
           {!l.email && !l.telephone && !l.anonyme && <Message ton="alerte">Aucun contact : ce lecteur ne recevra pas de rappel.</Message>}
-          <section className={styles.bloc}>
-            <dl className={styles.details}>
-              <div><dt>E-mail</dt><dd>{l.email ?? 'Non renseigné'}</dd></div>
-              <div><dt>Téléphone</dt><dd>{l.telephone ?? 'Non renseigné'}</dd></div>
-              <div><dt>Livres sortis</dt><dd>{l.prets_ouverts}</dd></div>
-              <div><dt>En retard</dt><dd>{l.retards}</dd></div>
-            </dl>
-          </section>
+          <dl className={circulation.identite}>
+            <div className={circulation.entier}><dt>E-mail</dt><dd>{l.email ?? 'Non renseigné'}</dd></div>
+            <div className={circulation.entier}><dt>Téléphone</dt><dd>{l.telephone ?? 'Non renseigné'}</dd></div>
+            <div><dt>Livres sortis</dt><dd>{l.prets_ouverts}</dd></div>
+            <div><dt>En retard</dt><dd>{l.retards}</dd></div>
+          </dl>
           {Boolean(reservations.data?.items.length) && (
-            <section className={styles.bloc}>
-              <h2>Réservations</h2>
-              <ul className={styles.livres}>
-                {reservations.data?.items.map(r => (
-                  <li key={r.id}>
-                    <div><Link className={styles.lien} to={`/bibliotheque/catalogue/${r.ouvrage_id}`}>{r.titre}</Link><small>{r.rang ? `Rang ${r.rang}` : `À retirer avant le ${jour(r.expire_le)}`}</small></div>
-                    <Pastille libelle={STATUTS_RESERVATION[r.statut][0]} ton={STATUTS_RESERVATION[r.statut][1]} />
-                  </li>
-                ))}
-              </ul>
+            <section className={circulation.section}>
+              <h2 className={circulation.titre}>Réservations</h2>
+              <div className={circulation.reservations}>
+                <ul className={styles.livres}>
+                  {reservations.data?.items.map(r => (
+                    <li key={r.id}>
+                      <div><Link className={styles.lien} to={`/bibliotheque/catalogue/${r.ouvrage_id}`}>{r.titre}</Link><small>{r.rang ? `Rang ${r.rang}` : `À retirer avant le ${jour(r.expire_le)}`}</small></div>
+                      <Pastille libelle={STATUTS_RESERVATION[r.statut][0]} ton={STATUTS_RESERVATION[r.statut][1]} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </section>
           )}
-          <h2 className={styles.titreBloc}>Prêts</h2>
-          <EtatListe requete={prets} vide={prets.data?.items.length === 0 ? 'Aucun prêt.' : undefined}>
-            {prets.data && <><TablePrets prets={prets.data.items} sans="lecteur" /><Pagination total={prets.data.total} offset={offset} onChange={setOffset} /></>}
-          </EtatListe>
+          <section className={circulation.section}>
+            <h2 className={circulation.titre}>Prêts</h2>
+            <EtatListe requete={prets} vide={prets.data?.items.length === 0 ? 'Aucun prêt.' : undefined}>
+              {prets.data && <><TablePrets prets={prets.data.items} sans="lecteur" /><Pagination total={prets.data.total} offset={offset} onChange={setOffset} /></>}
+            </EtatListe>
+          </section>
           {fenetre === 'modifier' && <FormulaireLecteur lecteur={l} onFermer={() => setFenetre(null)} />}
           {fenetre === 'suspendre' && <Suspension lecteur={l} onFermer={() => setFenetre(null)} />}
           {fenetre === 'rattacher' && <Rattachement lecteur={l} onFermer={() => setFenetre(null)} onFait={m => naviguer(`/bibliotheque/lecteurs/${m.id}`, { replace: true })} />}
@@ -97,7 +101,7 @@ function Suspension({ lecteur, onFermer }: { lecteur: Lecteur; onFermer: () => v
   return (
     <ResponsiveModal isOpen onClose={onFermer} title={`Suspendre ${lecteur.nom}`} size="sm">
       <form className={styles.formulaire} onSubmit={envoyer}>
-        <Champ libelle="Jusqu'au (inclus)">{id => <input id={id} type="date" required min={aujourdhui()} value={fin} onChange={e => setFin(e.target.value)} />}</Champ>
+        <Champ libelle="Jusqu'au (inclus)" taille="moyen">{id => <input id={id} type="date" required min={aujourdhui()} value={fin} onChange={e => setFin(e.target.value)} />}</Champ>
         <Champ libelle="Motif">{id => <textarea id={id} required minLength={3} maxLength={300} rows={2} value={motif} onChange={e => setMotif(e.target.value)} />}</Champ>
         <div className={styles.boutons}>
           <button type="submit" className={styles.principal} disabled={occupe}>Suspendre</button>
