@@ -47,6 +47,19 @@ if settings.env.lower() not in {"prod", "production"}:
 origins = default_origins + settings.parsed_cors_origins()
 origins = list(dict.fromkeys(origins))
 cors_origin_regex = (settings.cors_origin_regex or "").strip() or None
+
+app.include_router(router)
+
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
+app.add_middleware(SlowRequestMiddleware)
+app.add_middleware(ErrorTrackingMiddleware)
+
+# CORS en DERNIER, donc à l'extérieur : le dernier ajouté enveloppe les autres.
+# Placé à l'intérieur, il laissait les 500 d'ErrorTrackingMiddleware (et les 429)
+# partir sans en-têtes CORS ; en production, où l'API est sur un autre domaine,
+# le navigateur les bloquait et l'interface annonçait « Connexion impossible ».
 if origins or cors_origin_regex:
     app.add_middleware(
         CORSMiddleware,
@@ -60,14 +73,6 @@ if origins or cors_origin_regex:
         # le frontend (sur un autre domaine en production) retombe sur un nom générique.
         expose_headers=["X-Total-Count", "Content-Disposition"],
     )
-
-app.include_router(router)
-
-app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-app.add_middleware(SlowAPIMiddleware)
-app.add_middleware(SlowRequestMiddleware)
-app.add_middleware(ErrorTrackingMiddleware)
 
 # GZip : DÉLIBÉRÉMENT ABSENT ici, la compression est faite par nginx.
 #

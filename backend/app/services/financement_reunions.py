@@ -42,7 +42,7 @@ from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.budget import BudgetPoste
@@ -1085,6 +1085,11 @@ async def cloturer_reliquat(
     for ligne in lignes:
         par_poste.setdefault(ligne.budget_poste_id, []).append(ligne)
 
+    # Les montants d'une réquisition validée sont gelés par des déclencheurs. La
+    # clôture s'annonce : ils n'acceptent alors que la baisse des montants
+    # (cf. migration 20261227_cloture_reliquat).
+    await db.execute(text("SET LOCAL onec.cloture_reliquat = 'on'"))
+
     avant_total = _d(req.montant_total)
     detail: list[dict] = []
     nouveau_total = ZERO
@@ -1108,6 +1113,8 @@ async def cloturer_reliquat(
                     unitaire = nouveau
                 ligne.montant_unitaire = unitaire
             nouveau_total += nouveau
+    # Les lignes d'abord : une fois la réquisition clôturée, elles sont fermées.
+    await db.flush()
 
     rendu = avant_total - nouveau_total
     maintenant = _maintenant()
@@ -1139,6 +1146,7 @@ async def cloturer_reliquat(
     )
 
     await db.flush()
+    await db.execute(text("SET LOCAL onec.cloture_reliquat = 'off'"))
     await resynchroniser_engagement_requisition(db, req)
     await log_action(
         db,

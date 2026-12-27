@@ -15,13 +15,17 @@ Garanties fixées ici :
   restant est réservé aux réunions de l'unité.
 """
 
+import importlib.util
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
+import pytest_asyncio
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 
 from app.api.v1.endpoints.ordres_decaissement import annuler_ordre_decaissement, create_ordre_decaissement
 from app.models.budget import BudgetExercice, BudgetPoste, StatutBudget
@@ -515,3 +519,98 @@ async def test_dotation_listee_meme_sans_disponible_libre_et_fermee_a_la_cloture
     (decrite,) = await fin.decrire_dotations(db_session, req.id)
     assert decrite["statut"] == "CLOTUREE"
     assert decrite["consomme"] == Decimal("300")
+
+
+# --- Clôture sous les verrous de la vraie base ---------------------------------
+# Le schéma de test vient de `create_all`, qui n'installe aucun déclencheur : sans
+# cette fixture, une clôture refusée par la base passait les tests.
+
+VERROUS = (
+    ("lignes_requisition", "BEFORE INSERT OR DELETE OR UPDATE", "prevent_ligne_requisition_change_after_final"),
+    ("requisitions", "BEFORE UPDATE", "prevent_requisition_sensitive_update_after_final"),
+)
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def verrous(async_engine):
+    # À demander AVANT `db_session` : retirée après elle, sinon ses verrous bloquent.
+    chemin = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "20261227_cloture_reliquat.py"
+    spec = importlib.util.spec_from_file_location("cloture_reliquat_verrous", chemin)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    async with async_engine.begin() as conn:
+        await conn.exec_driver_sql("SET LOCAL lock_timeout = '5s'")
+        await conn.exec_driver_sql(migration.fonction_lignes())
+        await conn.exec_driver_sql(migration.fonction_requisitions())
+        for table, quand, fonction in VERROUS:
+            await conn.exec_driver_sql(
+                f"CREATE TRIGGER test_verrou_{table} {quand} ON {table} FOR EACH ROW EXECUTE FUNCTION {fonction}()"
+            )
+    try:
+        yield
+    finally:
+        async with async_engine.begin() as conn:
+            await conn.exec_driver_sql("SET LOCAL lock_timeout = '5s'")
+            for table, _, fonction in VERROUS:
+                await conn.exec_driver_sql(f"DROP TRIGGER IF EXISTS test_verrou_{table} ON {table}")
+                await conn.exec_driver_sql(f"DROP FUNCTION IF EXISTS {fonction}()")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("paye", [False, True])
+async def test_cloture_passe_les_verrous(verrous, db_session, paye):
+    org, demandeur, secretaire, service, postes, _ = await _setup(db_session)
+    req = await _requisition_approuvee(db_session, org, demandeur, service, postes[0])
+    r = await _reunion(db_session, org, service, postes[0], "300")
+    imp = await fin.proposer_imputation(db_session, remboursement=r, requisition_id=req.id, user=secretaire)
+    ordre = await fin.autoriser_imputation(db_session, imputation=imp, user=demandeur)
+    if paye:
+        ordre.statut = "PAYE"
+    await db_session.commit()
+
+    req, rendu = await fin.cloturer_reliquat(db_session, tenant_id=org.id, requisition_id=req.id, user=demandeur)
+    await db_session.commit()
+    await db_session.refresh(req)
+    assert rendu == Decimal("700")
+    assert req.montant_total == Decimal("300")
+    assert req.montant_avant_cloture == Decimal("1000")
+    assert (req.status == "PAYEE") is paye
+    assert await _engage(db_session, postes[0]) == Decimal("300")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "drapeau, requete",
+    [
+        ("off", "UPDATE lignes_requisition SET montant_total = 300, montant_avant_cloture = 1000 WHERE requisition_id = :id"),
+        ("on", "UPDATE lignes_requisition SET montant_total = 2000, montant_avant_cloture = 1000 WHERE requisition_id = :id"),
+        ("on", "UPDATE lignes_requisition SET montant_total = 300 WHERE requisition_id = :id"),
+        ("on", "UPDATE lignes_requisition SET montant_total = 300, montant_avant_cloture = 1000, description = 'x' WHERE requisition_id = :id"),
+        ("on", "DELETE FROM lignes_requisition WHERE requisition_id = :id"),
+        ("off", "UPDATE requisitions SET montant_total = 300, montant_avant_cloture = 1000, reliquat_cloture_le = now() WHERE id = :id"),
+        ("on", "UPDATE requisitions SET montant_total = 2000, montant_avant_cloture = 1000, reliquat_cloture_le = now() WHERE id = :id"),
+        ("on", "UPDATE requisitions SET montant_total = 300 WHERE id = :id"),
+        ("on", "UPDATE requisitions SET montant_total = 300, montant_avant_cloture = 1000, reliquat_cloture_le = now(), objet = 'x' WHERE id = :id"),
+    ],
+)
+async def test_verrous_refusent_tout_le_reste(verrous, db_session, drapeau, requete):
+    org, demandeur, _, service, postes, _ = await _setup(db_session)
+    req = await _requisition_approuvee(db_session, org, demandeur, service, postes[0])
+    req.decaissement_progressif = True
+    await db_session.commit()
+    await db_session.execute(text(f"SET LOCAL onec.cloture_reliquat = '{drapeau}'"))
+    with pytest.raises(DBAPIError, match="interdite"):
+        await db_session.execute(text(requete), {"id": req.id})
+
+
+@pytest.mark.asyncio
+async def test_erreur_500_garde_les_en_tetes_cors():
+    """Sans eux, le navigateur masque l'erreur derrière une panne de réseau."""
+    from starlette.middleware.cors import CORSMiddleware
+
+    from app.core.alerts import ErrorTrackingMiddleware
+    from app.main import app
+
+    # `user_middleware` va de l'extérieur vers l'intérieur.
+    ordre = [m.cls for m in app.user_middleware]
+    assert ordre.index(CORSMiddleware) < ordre.index(ErrorTrackingMiddleware)
