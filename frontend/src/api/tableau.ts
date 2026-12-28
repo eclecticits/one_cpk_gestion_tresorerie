@@ -44,6 +44,10 @@ export interface TableauReglages {
   formation_retour?: ExigenceFormation
   /** Interruption minimale, en années civiles complètes, pour être « de retour ». */
   retour_annees_min?: number
+  /** Codes des postes de recette qui portent la cotisation, par exercice budgétaire. */
+  postes_cotisation?: Record<string, string[]>
+  /** Postes de recette du budget de chaque exercice (lecture seule). */
+  postes_cotisation_options?: Record<string, Array<{ code: string; libelle: string }>>
   /** Seules les colonnes de situation de la catégorie y figurent. */
   bareme?: Record<string, Partial<Record<CritereTableau, ModeCritere>>>
 }

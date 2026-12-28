@@ -7,7 +7,8 @@ notes qu'on lui passe : à l'appelant de décider lesquelles il a le droit de vo
 Les articles portent la nature et l'exercice réels. Un versement partiel d'une
 note s'impute d'abord sur la dette la plus ancienne ; le surplus devient une
 avance N+1, jamais un reste négatif. Une créance sans nature se range par son
-poste, selon les « Paramètres notes de débit ».
+poste, selon les « Paramètres notes de débit » ; à défaut, les postes de
+cotisation réglés au Tableau pour l'exercice budgétaire disent si c'en est une.
 """
 
 from __future__ import annotations
@@ -29,11 +30,17 @@ from app.domain.notes_debit import (
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.budget import BudgetPoste
+from app.models.budget import BudgetExercice, BudgetPoste
 from app.models.encaissement import Encaissement, EncaissementArticle
 from app.models.expert_comptable import ExpertComptable
 from app.services.encaissement_ventilation import payes_par_article
-from app.services.notes_debit_rattachements import Classeur, categorie_membre, classeur, colonne_situation
+from app.services.notes_debit_rattachements import (
+    Classeur,
+    _sans_accents,
+    categorie_membre,
+    classeur,
+    colonne_situation,
+)
 
 COLONNES_SITUATION = (
     "cotisations_anterieures",
@@ -48,16 +55,45 @@ def argent(valeur: Decimal) -> str:
     return str(valeur.quantize(Decimal("0.01")))
 
 
+async def postes_cotisation_tableau(db: AsyncSession, organisation_id: int) -> dict[int, set[str]]:
+    """Les postes de recette qui portent la cotisation, par exercice budgétaire (réglages du Tableau)."""
+    from app.modules.tableau.models import TableauReglagesConseil
+    from app.modules.tableau.verdict import TableauReglages
+
+    reglages = (
+        await db.execute(
+            select(TableauReglagesConseil.reglages).where(TableauReglagesConseil.organisation_id == organisation_id)
+        )
+    ).scalar_one_or_none()
+    return {int(annee): set(codes) for annee, codes in TableauReglages.from_dict(reglages).postes_cotisation.items()}
+
+
+def _colonne_poste_cotisation(
+    postes_cotisation: dict[int, set[str]], *, code: str | None, exercice_budget: int, libelle: str, poste_libelle: str | None
+) -> str | None:
+    """La colonne d'une ligne sans nature imputée à un poste de cotisation ; None sinon.
+
+    Une pénalité enregistrée sur un poste de cotisation reste une pénalité.
+    """
+    if not code or code.strip().upper() not in postes_cotisation.get(exercice_budget, ()):
+        return None
+    if "penalit" in _sans_accents(libelle):
+        return None
+    return "cotisations_anterieures" if "arriere" in _sans_accents(poste_libelle) else "cotisation_n"
+
+
 def calculer_situation(
     lignes: list[tuple[Any, Any]],
     articles: dict[uuid.UUID, list[dict[str, Any]]],
     rattachements: Classeur,
     annee: int,
+    postes_cotisation: dict[int, set[str]] | None = None,
 ) -> dict[uuid.UUID, dict[str, Any]]:
     """Un groupe par expert : montants par colonne, règlements, reste, avance.
 
     `lignes` : (note, expert) ; `articles` : les articles de chaque note, tels
-    que `_articles_par_note` les donne.
+    que `_articles_par_note` les donne ; `postes_cotisation` : voir
+    `postes_cotisation_tableau`.
     """
     zero = Decimal("0.00")
     categories_cotisation = {COTISATION_ANNUELLE, ARRIERE_COTISATION}
@@ -155,7 +191,14 @@ def calculer_situation(
             elif categorie == LEGACY:
                 poste = article.get("poste_code") or note.budget_poste_code
                 cle = colonne_situation(
-                    rattachements.colonne(poste, categorie_expert, libelle),
+                    rattachements.colonne(poste, categorie_expert, libelle)
+                    or _colonne_poste_cotisation(
+                        postes_cotisation or {},
+                        code=poste,
+                        exercice_budget=int(article.get("poste_exercice") or exercice_note),
+                        libelle=libelle,
+                        poste_libelle=article.get("poste_libelle") or note.budget_poste_libelle,
+                    ),
                     libelle=libelle,
                     exercice=exercice_article,
                     annee=annee,
@@ -184,15 +227,16 @@ async def articles_par_note(db: AsyncSession, note_ids: list[uuid.UUID]) -> dict
         return {}
     lignes = (
         await db.execute(
-            select(EncaissementArticle, BudgetPoste.code)
+            select(EncaissementArticle, BudgetPoste.code, BudgetPoste.libelle, BudgetExercice.annee)
             .outerjoin(BudgetPoste, BudgetPoste.id == EncaissementArticle.budget_poste_id)
+            .outerjoin(BudgetExercice, BudgetExercice.id == BudgetPoste.exercice_id)
             .where(EncaissementArticle.encaissement_id.in_(note_ids))
             .order_by(EncaissementArticle.encaissement_id, EncaissementArticle.sort_order)
         )
     ).all()
     payes = await payes_par_article(db, note_ids)
     resultat: dict[uuid.UUID, list[dict[str, Any]]] = {}
-    for article, code in lignes:
+    for article, code, poste_libelle, poste_exercice in lignes:
         resultat.setdefault(article.encaissement_id, []).append(
             {
                 "id": str(article.id),
@@ -207,6 +251,9 @@ async def articles_par_note(db: AsyncSession, note_ids: list[uuid.UUID]) -> dict
                 "prix_unitaire": str(article.prix_unitaire),
                 "montant": str(article.montant),
                 "poste_code": code,
+                "poste_libelle": poste_libelle,
+                # L'année du budget dont vient ce code : le même code peut changer de sens ensuite.
+                "poste_exercice": poste_exercice,
             }
         )
     return resultat
@@ -363,7 +410,13 @@ async def cotisations_par_numero(db: AsyncSession, organisation_id: int, annee: 
     groupes: dict[uuid.UUID, dict[str, Any]] = {}
     if lignes:
         articles = await articles_par_note(db, [note.id for note, _ in lignes])
-        groupes = calculer_situation(lignes, articles, await classeur(db, organisation_id), annee)
+        groupes = calculer_situation(
+            lignes,
+            articles,
+            await classeur(db, organisation_id),
+            annee,
+            await postes_cotisation_tableau(db, organisation_id),
+        )
 
     resultat: dict[str, dict[str, Any]] = {}
     for groupe in groupes.values():

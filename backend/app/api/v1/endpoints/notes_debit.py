@@ -651,13 +651,17 @@ async def situation_membres(
     lignes = await _notes_jusqu_a(db, user, tenant_id, annee, *conditions)
     articles = await _articles_par_note(db, [note.id for note, _ in lignes])
     from app.services.notes_debit_rattachements import classeur
-    from app.services.notes_debit_situation import calculer_situation
+    from app.services.notes_debit_situation import calculer_situation, postes_cotisation_tableau
 
     # Les réglages « Paramètres notes de débit » rangent par leur poste les
     # créances qui n'ont pas de nature : une note ancienne n'a qu'un poste et
     # un libellé, et « Autres créances » n'est pas le défaut d'un poste connu.
     rattachements = await classeur(db, tenant_id)
-    groupes = calculer_situation(lignes, articles, rattachements, annee)
+    # Les postes de cotisation réglés au Tableau valent ici aussi : les deux pages
+    # doivent dire la même chose de la cotisation d'un membre.
+    groupes = calculer_situation(
+        lignes, articles, rattachements, annee, await postes_cotisation_tableau(db, tenant_id)
+    )
     zero = Decimal("0.00")
 
     # Attestations comptables de l'exercice : elles s'affichent à côté de la

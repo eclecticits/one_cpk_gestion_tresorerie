@@ -201,6 +201,9 @@ class TableauReglages:
     formation_retour: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_FORMATION_RETOUR))
     # Interruption minimale, en années civiles complètes, pour être « de retour ».
     retour_annees_min: int = DEFAULT_RETOUR_ANNEES_MIN
+    # Postes de recette qui portent la cotisation, par exercice budgétaire :
+    # {"2026": ["I.3.1", "I.3.5"]}. Les codes changent d'un budget à l'autre.
+    postes_cotisation: dict[str, list[str]] = field(default_factory=dict)
     # Année de retour par N° d'ordre normalisé, lue des sorties et des statuts au
     # chargement (`service.reglages_conseil`) ; jamais enregistrée avec les réglages.
     retours: dict[str, int] = field(default_factory=dict)
@@ -217,6 +220,7 @@ class TableauReglages:
             valeurs["formation_paliers"] = _paliers_valides(valeurs["formation_paliers"])
         if "formation_retour" in valeurs:
             valeurs["formation_retour"] = _palier_retour_valide(valeurs["formation_retour"])
+        valeurs["postes_cotisation"] = _postes_cotisation_valides(valeurs.get("postes_cotisation"))
         if "retour_annees_min" in valeurs:
             annees = valeurs["retour_annees_min"]
             valeurs["retour_annees_min"] = (
@@ -369,6 +373,18 @@ def _palier_retour_valide(data: Any) -> dict[str, Any]:
     if not isinstance(data, dict):
         return dict(DEFAULT_FORMATION_RETOUR)
     return _exigence_lue(data)
+
+
+def _postes_cotisation_valides(data: Any) -> dict[str, list[str]]:
+    """Codes de poste par exercice, sans doublon ; un exercice sans poste disparaît."""
+    postes: dict[str, list[str]] = {}
+    for annee, codes in (data.items() if isinstance(data, dict) else ()):
+        if not re.fullmatch(r"20\d{2}", str(annee)) or not isinstance(codes, list):
+            continue
+        propres = {c.strip().upper() for c in codes if isinstance(c, str) and c.strip()}
+        if propres:
+            postes[str(annee)] = sorted(propres)
+    return postes
 
 
 def _paliers_valides(data: Any) -> list[dict[str, Any]]:

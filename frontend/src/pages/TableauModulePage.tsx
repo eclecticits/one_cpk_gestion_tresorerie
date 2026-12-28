@@ -71,6 +71,7 @@ import {
   type TableauStats,
 } from '../api/tableau'
 import styles from './TableauModulePage.module.css'
+import PostesCotisation from '../components/tableau/PostesCotisation'
 import TableauSignatureSceau from '../components/tableau/TableauSignatureSceau'
 import TableauTransferts from '../components/tableau/TableauTransferts'
 import { anneeDeStage, DUREE_STAGE_ANNEES, formatDateCourte } from '../utils/stage'
@@ -3440,6 +3441,15 @@ export default function TableauModulePage() {
                     </select>
                   </div>
                 </div>
+
+                <PostesCotisation
+                  key={selectedImport?.exercice}
+                  exercice={selectedImport?.exercice}
+                  postes={reglages.postes_cotisation ?? {}}
+                  options={reglages.postes_cotisation_options ?? {}}
+                  modifiable={canSettings}
+                  onChange={postes_cotisation => setReglages(r => ({ ...r, postes_cotisation }))}
+                />
 
                 <ReglesParCategorie
                   reglages={reglages}

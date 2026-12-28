@@ -536,6 +536,8 @@ class TableauReglagesIn(BaseModel):
     formation_retour: dict[str, Any] | None = None
     # Interruption minimale, en années civiles complètes, pour être « de retour ».
     retour_annees_min: int | None = Field(default=None, ge=1, le=20)
+    # Postes de recette qui portent la cotisation, par exercice : {"2026": ["I.3.1", "I.3.5"]}.
+    postes_cotisation: dict[str, list[str]] | None = Field(default=None, max_length=50)
 
 
 class TableauAssistantIn(BaseModel):

@@ -3153,7 +3153,60 @@ async def get_reglages(
     if imp is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import introuvable")
     reglages = await reglages_conseil(db, organisation_id)
-    return {**reglages.a_enregistrer(), "bareme": _bareme_reglages(), "unites_options": await _unites_options(db, organisation_id)}
+    return await _reglages_affiches(db, organisation_id, reglages.a_enregistrer())
+
+
+async def _reglages_affiches(db: AsyncSession, organisation_id: int, reglages: dict[str, Any]) -> dict[str, Any]:
+    """Les réglages, avec ce que la page propose pour les choisir."""
+    return {
+        **reglages,
+        "bareme": _bareme_reglages(),
+        "unites_options": await _unites_options(db, organisation_id),
+        "postes_cotisation_options": await _postes_cotisation_options(db, organisation_id),
+    }
+
+
+async def _postes_cotisation_options(db: AsyncSession, organisation_id: int) -> dict[str, list[dict[str, str]]]:
+    """Les postes de recette du budget de chaque exercice, sans les rubriques de regroupement."""
+    from app.models.budget import BudgetExercice, BudgetPoste
+
+    lignes = (await db.execute(
+        select(BudgetExercice.annee, BudgetPoste.id, BudgetPoste.code, BudgetPoste.libelle, BudgetPoste.parent_id, BudgetPoste.parent_code)
+        .join(BudgetExercice, BudgetExercice.id == BudgetPoste.exercice_id)
+        .where(
+            BudgetPoste.organisation_id == organisation_id,
+            BudgetExercice.organisation_id == organisation_id,
+            BudgetPoste.is_deleted.is_(False),
+            BudgetPoste.active.is_(True),
+            func.upper(BudgetPoste.type) == "RECETTE",
+        )
+        .order_by(BudgetExercice.annee, BudgetPoste.code)
+    )).all()
+    parents_id = {ligne.parent_id for ligne in lignes if ligne.parent_id}
+    parents_code = {(ligne.annee, ligne.parent_code) for ligne in lignes if ligne.parent_code}
+    options: dict[str, list[dict[str, str]]] = {}
+    for ligne in lignes:
+        if ligne.id in parents_id or (ligne.annee, ligne.code) in parents_code:
+            continue
+        options.setdefault(str(ligne.annee), []).append({"code": ligne.code.strip().upper(), "libelle": ligne.libelle})
+    return options
+
+
+async def _verifier_postes_cotisation(
+    db: AsyncSession, organisation_id: int, avant: dict[str, list[str]], apres: dict[str, list[str]]
+) -> None:
+    """Refuse un code ajouté qui n'est pas au budget de son exercice ; un code déjà réglé reste permis."""
+    ajouts = {annee: set(codes) - set(avant.get(annee, [])) for annee, codes in apres.items()}
+    if not any(ajouts.values()):
+        return
+    options = await _postes_cotisation_options(db, organisation_id)
+    for annee, codes in ajouts.items():
+        inconnus = sorted(codes - {poste["code"] for poste in options.get(annee, [])})
+        if inconnus:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Poste de recette introuvable au budget {annee} : {', '.join(inconnus)}.",
+            )
 
 
 async def _unites_options(db: AsyncSession, organisation_id: int) -> list[dict[str, Any]]:
@@ -3226,9 +3279,11 @@ async def set_reglages(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Import introuvable")
     ligne = await _ligne_reglages(db, organisation_id)
     current = dict((ligne.reglages if ligne else None) or {})
+    postes_avant = verdict_engine.TableauReglages.from_dict(current).postes_cotisation
     current.update({k: v for k, v in reglages.items() if v is not None})
     # valider via le dataclass (ignore les clés inconnues)
     validated = verdict_engine.TableauReglages.from_dict(current)
+    await _verifier_postes_cotisation(db, organisation_id, postes_avant, validated.postes_cotisation)
     reglages_valides = validated.a_enregistrer()
     if ligne is None:
         ligne = TableauReglagesConseil(organisation_id=organisation_id)
@@ -3238,7 +3293,7 @@ async def set_reglages(
     # Les mêmes réglages valent pour tous les exercices : chacun est à recalculer.
     await invalider_tous_exercices(db, organisation_id)
     await db.commit()
-    return {**reglages_valides, "bareme": _bareme_reglages(), "unites_options": await _unites_options(db, organisation_id)}
+    return await _reglages_affiches(db, organisation_id, reglages_valides)
 
 
 async def export_tableau(

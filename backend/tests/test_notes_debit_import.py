@@ -1658,6 +1658,73 @@ async def test_le_tableau_lit_la_cotisation_dans_la_situation_des_notes(db_sessi
 
 
 @pytest.mark.asyncio
+async def test_les_postes_de_cotisation_du_tableau_reconnaissent_une_ligne_sans_nature(db_session):
+    """« Relevé » sur un poste de cotisation est une cotisation, pour l'exercice réglé seulement."""
+    from fastapi import HTTPException
+
+    from app.modules.tableau.models import TableauImport
+    from app.modules.tableau.service import get_reglages, set_reglages
+    from app.services.notes_debit_situation import cotisations_par_numero
+
+    db = db_session
+    org, user, service, postes, experts = await _contexte(db)
+
+    def note(numero: str, expert, poste, libelle: str, paye: int) -> Encaissement:
+        return Encaissement(
+            organisation_id=org.id, numero_recu=numero, type_client="expert_comptable",
+            expert_comptable_id=expert.id, libelle=libelle, montant=Decimal(500),
+            montant_total=Decimal(500), montant_paye=Decimal(paye), montant_percu=Decimal(paye),
+            devise_perception="USD", taux_change_applique=1, budget_poste_id=poste.id,
+            budget_poste_code=poste.code, budget_poste_libelle=poste.libelle, service_id=service.id,
+            statut_paiement="complet" if paye >= 500 else "non_paye",
+            mode_paiement="cash", canal="CAISSE", created_by=user.id,
+            date_encaissement=datetime(2026, 2, 1, tzinfo=timezone.utc),
+        )
+
+    notes = [
+        note("ND-P-1", experts["ec"], postes["cot"], "Relevé", 500),
+        note("ND-P-2", experts["sal"], postes["cot"], "Pénalité pour absence", 0),
+        note("ND-P-3", experts["sec"], postes["arr"], "Relevé", 0),
+    ]
+    db.add_all(notes)
+    imp = TableauImport(
+        organisation_id=org.id, user_id=user.id, date_situation=datetime(2026, 12, 1).date(),
+        file_name="t.xlsx", exercice="2026", status="completed",
+    )
+    db.add(imp)
+    await db.flush()
+    # La première note a une ligne : l'année vient alors du budget de son poste.
+    db.add(EncaissementArticle(
+        organisation_id=org.id, encaissement_id=notes[0].id, libelle="Relevé", quantite=1,
+        prix_unitaire=Decimal(500), montant=Decimal(500), sort_order=0, budget_poste_id=postes["cot"].id,
+    ))
+    await db.commit()
+    ec, sal, sec = (cle_numero_ordre(experts[k].numero_ordre) for k in ("ec", "sal", "sec"))
+
+    assert await cotisations_par_numero(db, org.id, 2026) == {}
+
+    # Un autre exercice ne dit rien des postes de 2026 ; un code hors budget est refusé.
+    with pytest.raises(HTTPException) as refus:
+        await set_reglages(db, org.id, imp.id, {"postes_cotisation": {"2025": [postes["cot"].code]}})
+    assert refus.value.status_code == 422
+
+    codes = [postes["cot"].code, postes["arr"].code]
+    await set_reglages(db, org.id, imp.id, {"postes_cotisation": {"2026": codes}})
+    lus = await get_reglages(db, org.id, imp.id)
+    assert lus["postes_cotisation"] == {"2026": sorted(c.upper() for c in codes)}
+    assert {p["code"] for p in lus["postes_cotisation_options"]["2026"]} >= {c.upper() for c in codes}
+
+    cotisations = await cotisations_par_numero(db, org.id, 2026)
+    assert cotisations[ec]["etat"] == "payee" and cotisations[ec]["du_n"] == "500.00"
+    assert sal not in cotisations  # la pénalité reste une pénalité
+    assert cotisations[sec]["du_anterieur"] == "500.00" and cotisations[sec]["etat"] == "non_payee"
+
+    # Enregistrer un autre réglage garde les postes.
+    await set_reglages(db, org.id, imp.id, {"age_seuil": 61})
+    assert (await get_reglages(db, org.id, imp.id))["postes_cotisation"]["2026"]
+
+
+@pytest.mark.asyncio
 async def test_creer_la_fiche_d_un_membre_du_tableau_en_evitant_le_doublon(db_session):
     from fastapi import HTTPException
 
