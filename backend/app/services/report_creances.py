@@ -41,6 +41,7 @@ from app.models.payment_history import PaymentHistory
 from app.models.report_creance import REPORT_ACTIVE, REPORT_ANNULE, REPORT_REMPLACE, ReportCreance
 from app.services.encaissement_repartition import repartir
 from app.services.encaissement_ventilation import restes_par_poste
+from app.utils.budget_code import cle_tri_code_budget
 
 #: En deçà, le reste dû est un arrondi, pas une créance.
 SEUIL_RESTE = Decimal("0.01")
@@ -155,11 +156,11 @@ async def _exercice_suivant(db: AsyncSession, *, organisation_id: int, annee: in
 
 
 async def _creances_a_reporter(
-    db: AsyncSession, *, organisation_id: int, poste_ids: set[int]
+    db: AsyncSession, *, organisation_id: int, poste_ids: set[int], verrouiller: bool = True
 ) -> list[Encaissement]:
     """Les notes avec un reste dû qui se recouvrent encore sur ces postes.
 
-    Verrouillées : un versement concurrent changerait le reste pendant qu'on le
+    Verrouillées (sauf pour un simple aperçu) : un versement concurrent changerait le reste pendant qu'on le
     reporte. Même ordre que le paiement — l'encaissement d'abord.
     """
     article_sur_poste = exists().where(
@@ -171,38 +172,28 @@ async def _creances_a_reporter(
         ReportCreance.statut == REPORT_ACTIVE,
         ReportCreance.poste_cible_id.in_(poste_ids),
     )
-    return list(
-        (
-            await db.execute(
-                select(Encaissement)
-                .where(
-                    Encaissement.organisation_id == organisation_id,
-                    Encaissement.est_proforma.is_(False),
-                    Encaissement.is_deleted.is_(False),
-                    Encaissement.statut_operation == "ACTIVE",
-                    Encaissement.impact_budgetaire.is_(True),
-                    Encaissement.montant_total - Encaissement.montant_paye >= SEUIL_RESTE,
-                    or_(Encaissement.budget_poste_id.in_(poste_ids), article_sur_poste, report_vers_poste),
-                )
-                .order_by(Encaissement.id)
-                .with_for_update()
-            )
-        ).scalars().all()
+    requete = (
+        select(Encaissement)
+        .where(
+            Encaissement.organisation_id == organisation_id,
+            Encaissement.est_proforma.is_(False),
+            Encaissement.is_deleted.is_(False),
+            Encaissement.statut_operation == "ACTIVE",
+            Encaissement.impact_budgetaire.is_(True),
+            Encaissement.montant_total - Encaissement.montant_paye >= SEUIL_RESTE,
+            or_(Encaissement.budget_poste_id.in_(poste_ids), article_sur_poste, report_vers_poste),
+        )
+        .order_by(Encaissement.id)
     )
+    if verrouiller:
+        requete = requete.with_for_update()
+    return list((await db.execute(requete)).scalars().all())
 
 
-async def reporter_creances_exercice(
-    db: AsyncSession,
-    *,
-    organisation_id: int,
-    exercice: BudgetExercice,
-    user_id: uuid.UUID | None,
-) -> dict[str, Any]:
-    """Reporte le reste dû des notes de `exercice` vers les arriérés de N+1.
-
-    Idempotent : une part déjà reportée ne l'est pas deux fois. Refuse tout,
-    sans rien écrire, si un poste concerné n'a pas de poste d'arriérés.
-    """
+async def _parts_a_reporter(
+    db: AsyncSession, *, organisation_id: int, exercice: BudgetExercice, verrouiller: bool = True
+) -> tuple[dict[int, BudgetPoste], list[tuple[Encaissement, int, Decimal]], list[ReportCreance]]:
+    """Les postes de l'exercice, ce qui reste dû sur chacun, et les reports à remplacer."""
     postes_source = {
         poste.id: poste
         for poste in (
@@ -214,7 +205,9 @@ async def reporter_creances_exercice(
             )
         ).scalars().all()
     }
-    creances = await _creances_a_reporter(db, organisation_id=organisation_id, poste_ids=set(postes_source))
+    creances = await _creances_a_reporter(
+        db, organisation_id=organisation_id, poste_ids=set(postes_source), verrouiller=verrouiller
+    )
 
     # Parts à reporter : (encaissement, poste d'origine, montant), plus les
     # reports vivants que ce report remplace.
@@ -250,7 +243,85 @@ async def reporter_creances_exercice(
             for r in await reports_actifs(db, organisation_id=organisation_id, encaissement_id=enc.id)
             if r.poste_cible_id in postes_source
         )
+    return postes_source, parts, remplaces
 
+
+async def apercu_report_exercice(
+    db: AsyncSession, *, organisation_id: int, exercice: BudgetExercice
+) -> dict[str, Any]:
+    """Ce que la clôture reporterait, poste par poste, sans rien écrire ni verrouiller.
+
+    Donne aussi les postes de recettes de N+1 qui peuvent recevoir des arriérés :
+    ceux du dernier niveau, un groupe n'étant que la somme de ses sous-postes.
+    """
+    postes_source, parts, _remplaces = await _parts_a_reporter(
+        db, organisation_id=organisation_id, exercice=exercice, verrouiller=False
+    )
+    cible = await _exercice_suivant(db, organisation_id=organisation_id, annee=exercice.annee)
+    recettes: list[BudgetPoste] = []
+    if cible is not None:
+        recettes = [
+            poste
+            for poste in (
+                await db.execute(
+                    select(BudgetPoste).where(
+                        BudgetPoste.organisation_id == organisation_id,
+                        BudgetPoste.exercice_id == cible.id,
+                        BudgetPoste.is_deleted.is_(False),
+                    )
+                )
+            ).scalars().all()
+            if (poste.type or "").upper() == "RECETTE"
+        ]
+    parents = {poste.parent_id for poste in recettes}
+    designes = {(postes_source[poste_id].code_poste_arrieres or "").strip() for _enc, poste_id, _m in parts}
+
+    montants: dict[int, Decimal] = defaultdict(Decimal)
+    notes: dict[int, set[uuid.UUID]] = defaultdict(set)
+    for enc, poste_id, montant in parts:
+        montants[poste_id] += montant
+        notes[poste_id].add(enc.id)
+    return {
+        "annee": exercice.annee,
+        "exercice_cible": exercice.annee + 1,
+        "etat_cible": "absent" if cible is None else "cloture" if cible.statut == StatutBudget.CLOTURE else "ouvert",
+        "notes": len({enc.id for enc, _poste_id, _montant in parts}),
+        "montant": str(sum(montants.values(), Decimal("0.00"))),
+        "postes": [
+            {
+                "poste_id": poste.id,
+                "code": poste.code,
+                "libelle": poste.libelle,
+                "reste_du": str(montants[poste.id]),
+                "notes": len(notes[poste.id]),
+                "code_poste_arrieres": (poste.code_poste_arrieres or "").strip() or None,
+            }
+            for poste in sorted((postes_source[pid] for pid in montants), key=lambda p: cle_tri_code_budget(p.code))
+        ],
+        "cibles": [
+            {"code": poste.code, "libelle": poste.libelle}
+            for poste in sorted(recettes, key=lambda p: cle_tri_code_budget(p.code))
+            # Un groupe déjà désigné à la main reste proposé : le report l'accepte.
+            if (poste.active and poste.id not in parents) or poste.code in designes
+        ],
+    }
+
+
+async def reporter_creances_exercice(
+    db: AsyncSession,
+    *,
+    organisation_id: int,
+    exercice: BudgetExercice,
+    user_id: uuid.UUID | None,
+) -> dict[str, Any]:
+    """Reporte le reste dû des notes de `exercice` vers les arriérés de N+1.
+
+    Idempotent : une part déjà reportée ne l'est pas deux fois. Refuse tout,
+    sans rien écrire, si un poste concerné n'a pas de poste d'arriérés.
+    """
+    postes_source, parts, remplaces = await _parts_a_reporter(
+        db, organisation_id=organisation_id, exercice=exercice
+    )
     if not parts:
         return {"notes_reportees": 0, "montant_reporte": "0.00", "postes": []}
 

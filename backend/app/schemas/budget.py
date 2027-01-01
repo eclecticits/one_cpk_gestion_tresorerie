@@ -117,6 +117,11 @@ class BudgetPosteArrieresUpdate(DecimalBaseModel):
     code_poste_arrieres: str | None = None
 
 
+class BudgetClotureRequest(DecimalBaseModel):
+    #: Id du poste de l'exercice clôturé -> code du poste d'arriérés de l'exercice suivant.
+    postes_arrieres: dict[int, str] = {}
+
+
 class BudgetPosteUpdate(DecimalBaseModel):
     code: str | None = None
     libelle: str | None = None
@@ -135,6 +140,8 @@ class BudgetPosteImportRow(DecimalBaseModel):
     plafond: Decimal = Decimal("0")
     parent_code: str | None = None
     parent_id: int | None = None
+    #: Facultatif : rejoint le fil de commentaires de la ligne.
+    commentaire: str | None = None
 
 
 class BudgetPosteImportRequest(DecimalBaseModel):
@@ -152,6 +159,7 @@ class BudgetPosteImportResponse(DecimalBaseModel):
     created: int = 0
     updated: int = 0
     skipped: int = 0
+    commentaires: int = 0
     error_count: int = 0
     total_lignes: int = 0
     errors: list[dict] = []

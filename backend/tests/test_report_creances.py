@@ -404,3 +404,90 @@ async def test_la_note_et_le_budget_suivant_disent_ou_est_passee_la_dette(db_ses
     assert [(r["poste_id"], r["montant"], r["notes"]) for r in recus] == [(p["arr_cot27"].id, "200.00", 1)]
     emis = (await synthese_reports(db, organisation_id=org.id, exercice=ex2026))["reportes"]
     assert [(r["poste_id"], r["montant"]) for r in emis] == [(p["cot26"].id, "200.00")]
+
+
+@pytest.mark.asyncio
+async def test_l_apercu_de_cloture_liste_les_postes_impayes(db_session):
+    from app.api.v1.endpoints.budget import apercu_cloture
+
+    db = db_session
+    org, user, service, _ex2026, ex2027, p = await _contexte(db, correspondance=False)
+    groupe = _poste(org.id, ex2027.id, "R.9", "Arriérés", None)
+    db.add(groupe)
+    await db.flush()
+    p["arr_cot27"].parent_id = p["arr_ins27"].parent_id = groupe.id
+    note = await _note(db, org, user, service, p["cot26"], "300")
+    await _payer(db, org, user, note, "100")
+    await _note(db, org, user, service, p["cot26"], "50")
+    soldee = await _note(db, org, user, service, p["ins26"], "80")
+    await _payer(db, org, user, soldee, "80")
+
+    apercu = await apercu_cloture(annee=2026, user=user, tenant_id=org.id, db=db)
+
+    assert (apercu["exercice_cible"], apercu["etat_cible"]) == (2027, "ouvert")
+    assert (apercu["notes"], apercu["montant"]) == (2, "250.00")
+    assert apercu["postes"] == [{
+        "poste_id": p["cot26"].id, "code": "R.1", "libelle": "Cotisation",
+        "reste_du": "250.00", "notes": 2, "code_poste_arrieres": None,
+    }]
+    # Le groupe R.9 n'est pas proposé, ses sous-postes le sont.
+    assert [c["code"] for c in apercu["cibles"]] == ["R.1", "R.9.1", "R.9.2"]
+    assert await _reports(db, note) == []
+
+
+@pytest.mark.asyncio
+async def test_l_apercu_signale_un_exercice_suivant_absent(db_session):
+    from app.api.v1.endpoints.budget import apercu_cloture
+
+    db = db_session
+    org, user, service, _ex2026, _ex2027, p = await _contexte(db, avec_2027=False)
+    await _note(db, org, user, service, p["cot26"], "300")
+    apercu = await apercu_cloture(annee=2026, user=user, tenant_id=org.id, db=db)
+    assert (apercu["etat_cible"], apercu["cibles"], len(apercu["postes"])) == ("absent", [], 1)
+
+
+@pytest.mark.asyncio
+async def test_la_cloture_enregistre_les_postes_choisis(db_session):
+    from app.api.v1.endpoints.budget import close_budget_exercise
+    from app.schemas.budget import BudgetClotureRequest
+
+    db = db_session
+    org, user, service, ex2026, _ex2027, p = await _contexte(db, correspondance=False)
+    note = await _note(db, org, user, service, p["cot26"], "300")
+    poste_id, org_id, cible_id = p["cot26"].id, org.id, p["arr_cot27"].id
+
+    async def cloturer(choix):
+        return await close_budget_exercise(
+            annee=2026, payload=BudgetClotureRequest(postes_arrieres=choix), user=user, tenant_id=org_id, db=db,
+        )
+
+    # Un code absent de 2027 : refus, et le choix n'est pas gardé non plus.
+    with pytest.raises(HTTPException) as refus:
+        await cloturer({poste_id: "R.7"})
+    await db.rollback()
+    assert refus.value.status_code == 409
+    for objet in (user, p["cot26"], ex2026):
+        await db.refresh(objet)
+    assert (p["cot26"].code_poste_arrieres, ex2026.statut) == (None, StatutBudget.VOTE)
+
+    resultat = await cloturer({poste_id: "R.9.1"})
+    assert resultat["statut"] == StatutBudget.CLOTURE.value
+    await db.refresh(p["cot26"])
+    assert p["cot26"].code_poste_arrieres == "R.9.1"
+    assert [r.poste_cible_id for r in await _reports(db, note)] == [cible_id]
+
+
+@pytest.mark.asyncio
+async def test_la_cloture_refuse_un_poste_d_un_autre_exercice(db_session):
+    from app.api.v1.endpoints.budget import close_budget_exercise
+    from app.schemas.budget import BudgetClotureRequest
+
+    db = db_session
+    org, user, _service, _ex2026, _ex2027, p = await _contexte(db)
+    with pytest.raises(HTTPException) as refus:
+        await close_budget_exercise(
+            annee=2026, payload=BudgetClotureRequest(postes_arrieres={p["cot27"].id: "R.9.1"}),
+            user=user, tenant_id=org.id, db=db,
+        )
+    await db.rollback()
+    assert refus.value.status_code == 404

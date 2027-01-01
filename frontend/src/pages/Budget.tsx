@@ -42,6 +42,7 @@ import { useConfirm } from '../contexts/ConfirmContext'
 import { useToast } from '../hooks/useToast'
 import { useTreeBranchReveal } from '../hooks/useTreeBranchReveal'
 import PageHeader from '../components/PageHeader'
+import ClotureBudgetDialog from '../components/ClotureBudgetDialog'
 // xlsx est lourd : le composant d'import n'est chargé qu'à l'ouverture de la
 // modale (importOpen), pas au chargement de la page Budget.
 const ImportBudgetPostes = lazyWithRetry(() => import('../components/ImportBudgetPostes'))
@@ -189,6 +190,7 @@ export default function Budget() {
   const [openMenuId, setOpenMenuId] = useState<number | null>(null)
   const [collapsedIds, setCollapsedIds] = useState<Set<number>>(() => new Set())
   const [closing, setClosing] = useState(false)
+  const [clotureOpen, setClotureOpen] = useState(false)
   const [reopening, setReopening] = useState(false)
   const [reportingCreances, setReportingCreances] = useState(false)
   const [arrieresLine, setArrieresLine] = useState<BudgetPosteNode | null>(null)
@@ -982,18 +984,18 @@ export default function Budget() {
     }
   }
 
-  const handleCloseExercise = async () => {
+  const handleCloseExercise = () => {
     if (!selectedYear || isClosed || !peutValider) return
-    const confirmed = await confirm({
-      title: `Clôturer l’exercice ${selectedYear} ?`,
-      description: `Cette action bloque toutes les modifications pour cette année. Les notes restées impayées passent en arriérés sur ${selectedYear + 1}.`,
-      confirmText: 'Clôturer',
-      variant: 'danger',
-    })
-    if (!confirmed) return
+    setClotureOpen(true)
+  }
+
+  // Un refus remonte à la fenêtre de clôture, qui l'affiche et relit la liste.
+  const handleConfirmCloture = async (postesArrieres: Record<number, string>) => {
+    if (!selectedYear) return
     try {
       setClosing(true)
-      const res = await closeBudgetExercise(selectedYear)
+      const res = await closeBudgetExercise(selectedYear, postesArrieres)
+      setClotureOpen(false)
       setStatut(res.statut || 'Clôturé')
       await loadBudget()
       await loadReportsCreances()
@@ -1002,9 +1004,7 @@ export default function Budget() {
         `L’année ${selectedYear} est maintenant en lecture seule. ${resumeReport(res.report)}`,
       )
     } catch (err: any) {
-      const detail = detailErreur(err, 'Impossible de clôturer l’exercice.')
-      setError(detail)
-      notifyError('Clôture impossible', detail)
+      throw new Error(detailErreur(err, 'Impossible de clôturer l’exercice.'))
     } finally {
       setClosing(false)
     }
@@ -2543,6 +2543,16 @@ export default function Budget() {
         </div>
       )}
 
+      {clotureOpen && selectedYear && (
+        <ClotureBudgetDialog
+          annee={selectedYear}
+          peutDesigner={peutModifier}
+          enCours={closing}
+          onConfirm={handleConfirmCloture}
+          onClose={() => setClotureOpen(false)}
+        />
+      )}
+
       {arrieresLine && (
         <div className={styles.modal} onClick={() => !arrieresSaving && setArrieresLine(null)}>
           <div className={styles.modalCard} onClick={(e) => e.stopPropagation()}>
@@ -2593,6 +2603,7 @@ export default function Budget() {
             onClose={() => setImportOpen(false)}
             onSuccess={() => {
               loadBudget()
+              loadCommentaires()
             }}
           />
         </Suspense>

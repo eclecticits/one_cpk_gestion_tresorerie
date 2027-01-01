@@ -64,6 +64,7 @@ export async function importBudgetPostes(input: {
     plafond: number
     parent_code?: string | null
     parent_id?: number | null
+    commentaire?: string | null
   }>
 }): Promise<{
   success: boolean
@@ -71,6 +72,7 @@ export async function importBudgetPostes(input: {
   created?: number
   updated?: number
   skipped?: number
+  commentaires?: number
   error_count?: number
   total_lignes?: number
   backup_path?: string | null
@@ -95,10 +97,35 @@ export interface ReportCreancesRefus {
   postes: { poste_id: number; code: string; libelle: string; code_poste_arrieres: string | null; reste_du: string; raison: string }[]
 }
 
+/** Ce que la clôture ferait passer en arriérés. Rien n'est écrit. */
+export interface ApercuCloture {
+  annee: number
+  exercice_cible: number
+  etat_cible: 'ouvert' | 'absent' | 'cloture'
+  notes: number
+  montant: string
+  postes: {
+    poste_id: number
+    code: string
+    libelle: string
+    reste_du: string
+    notes: number
+    code_poste_arrieres: string | null
+  }[]
+  /** Postes de recettes de l'exercice suivant qui peuvent recevoir des arriérés. */
+  cibles: { code: string; libelle: string }[]
+}
+
+export async function getApercuCloture(annee: number): Promise<ApercuCloture> {
+  return apiRequest('GET', `/budget/exercices/${annee}/apercu-cloture`)
+}
+
+/** `postesArrieres` : id du poste clôturé -> code du poste d'arriérés. Enregistrés avec la clôture, ou pas du tout. */
 export async function closeBudgetExercise(
   annee: number,
+  postesArrieres: Record<number, string> = {},
 ): Promise<{ ok: boolean; statut?: string; report?: ReportCreancesResult | null }> {
-  return apiRequest('POST', `/budget/exercices/${annee}/cloture`)
+  return apiRequest('POST', `/budget/exercices/${annee}/cloture`, { postes_arrieres: postesArrieres })
 }
 
 export async function reopenBudgetExercise(

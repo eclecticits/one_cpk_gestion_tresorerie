@@ -41,6 +41,7 @@ from app.services.audit_service import log_action
 from app.services.forecasting import PENDING_REQUISITION_STATUSES
 from app.services.report_creances import (
     annuler_reports_exercice,
+    apercu_report_exercice,
     reporter_creances_exercice,
     synthese_reports,
 )
@@ -49,6 +50,7 @@ from app.utils.budget_code import cle_tri_code_budget
 from app.schemas.budget import (
     BudgetPosteArrieresUpdate,
     BudgetAuditLogOut,
+    BudgetClotureRequest,
     BudgetCommentaireCreate,
     BudgetCommentaireGeneralOut,
     BudgetCommentaireGeneralUpdate,
@@ -605,6 +607,50 @@ async def _relink_budget_commentaires(
     )
 
 
+async def _ajouter_commentaires_importes(
+    db: AsyncSession,
+    *,
+    exercice: BudgetExercice,
+    user: User,
+    commentaires: list[tuple[BudgetPoste, str]],
+) -> int:
+    """Verse au fil de chaque ligne le commentaire lu dans le fichier importé.
+
+    Le fil est en ajout seul : un texte différent s'ajoute aux précédents, et un
+    texte déjà présent n'est pas répété quand on réimporte le même fichier.
+    """
+    if not commentaires:
+        return 0
+    connus = {
+        (code, texte)
+        for code, texte in (
+            await db.execute(
+                select(BudgetPosteCommentaire.code, BudgetPosteCommentaire.texte).where(
+                    BudgetPosteCommentaire.organisation_id == exercice.organisation_id,
+                    BudgetPosteCommentaire.exercice_id == exercice.id,
+                )
+            )
+        ).all()
+    }
+    auteur_nom = f"{getattr(user, 'prenom', '') or ''} {getattr(user, 'nom', '') or ''}".strip()
+    nouveaux = [(poste, texte) for poste, texte in commentaires if (poste.code, texte) not in connus]
+    for poste, texte in nouveaux:
+        db.add(
+            BudgetPosteCommentaire(
+                organisation_id=exercice.organisation_id,
+                exercice_id=exercice.id,
+                code=poste.code,
+                budget_poste_id=poste.id,
+                texte=texte,
+                statut_budget=exercice.statut.value if exercice.statut else None,
+                auteur_id=user.id,
+                auteur_nom=auteur_nom or user.email,
+            )
+        )
+    await db.flush()
+    return len(nouveaux)
+
+
 async def _propager_inclusion(db: AsyncSession, racine: BudgetPoste, inclure: bool) -> None:
     """Applique le drapeau « inclure dans les calculs » à toute la branche.
 
@@ -820,6 +866,7 @@ async def reconcilier_engagements(
 @router.post("/exercices/{annee}/cloture", dependencies=[Depends(has_permission("treso.budget.validate"))])
 async def close_budget_exercise(
     annee: int,
+    payload: BudgetClotureRequest | None = None,
     user: User = Depends(get_current_user),
     tenant_id: int = Depends(get_current_tenant_id),
     db: AsyncSession = Depends(get_db),
@@ -846,6 +893,9 @@ async def close_budget_exercise(
     # Les notes restées impayées ne tombent pas avec l'exercice : leur reste dû
     # passe sur les arriérés de N+1, dans la même transaction que la clôture.
     # S'il manque un poste d'arriérés, rien n'est reporté et rien n'est clôturé.
+    # Les postes désignés dans la fenêtre de clôture suivent le même sort.
+    if payload and payload.postes_arrieres:
+        await _designer_postes_arrieres(db, exercice=exercice, choix=payload.postes_arrieres, user=user)
     report = await reporter_creances_exercice(
         db, organisation_id=tenant_id, exercice=exercice, user_id=user.id
     )
@@ -920,6 +970,18 @@ async def reporter_creances(
     return report
 
 
+@router.get("/exercices/{annee}/apercu-cloture", dependencies=[Depends(has_permission("treso.budget.validate"))])
+async def apercu_cloture(
+    annee: int,
+    user: User = Depends(get_current_user),
+    tenant_id: int = Depends(get_current_tenant_id),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Ce que la clôture ferait passer en arriérés, poste par poste. N'écrit rien."""
+    exercice = await _exercice_de_l_annee(db, annee=annee, tenant_id=tenant_id)
+    return await apercu_report_exercice(db, organisation_id=tenant_id, exercice=exercice)
+
+
 @router.get("/exercices/{annee}/reports-creances")
 async def lister_reports_creances(
     annee: int,
@@ -930,6 +992,61 @@ async def lister_reports_creances(
     """Par poste : ce que l'exercice a reporté en arriérés, et ce qu'il en a reçu."""
     exercice = await _exercice_de_l_annee(db, annee=annee, tenant_id=tenant_id)
     return await synthese_reports(db, organisation_id=tenant_id, exercice=exercice)
+
+
+async def _designer_poste_arrieres(db: AsyncSession, *, line: BudgetPoste, code: str | None, user: User) -> None:
+    """Pose le poste d'arriérés d'une ligne de recette et le journalise, sans valider la transaction."""
+    if (line.type or "").upper() != "RECETTE":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Seul un poste de recette porte des créances à reporter.",
+        )
+    ancien = line.code_poste_arrieres
+    code = (code or "").strip()
+    nouveau = (_normalize_budget_code(code) or code) if code else None
+    line.code_poste_arrieres = nouveau
+    await log_action(
+        db,
+        user_id=user.id,
+        action="BUDGET_POSTE_ARRIERES_DEFINI",
+        target_table="budget_postes",
+        target_id=str(line.id),
+        old_value={"code_poste_arrieres": ancien},
+        new_value={"code_poste_arrieres": nouveau},
+    )
+
+
+async def _designer_postes_arrieres(
+    db: AsyncSession, *, exercice: BudgetExercice, choix: dict[int, str], user: User
+) -> None:
+    """Les postes d'arriérés choisis dans la fenêtre de clôture ; ceux qui ne changent pas sont laissés."""
+    lignes = {
+        line.id: line
+        for line in (
+            await db.execute(
+                select(BudgetPoste).where(
+                    BudgetPoste.id.in_(choix),
+                    BudgetPoste.exercice_id == exercice.id,
+                    BudgetPoste.organisation_id == exercice.organisation_id,
+                )
+            )
+        ).scalars().all()
+    }
+    if len(lignes) != len(choix):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"Poste introuvable dans le budget {exercice.annee}."
+        )
+    changes = [
+        (lignes[poste_id], code) for poste_id, code in choix.items()
+        if (code or "").strip() != (lignes[poste_id].code_poste_arrieres or "").strip()
+    ]
+    if not changes:
+        return
+    # Le même droit que depuis le menu de la ligne : clôturer n'y suffit pas.
+    await has_permission("treso.budget.update")(user=user, db=db)
+    for line, code in changes:
+        await _designer_poste_arrieres(db, line=line, code=code, user=user)
+    await db.flush()
 
 
 @router.put("/postes/{poste_id}/poste-arrieres", response_model=BudgetPosteSummary, dependencies=[Depends(has_permission("treso.budget.update"))])
@@ -958,23 +1075,7 @@ async def definir_poste_arrieres(
     ).scalar_one_or_none()
     if line is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Ligne budgétaire introuvable")
-    if (line.type or "").upper() != "RECETTE":
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Seul un poste de recette porte des créances à reporter.",
-        )
-    ancien = line.code_poste_arrieres
-    code = (payload.code_poste_arrieres or "").strip()
-    line.code_poste_arrieres = (_normalize_budget_code(code) or code) if code else None
-    await log_action(
-        db,
-        user_id=user.id,
-        action="BUDGET_POSTE_ARRIERES_DEFINI",
-        target_table="budget_postes",
-        target_id=str(line.id),
-        old_value={"code_poste_arrieres": ancien},
-        new_value={"code_poste_arrieres": line.code_poste_arrieres},
-    )
+    await _designer_poste_arrieres(db, line=line, code=payload.code_poste_arrieres, user=user)
     await db.commit()
     await db.refresh(line)
     return BudgetPosteSummary(
@@ -2585,7 +2686,12 @@ async def import_budget_postes(
                 errors.append({"ligne": line_no, "code": code, "champ": "plafond", "message": "Plafond invalide"})
                 plafond_decimal = Decimal("0")
 
-        is_empty_row = not code and not libelle and not parent_code_value and (plafond_is_empty or plafond_decimal == 0)
+        commentaire = (row.commentaire or "").strip()
+        # Un commentaire seul n'est pas une ligne vide : sans code, il serait perdu en silence.
+        is_empty_row = (
+            not code and not libelle and not parent_code_value and not commentaire
+            and (plafond_is_empty or plafond_decimal == 0)
+        )
         if is_empty_row:
             skipped_blank_rows += 1
             continue
@@ -2617,6 +2723,7 @@ async def import_budget_postes(
                     "parent_id": row.parent_id,
                     "parent_code": parent_code_value,
                     "plafond": plafond_decimal,
+                    "commentaire": commentaire,
                 }
             )
 
@@ -2659,6 +2766,8 @@ async def import_budget_postes(
     updated_count = 0
     skipped_count = skipped_blank_rows
     backup_path: str | None = None
+    commentaires: list[tuple[BudgetPoste, str]] = []
+    nb_commentaires = 0
 
     try:
         if conflict_mode == "replace_exercise":
@@ -2720,6 +2829,8 @@ async def import_budget_postes(
                     existing.deleted_at = None
                     existing.deleted_by = None
                 await db.flush()
+                if row["commentaire"]:
+                    commentaires.append((existing, row["commentaire"]))
                 updated_count += 1
                 continue
 
@@ -2739,6 +2850,8 @@ async def import_budget_postes(
             db.add(poste)
             await db.flush()
             existing_by_code[code.lower()] = poste
+            if row["commentaire"]:
+                commentaires.append((poste, row["commentaire"]))
             imported_count += 1
 
         lines_res = await db.execute(
@@ -2776,6 +2889,9 @@ async def import_budget_postes(
         # postes. On le réattache aux nouveaux ids : sans ça le fil resterait
         # lisible mais orphelin de toute jointure.
         await _relink_budget_commentaires(db, organisation_id=tenant_id, exercice_id=exercice.id)
+        nb_commentaires = await _ajouter_commentaires_importes(
+            db, exercice=exercice, user=user, commentaires=commentaires
+        )
 
         await db.commit()
     except HTTPException:
@@ -2786,12 +2902,15 @@ async def import_budget_postes(
         raise
 
     message = f"{imported_count} poste(s) créé(s), {updated_count} mis à jour, {skipped_count} ignoré(s)."
+    if nb_commentaires:
+        message += f" {nb_commentaires} commentaire(s) ajouté(s)."
     return BudgetPosteImportResponse(
         success=True,
         imported=imported_count + updated_count,
         created=imported_count,
         updated=updated_count,
         skipped=skipped_count,
+        commentaires=nb_commentaires,
         error_count=0,
         total_lignes=total_rows,
         errors=[],

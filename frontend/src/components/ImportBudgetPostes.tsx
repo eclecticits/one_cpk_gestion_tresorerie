@@ -32,6 +32,7 @@ interface PreviewRow {
   libelle: string
   plafond: number
   parent_code?: string | null
+  commentaire?: string
 }
 
 interface ModuleState {
@@ -68,6 +69,8 @@ const headerAliases: Record<string, string> = {
   code_parent: 'parent_code',
   parent: 'parent_code',
   parentcode: 'parent_code',
+  commentaire: 'commentaire',
+  commentaires: 'commentaire',
 }
 
 const moduleCopy: Record<BudgetType, { label: string; accent: string; templateRows: PreviewRow[]; fileName: string }> = {
@@ -76,9 +79,9 @@ const moduleCopy: Record<BudgetType, { label: string; accent: string; templateRo
     accent: 'depense',
     fileName: 'modele_budget_depenses.xlsx',
     templateRows: [
-      { code: 'II', libelle: 'DEPENSES DE FONCTIONNEMENT', plafond: 0, parent_code: '' },
-      { code: 'II.1', libelle: 'Personnel', plafond: 150000, parent_code: 'II' },
-      { code: 'II.2', libelle: 'Services extérieurs', plafond: 60000, parent_code: 'II' },
+      { code: 'II', libelle: 'DEPENSES DE FONCTIONNEMENT', plafond: 0, parent_code: '', commentaire: '' },
+      { code: 'II.1', libelle: 'Personnel', plafond: 150000, parent_code: 'II', commentaire: 'Deux recrutements prévus' },
+      { code: 'II.2', libelle: 'Services extérieurs', plafond: 60000, parent_code: 'II', commentaire: '' },
     ],
   },
   RECETTE: {
@@ -86,9 +89,9 @@ const moduleCopy: Record<BudgetType, { label: string; accent: string; templateRo
     accent: 'recette',
     fileName: 'modele_budget_recettes.xlsx',
     templateRows: [
-      { code: 'I', libelle: 'RECETTES ORDINAIRES', plafond: 0, parent_code: '' },
-      { code: 'I.1', libelle: 'Cotisations', plafond: 250000, parent_code: 'I' },
-      { code: 'I.2', libelle: 'Produits administratifs', plafond: 90000, parent_code: 'I' },
+      { code: 'I', libelle: 'RECETTES ORDINAIRES', plafond: 0, parent_code: '', commentaire: '' },
+      { code: 'I.1', libelle: 'Cotisations', plafond: 250000, parent_code: 'I', commentaire: 'Selon le nombre de membres inscrits' },
+      { code: 'I.2', libelle: 'Produits administratifs', plafond: 90000, parent_code: 'I', commentaire: '' },
     ],
   },
 }
@@ -166,7 +169,8 @@ const validateAndPrepareRows = (rows: Record<string, unknown>[]) => {
     const rawPlafond = row.plafond
     const plafondIsEmpty = rawPlafond === '' || rawPlafond === null || rawPlafond === undefined
     const numericPlafond = plafondIsEmpty ? 0 : Number(rawPlafond)
-    const isEmptyRow = !code && !libelle && !parentCode && (plafondIsEmpty || numericPlafond === 0)
+    const commentaire = String(row.commentaire ?? '').trim()
+    const isEmptyRow = !code && !libelle && !parentCode && !commentaire && (plafondIsEmpty || numericPlafond === 0)
 
     if (isEmptyRow) return
     if (!code) errors.push({ ligne, colonne: 'code', erreur: 'Champ obligatoire manquant', code })
@@ -183,6 +187,7 @@ const validateAndPrepareRows = (rows: Record<string, unknown>[]) => {
         libelle,
         plafond: numericPlafond,
         parent_code: parentCode || undefined,
+        commentaire: commentaire || undefined,
       })
     }
   })
@@ -196,6 +201,7 @@ const summarizeRows = (rows: PreviewRow[]) => {
     total: rows.length,
     roots,
     children: Math.max(rows.length - roots, 0),
+    commentaires: rows.filter((row) => row.commentaire).length,
   }
 }
 
@@ -369,7 +375,7 @@ export default function ImportBudgetPostes({ annee, type, onClose, onSuccess }: 
         <header className={styles.budgetImportHeader}>
           <div>
             <h2>Importer des postes budgétaires</h2>
-            <p>Format attendu: code, libelle, plafond, parent_code optionnel.</p>
+            <p>Format attendu: code, libelle, plafond ; parent_code et commentaire optionnels.</p>
           </div>
           <button className={styles.closeBtn} onClick={onClose} aria-label="Fermer" disabled={importing}>
             ×
@@ -471,6 +477,7 @@ export default function ImportBudgetPostes({ annee, type, onClose, onSuccess }: 
                 <span>Lignes détectées<strong>{summary.total}</strong></span>
                 <span>Postes racines<strong>{summary.roots}</strong></span>
                 <span>Sous-postes<strong>{summary.children}</strong></span>
+                <span>Commentaires<strong>{summary.commentaires}</strong></span>
               </div>
             </div>
 
@@ -496,7 +503,8 @@ export default function ImportBudgetPostes({ annee, type, onClose, onSuccess }: 
           {showGuide && (
             <section className={styles.importGuide}>
               <strong>Guide d'import</strong>
-              <span>Colonnes obligatoires: code, libelle, plafond. Colonne optionnelle: parent_code.</span>
+              <span>Colonnes obligatoires: code, libelle, plafond. Colonnes optionnelles: parent_code, commentaire.</span>
+              <span>Le commentaire s'ajoute au fil de la ligne. Une cellule vide n'efface rien ; un texte déjà présent n'est pas répété.</span>
               <span>Le module actif détermine le type importé; un fichier de recettes doit être chargé dans Budget Recettes.</span>
             </section>
           )}

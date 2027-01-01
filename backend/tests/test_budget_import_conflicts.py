@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 
 from app.api.v1.endpoints import budget as budget_endpoint
 from app.models.budget import BudgetExercice, BudgetPoste, StatutBudget
+from app.models.budget_commentaire import BudgetPosteCommentaire
 from app.models.organisation import Organisation
 from app.models.service import Service
 from app.models.service_rubrique import ServiceRubrique
@@ -271,3 +272,59 @@ async def test_import_replace_rolls_back_on_internal_error(db_session, monkeypat
 
     assert await _line_by_code(db_session, org_id, "OLD") is not None
     assert await _line_by_code(db_session, org_id, "NEW") is None
+
+
+async def _fil(db, org_id: int) -> list[tuple[str, str]]:
+    res = await db.execute(
+        select(BudgetPosteCommentaire)
+        .where(BudgetPosteCommentaire.organisation_id == org_id)
+        .order_by(BudgetPosteCommentaire.id)
+    )
+    return [(c.code, c.texte) for c in res.scalars().all()]
+
+
+async def test_import_verse_les_commentaires_au_fil_de_la_ligne(db_session):
+    org = await _org(db_session, f"budget-commentaires-{uuid.uuid4().hex[:6]}")
+    exercice = await _exercise(db_session, org)
+    await _poste(db_session, org, exercice, code="II.1", libelle="Ancien")
+    user = _user(org)
+    db_session.add(user)
+    await db_session.commit()
+
+    async def importer(mode, rows, **options):
+        return await budget_endpoint.import_budget_postes(
+            _request(mode, rows, **options), user=user, tenant_id=org.id, db=db_session,
+        )
+
+    lignes = [
+        {"code": "II.1", "libelle": "Personnel", "plafond": 100, "commentaire": " Deux recrutements "},
+        {"code": "II.2", "libelle": "Services", "plafond": 50, "commentaire": "Nouveau contrat"},
+        {"code": "II.3", "libelle": "Divers", "plafond": 10, "commentaire": "  "},
+        {"code": "II.4", "libelle": "Sans colonne", "plafond": 10},
+    ]
+    reponse = await importer("update_existing", lignes)
+    attendu = [("II.1", "Deux recrutements"), ("II.2", "Nouveau contrat")]
+    assert (reponse.success, reponse.commentaires) == (True, 2)
+    assert await _fil(db_session, org.id) == attendu
+
+    # Le même fichier relu ne répète rien, même après remplacement des postes.
+    assert (await importer("update_existing", lignes)).commentaires == 0
+    remplace = await importer("replace_exercise", lignes, confirmation="REMPLACER BUDGET")
+    assert (remplace.success, remplace.commentaires) == (True, 0)
+    assert await _fil(db_session, org.id) == attendu
+
+    # Un texte différent s'ajoute ; une ligne ignorée ne reçoit rien.
+    lignes[0]["commentaire"] = "Trois recrutements"
+    assert (await importer("add_only", lignes)).commentaires == 0
+    assert (await importer("update_existing", lignes)).commentaires == 1
+    assert await _fil(db_session, org.id) == [*attendu, ("II.1", "Trois recrutements")]
+
+
+async def test_import_refuse_un_commentaire_sans_code(db_session):
+    org = await _org(db_session, f"budget-commentaire-seul-{uuid.uuid4().hex[:6]}")
+    reponse = await budget_endpoint.import_budget_postes(
+        _request("update_existing", [{"code": "", "libelle": "", "commentaire": "Perdu ?"}]),
+        user=_user(org), tenant_id=org.id, db=db_session,
+    )
+    assert reponse.success is False
+    assert {e["champ"] for e in reponse.errors} == {"code", "libelle"}

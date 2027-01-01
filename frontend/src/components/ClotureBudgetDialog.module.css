@@ -1,0 +1,93 @@
+.carte {
+  width: min(860px, 94vw);
+}
+
+.texte {
+  margin: 0;
+  font-size: 0.88rem;
+  color: #475569;
+}
+
+.erreur {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 0.88rem;
+}
+
+.cadre {
+  overflow: auto;
+  min-height: 120px;
+  border: 1px solid #d3dbe8;
+  border-radius: 8px;
+}
+
+.table {
+  width: 100%;
+  min-width: 600px;
+  border-collapse: collapse;
+  font-size: 0.86rem;
+  color: #102030;
+}
+
+.table th,
+.table td {
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: middle;
+  border-bottom: 1px solid #e5eaf2;
+}
+
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #f8fafc;
+}
+
+.table tfoot td {
+  border-bottom: 0;
+  font-weight: 700;
+}
+
+.table .montant {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.montant small {
+  display: block;
+  font-weight: 400;
+  color: #64748b;
+}
+
+.table select {
+  width: 100%;
+  max-width: 340px;
+  min-height: var(--control-h, 36px);
+  padding: 6px 9px;
+  border: 1px solid #d3dbe8;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #102030;
+  font: inherit;
+}
+
+.retour {
+  margin-right: auto;
+}
+
+.danger {
+  border-color: #b91c1c;
+  background: #b91c1c;
+}
+
+@media (max-width: 560px) {
+  .retour {
+    margin-right: 0;
+  }
+}
