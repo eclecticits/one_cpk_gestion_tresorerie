@@ -14,8 +14,8 @@ LIGNES = [
 
 @pytest.fixture
 def base(monkeypatch):
-    async def stats(db, organisation_id):
-        return {"last_exercice": "2026"}
+    async def stats(db, organisation_id, exercice=None):
+        return {"last_exercice": exercice or "2026"}
 
     async def base_tableau(db, organisation_ids, exercice=None, situation=None, limit=None, **_):
         if situation == "sortis":

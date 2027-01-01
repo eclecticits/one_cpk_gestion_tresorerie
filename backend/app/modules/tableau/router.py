@@ -114,10 +114,13 @@ async def tableau_stats(
         description="Mêmes choix que la Base et le rapport : oui_retour (en exercice et de retour), "
         "oui (en exercice, sans les retours), retour, non (inactifs non revenus), inconnu.",
     ),
+    exercice: str | None = Query(
+        default=None, max_length=20, description="Par défaut, le dernier exercice qui ait des membres",
+    ),
     db: AsyncSession = Depends(get_db),
     tenant_id: int = Depends(get_current_tenant_id),
 ) -> dict:
-    return await get_stats_tableau(db, tenant_id, personne=personne, actif=actif)
+    return await get_stats_tableau(db, tenant_id, personne=personne, actif=actif, exercice=exercice)
 
 
 @router.get("/imports", response_model=list[TableauImportOut], dependencies=[Depends(has_any_permission(VIEW_PERMS))])

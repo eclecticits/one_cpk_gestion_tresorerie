@@ -415,8 +415,11 @@ export interface TableauComparison {
   details: Array<Record<string, unknown>>
 }
 
-export const getTableauStats = (filtre: { personne: StatsPersonne; actif: StatsActif } = FILTRE_STATS_DEFAUT) =>
-  apiRequest<TableauStats>('GET', `${BASE}/stats?${new URLSearchParams(filtre)}`)
+export const getTableauStats = (
+  filtre: { personne: StatsPersonne; actif: StatsActif } = FILTRE_STATS_DEFAUT,
+  exercice?: string,
+) =>
+  apiRequest<TableauStats>('GET', `${BASE}/stats?${new URLSearchParams(exercice ? { ...filtre, exercice } : filtre)}`)
 
 export const listTableauImports = () =>
   apiRequest<TableauImport[]>('GET', `${BASE}/imports`)

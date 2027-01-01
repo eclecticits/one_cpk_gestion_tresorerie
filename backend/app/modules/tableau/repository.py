@@ -88,12 +88,23 @@ async def list_dossiers(
     return list(res.scalars().all())
 
 
+#: Les fichiers qui apportent des membres ; les autres ne font que les compléter.
+SOURCES_MEMBRES = ("tableau", "personnes_physiques", "personnes_morales")
+
+
 async def dernier_exercice(db: AsyncSession, organisation_ids: list[int]) -> str | None:
-    """Exercice de la situation métier la plus récente."""
+    """L'exercice par défaut : le plus récent qui ait des membres, à défaut le plus récent.
+
+    Un premier fichier de chiffres d'affaires ou d'assurances de l'année suivante
+    ne suffit pas à changer d'exercice : la Base et le tableau de bord s'y
+    ouvriraient vides, alors que l'exercice précédent est encore en préparation.
+    """
+    avec_membres = TableauImport.source_type.in_(SOURCES_MEMBRES)
     res = await db.execute(
         select(TableauImport.exercice)
         .where(TableauImport.organisation_id.in_(organisation_ids))
         .order_by(
+            case((avec_membres, 0), else_=1),
             func.coalesce(TableauImport.date_situation, cast(TableauImport.created_at, Date)).desc(),
             TableauImport.created_at.desc(),
         )
@@ -1280,13 +1291,14 @@ async def list_reports(db: AsyncSession, organisation_id: int) -> list[TableauRe
     return list(res.scalars().all())
 
 
-async def get_stats(db: AsyncSession, organisation_id: int) -> dict:
+async def get_stats(db: AsyncSession, organisation_id: int, exercice: str | None = None) -> dict:
+    """Compteurs du conseil pour `exercice` ; sans lui, l'exercice par défaut (`last_exercice`)."""
     imports_count_res = await db.execute(
         select(func.count()).where(TableauImport.organisation_id == organisation_id)
     )
     imports_count = imports_count_res.scalar_one() or 0
 
-    last_exercice = await dernier_exercice(db, [organisation_id])
+    last_exercice = exercice or await dernier_exercice(db, [organisation_id])
     dossiers_count = analyses_count = anomalies_count = decisions_count = 0
     # « Incomplet » ne se déduit pas d'une colonne : c'est le barème appliqué à la
     # catégorie qui le dit. Sans analyse de base à jour, le chiffre est inconnu —

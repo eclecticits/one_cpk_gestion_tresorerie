@@ -83,6 +83,26 @@
   flex-wrap: wrap;
 }
 
+.choixExercice {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #5b6672;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.choixExercice select {
+  min-height: 34px;
+  padding: 5px 9px;
+  border: 1px solid var(--tableau-brand, #1f6b5c);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--tableau-brand-dark, #17483f);
+  font: inherit;
+  font-size: 13px;
+}
+
 .secondaryButton {
   display: inline-flex;
   min-height: var(--control-h, 36px);

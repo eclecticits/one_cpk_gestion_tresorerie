@@ -62,13 +62,17 @@ export default function ImportsParSource({
   canImport,
   canExport,
   exercice,
+  exerciceVu,
   onExerciceChange,
   onImported,
 }: {
   imports: TableauImport[]
   canImport: boolean
   canExport: boolean
+  /** Exercice du prochain import, saisi dans le formulaire. */
   exercice: string
+  /** Exercice affiché : `imports` ne contient que les siens. */
+  exerciceVu: string
   onExerciceChange: (value: string) => void
   onImported: (importId: number | null) => Promise<void> | void
 }) {
@@ -182,7 +186,7 @@ export default function ImportsParSource({
                 <small>
                   {dernier
                     ? `Situation du ${dateFr(dernier.date_situation)} · ${dernier.total_rows} ligne${dernier.total_rows > 1 ? 's' : ''}`
-                    : 'Jamais importé'}
+                    : `Aucun import en ${exerciceVu}`}
                 </small>
               </span>
             </button>

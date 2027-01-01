@@ -2426,8 +2426,11 @@ async def get_stats_tableau(
     organisation_id: int,
     personne: str = "physique",
     actif: str = "oui_retour",
+    exercice: str | None = None,
 ) -> dict[str, Any]:
     """Chiffres du tableau de bord, lus dans la base consolidée.
+
+    `exercice` : celui que l'utilisateur a choisi, à défaut l'exercice par défaut.
 
     `personne` : « toutes », « physique » ou « morale » (les sociétés).
     `actif` : les choix de la Base et du rapport (`rapport_complet.dans_le_filtre`) :
@@ -2441,7 +2444,7 @@ async def get_stats_tableau(
     la lecture. Compter les seuls dossiers laissait le tableau de bord à zéro
     tant qu'aucun classeur Tableau n'était importé.
     """
-    stats = await get_stats(db, organisation_id)
+    stats = await get_stats(db, organisation_id, exercice)
     stats.update({
         "membres_base": 0, "en_regle": 0, "non_en_regle": 0, "a_deliberer": 0,
         "sans_conclusion": 0, "membres_signales": 0, "membres_sortis": 0,

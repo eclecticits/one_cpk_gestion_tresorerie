@@ -186,13 +186,29 @@ const aujourdhui = () => {
   return local.toISOString().slice(0, 10)
 }
 
+/**
+ * La date de situation à proposer pour un exercice : aujourd'hui s'il est en
+ * cours, le 31 décembre s'il est passé. Le serveur refuse une date hors de
+ * l'exercice. Rend `date` telle quelle si elle convient déjà.
+ */
+const datePourExercice = (exercice: string, date: string) => {
+  const annees: string[] = [...(exercice.match(/20\d{2}/g) ?? [])].sort()
+  if (!annees.length || annees.includes(date.slice(0, 4))) return date
+  const jour = aujourdhui()
+  if (annees.includes(jour.slice(0, 4))) return jour
+  const derniere = annees[annees.length - 1]
+  return derniere < jour.slice(0, 4) ? `${derniere}-12-31` : `${annees[0]}-01-01`
+}
+
 const tailleLisible = (octets: number) =>
   octets < 1024 * 1024 ? `${Math.max(1, Math.round(octets / 1024))} Ko` : `${(octets / (1024 * 1024)).toFixed(1)} Mo`
 
 export default function ImportTableauDossiers({ exercice, onExerciceChange, onImported, source: sourceImposee }: ImportTableauDossiersProps) {
   const [importing, setImporting] = useState(false)
   const [sourceType, setSourceType] = useState<SourceType>(sourceImposee ?? 'tableau')
-  const [dateSituation, setDateSituation] = useState(aujourdhui)
+  const [dateSituation, setDateSituation] = useState(() => datePourExercice(exercice, aujourdhui()))
+  useEffect(() => { setDateSituation(date => datePourExercice(exercice, date)) }, [exercice])
+  const anneesExercice: string[] = [...(exercice.match(/20\d{2}/g) ?? [])].sort()
   const [fichier, setFichier] = useState<File | null>(null)
   const [feuilles, setFeuilles] = useState<FeuilleApercu[]>([])
   const [lectureErreur, setLectureErreur] = useState<string | null>(null)
@@ -515,6 +531,9 @@ export default function ImportTableauDossiers({ exercice, onExerciceChange, onIm
               type="date"
               value={dateSituation}
               onChange={(e) => setDateSituation(e.target.value)}
+              min={anneesExercice.length ? `${anneesExercice[0]}-01-01` : undefined}
+              max={anneesExercice.length ? `${anneesExercice[anneesExercice.length - 1]}-12-31` : undefined}
+              title="La date de situation doit appartenir à l'exercice."
               disabled={importing}
               required
             />

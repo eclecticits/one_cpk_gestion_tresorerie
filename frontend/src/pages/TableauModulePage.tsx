@@ -908,6 +908,14 @@ function StatCard({
   )
 }
 
+const CLE_EXERCICE = 'tableau.exercice'
+
+/** « 2026 → Tableau 2027 » : les données de l'exercice X préparent le Tableau de X+1. */
+const libelleExercice = (exercice: string) => {
+  const annee = exercice.match(/(?:19|20)\d{2}/)?.[0]
+  return annee ? `${exercice} → Tableau ${Number(annee) + 1}` : exercice
+}
+
 export default function TableauModulePage() {
   const { hasPermission } = usePermissions()
   const { user } = useAuth()
@@ -933,7 +941,11 @@ export default function TableauModulePage() {
   const [baseNational, setBaseNational] = useState(false)
   const [baseError, setBaseError] = useState<string | null>(null)
   const [baseAnalyse, setBaseAnalyse] = useState<string | null>(null)
-  const [baseExercice, setBaseExercice] = useState('')
+  // L'exercice de travail, commun à tous les onglets et retenu sur ce poste. Vide
+  // tant que rien n'a été choisi : le serveur prend alors le dernier qui ait des membres.
+  const [exerciceChoisi, setExerciceChoisi] = useState(() => {
+    try { return localStorage.getItem(CLE_EXERCICE) || '' } catch { return '' }
+  })
   const [baseSearch, setBaseSearch] = useState('')
   const [baseCategorie, setBaseCategorie] = useState('')
   const [basePersonne, setBasePersonne] = useState(BASE_PERSONNE_DEFAUT)
@@ -979,7 +991,6 @@ export default function TableauModulePage() {
   // La base est consolidée à chaque requête : on n'interroge le serveur qu'une
   // fois la frappe stabilisée.
   const baseSearchDiffere = useDebouncedValue(baseSearch)
-  const baseExerciceDiffere = useDebouncedValue(baseExercice)
   const [stats, setStats] = useState<TableauStats | null>(null)
   // Filtres du tableau de bord, retenus d'une visite à l'autre sur ce poste.
   const [filtreStats, setFiltreStats] = useState<{ personne: StatsPersonne; actif: StatsActif }>(() => {
@@ -991,13 +1002,31 @@ export default function TableauModulePage() {
   })
   const filtreStatsRef = useRef(filtreStats)
   filtreStatsRef.current = filtreStats
-  const chargerStats = useCallback(() => getTableauStats(filtreStatsRef.current), [])
+  const exerciceChoisiRef = useRef(exerciceChoisi)
+  exerciceChoisiRef.current = exerciceChoisi
+  const [statsErreur, setStatsErreur] = useState<string | null>(null)
+  const demandeStats = useRef(0)
+  // Seule la dernière demande compte : changer vite d'exercice ne doit pas laisser
+  // à l'écran les chiffres du précédent. Un échec se dit, il ne s'affiche pas « 0 ».
+  const chargerStats = useCallback(async () => {
+    const demande = ++demandeStats.current
+    try {
+      const recues = await getTableauStats(filtreStatsRef.current, exerciceChoisiRef.current || undefined)
+      if (demande !== demandeStats.current) return
+      setStats(recues)
+      setStatsErreur(null)
+    } catch (err) {
+      if (demande !== demandeStats.current) return
+      setStats(null)
+      setStatsErreur(err instanceof Error && err.message ? err.message : 'erreur inconnue')
+    }
+  }, [])
   const premierFiltreStats = useRef(true)
   useEffect(() => {
     try { localStorage.setItem('tableau.filtreStats', JSON.stringify(filtreStats)) } catch { /* sans effet */ }
     // Le premier chargement passe par loadAll ; ensuite, chaque changement recharge les chiffres.
     if (premierFiltreStats.current) { premierFiltreStats.current = false; return }
-    chargerStats().then(s => s && setStats(s)).catch(() => undefined)
+    void chargerStats()
   }, [filtreStats, chargerStats])
   const [imports, setImports] = useState<TableauImport[]>([])
   const [anomalies, setAnomalies] = useState<TableauAnomalie[]>([])
@@ -1040,7 +1069,19 @@ export default function TableauModulePage() {
   const [analyseRapports, setAnalyseRapports] = useState<TableauAnalyse | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const [exercice, setExercice] = useState(String(new Date().getFullYear()))
+  const importsMembres = imports.filter(item => ['tableau', 'personnes_physiques', 'personnes_morales'].includes(item.source_type || 'tableau'))
+  const exerciceConnu = exerciceChoisi || stats?.last_exercice || (importsMembres[0] || imports[0])?.exercice || ''
+  const exerciceTravail = exerciceConnu || String(new Date().getFullYear())
+  const importsExercice = imports.filter(item => item.exercice === exerciceTravail)
+  const exercicesProposes = [...new Set([
+    exerciceTravail,
+    ...imports.map(item => item.exercice),
+    String(new Date().getFullYear()),
+    String(new Date().getFullYear() - 1),
+  ])].sort((a, b) => b.localeCompare(a))
+  // Le prochain import : l'exercice de travail, sauf si le formulaire en dit un autre.
+  const [exerciceImport, setExerciceImport] = useState(exerciceTravail)
+  useEffect(() => { setExerciceImport(exerciceTravail) }, [exerciceTravail])
   const [compareExerciceA, setCompareExerciceA] = useState('')
   const [compareExerciceB, setCompareExerciceB] = useState('')
   const [reportTitle, setReportTitle] = useState('')
@@ -1062,18 +1103,15 @@ export default function TableauModulePage() {
     setLoading(true)
     setError(null)
     try {
-      const [statsData, importsData, reportsData] = await Promise.all([
-        chargerStats().catch(() => null),
-        listTableauImports().catch(() => []),
+      const [, importsData, reportsData] = await Promise.all([
+        chargerStats(),
+        listTableauImports(),
         listTableauReports().catch(() => []),
       ])
-      if (statsData) setStats(statsData)
       setImports(importsData)
       setReports(reportsData)
-      if (importsData.length > 0 && !selectedImport) {
-        setSelectedImport(importsData[0])
-        await loadImportDetails(importsData[0].id)
-      } else if (selectedImport) {
+      // Le premier import se choisit selon l'exercice de travail (voir l'effet plus bas).
+      if (selectedImport) {
         await loadImportDetails(selectedImport.id)
       }
     } catch (err) {
@@ -1094,6 +1132,20 @@ export default function TableauModulePage() {
     setAnalyse(analyseData)
   }
 
+  const choisirExercice = (valeur: string) => {
+    if (valeur === exerciceChoisi) return
+    exerciceChoisiRef.current = valeur
+    setExerciceChoisi(valeur)
+    try { localStorage.setItem(CLE_EXERCICE, valeur) } catch { /* sans effet */ }
+    if (valeur !== exerciceTravail) {
+      setStats(null)
+      setBase(null)
+      setBasePage(1)
+      setBaseAnalyse(null)
+    }
+    void chargerStats()
+  }
+
   const handleSelectImport = async (imp: TableauImport) => {
     setSelectedImport(imp)
     setAnalysisScope('import')
@@ -1112,6 +1164,8 @@ export default function TableauModulePage() {
       const imps = await listTableauImports()
       const imp = imps.find(i => i.id === importId) || null
       if (imp) {
+        // L'écran suit l'exercice qui vient d'être importé.
+        if (imp.exercice !== exerciceTravail) choisirExercice(imp.exercice)
         setSelectedImport(imp)
         await loadImportDetails(imp.id)
       }
@@ -1129,7 +1183,7 @@ export default function TableauModulePage() {
       setAnalyse(result)
       setAnalysisScope('import')
       await loadImportDetails(cible.id)
-      await chargerStats().then(s => s && setStats(s))
+      await chargerStats()
       setActiveTab('analyse')
     } catch (err) {
       setError(apiErr(err, "Erreur lors de l'analyse."))
@@ -1288,6 +1342,22 @@ export default function TableauModulePage() {
 
   useEffect(() => { void loadAll() }, [])
 
+  // Analyse, rapports et règles portent sur un import de l'exercice de travail :
+  // changer d'exercice en change, ou n'en laisse aucun s'il n'y en a pas.
+  useEffect(() => {
+    if (!imports.length || selectedImport?.exercice === exerciceTravail) return
+    const imp = imports.find(item => item.exercice === exerciceTravail)
+    if (imp) {
+      void handleSelectImport(imp)
+      return
+    }
+    setSelectedImport(null)
+    setAnomalies([])
+    setAnalyse(null)
+    setAnalyseRapports(null)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- handleSelectImport est recréé à chaque rendu
+  }, [imports, exerciceTravail, selectedImport?.exercice])
+
   useEffect(() => {
     if (activeTab !== 'rapports' || !selectedImport) return
     let annule = false
@@ -1338,13 +1408,15 @@ export default function TableauModulePage() {
   const anomaliesMedium = anomalies.filter(a => a.gravite === 'medium')
   const anomaliesLow = anomalies.filter(a => a.gravite === 'low')
 
+  const exerciceBaseDemande = exerciceChoisi || (baseNational ? exerciceConnu : '')
   useEffect(() => {
     if (activeTab !== 'base') return
     let annule = false
     setBaseLoading(true)
     setBaseError(null)
     getTableauBase({
-      exercice: baseExerciceDiffere || undefined,
+      // Sans choix, le serveur décide ; à l'échelle nationale, on garde l'exercice affiché.
+      exercice: exerciceBaseDemande || undefined,
       national: baseNational,
       q: baseSearchDiffere || undefined,
       categorie: baseCategorie || undefined,
@@ -1373,7 +1445,7 @@ export default function TableauModulePage() {
       .finally(() => { if (!annule) setBaseLoading(false) })
     return () => { annule = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- baseRegles suivi par sa clé
-  }, [activeTab, baseNational, baseExerciceDiffere, baseSearchDiffere, baseCategorie, baseOrganisationId, basePersonne, baseProvince, baseSexe, baseAnciennete, baseActif, baseSituation, baseReglesCle, basePage, basePageSize, baseRefresh])
+  }, [activeTab, baseNational, exerciceBaseDemande, baseSearchDiffere, baseCategorie, baseOrganisationId, basePersonne, baseProvince, baseSexe, baseAnciennete, baseActif, baseSituation, baseReglesCle, basePage, basePageSize, baseRefresh])
 
   // Date du dernier relevé envoyé, sous le bouton de chaque membre.
   const exerciceBase = base?.exercice || ''
@@ -1391,7 +1463,7 @@ export default function TableauModulePage() {
   // « Tous les membres du filtre » vaut pour le filtre affiché : il tombe dès qu'il change.
   useEffect(() => {
     setSelectionFiltre(false)
-  }, [baseExerciceDiffere, baseSearchDiffere, baseCategorie, basePersonne, baseProvince, baseSexe, baseAnciennete, baseActif, baseSituation, baseReglesCle])
+  }, [exerciceBaseDemande, baseSearchDiffere, baseCategorie, basePersonne, baseProvince, baseSexe, baseAnciennete, baseActif, baseSituation, baseReglesCle])
   // Les membres cochés l'ont été devant la situation d'un exercice : un autre
   // exercice affiché, et la sélection tombe (le lot partirait pour celui-ci).
   useEffect(() => {
@@ -1482,7 +1554,7 @@ export default function TableauModulePage() {
 
   useEffect(() => {
     setBasePage(1)
-  }, [baseNational, baseExerciceDiffere, baseSearchDiffere, baseCategorie, baseOrganisationId, basePersonne, baseProvince, baseSexe, baseAnciennete, baseActif, baseSituation, baseReglesCle, basePageSize])
+  }, [baseNational, exerciceBaseDemande, baseSearchDiffere, baseCategorie, baseOrganisationId, basePersonne, baseProvince, baseSexe, baseAnciennete, baseActif, baseSituation, baseReglesCle, basePageSize])
 
   // Une condition que la catégorie choisie n'exige pas ne filtre plus rien.
   useEffect(() => {
@@ -1524,7 +1596,7 @@ export default function TableauModulePage() {
         }
       }
       setBaseRefresh(value => value + 1)
-      await chargerStats().then(setStats)
+      await chargerStats()
     } catch (err) {
       setBaseAnalyse(apiErr(err, "L'analyse de la base a échoué."))
     } finally {
@@ -1576,7 +1648,7 @@ export default function TableauModulePage() {
       // La correction rend l'analyse obsolète : on la relit pour l'annoncer,
       // plutôt que de la masquer comme si elle n'avait jamais existé.
       if (selectedImport) await loadImportDetails(selectedImport.id, analysisScope)
-      await chargerStats().then(s => s && setStats(s)).catch(() => undefined)
+      await chargerStats()
     } catch (err) {
       setBaseError(apiErr(err, 'La correction a échoué.'))
     } finally {
@@ -1611,7 +1683,7 @@ export default function TableauModulePage() {
       }
       setAnalyseRapports(await getTableauAnalyse(selectedImport.id, rapportPerimetre))
       setBaseRefresh(value => value + 1)
-      await chargerStats().then(s => s && setStats(s))
+      await chargerStats()
     } catch (err) {
       setError(apiErr(err, "L'analyse a échoué."))
     } finally {
@@ -1965,6 +2037,16 @@ export default function TableauModulePage() {
             </h1>
           </div>
           <div className={styles.actions}>
+            <label className={styles.choixExercice}>
+              <span>Exercice</span>
+              <select
+                value={exerciceTravail}
+                onChange={event => choisirExercice(event.target.value)}
+                title="Exercice de travail, commun à tous les onglets du Tableau et retenu sur ce poste"
+              >
+                {exercicesProposes.map(ex => <option key={ex} value={ex}>{libelleExercice(ex)}</option>)}
+              </select>
+            </label>
             <BackButton fallback="/tableau" />
             <button type="button" className={styles.secondaryButton} onClick={() => void loadAll()} disabled={loading}>
               <RefreshCw size={15} />
@@ -1983,8 +2065,25 @@ export default function TableauModulePage() {
           </div>
         )}
 
+        {!loading && imports.length > 0 && importsExercice.length === 0 && (
+          <div className={styles.notice} role="status" style={{ marginBottom: '16px' }}>
+            <AlertTriangle size={17} aria-hidden="true" />
+            <span>
+              Aucun import pour l'exercice {exerciceTravail}. Choisissez un autre exercice en haut de la page,
+              ou chargez un fichier depuis l'onglet « Import Excel ».
+            </span>
+          </div>
+        )}
+
         {activeTab === 'dashboard' && (
           <section>
+            {statsErreur && (
+              <div className={styles.errorBox} role="alert" style={{ marginBottom: '16px' }}>
+                <XCircle size={15} style={{ display: 'inline', marginRight: '6px' }} />
+                Les chiffres de l'exercice {exerciceTravail} n'ont pas pu être chargés ({statsErreur}). Vos imports
+                ne sont pas perdus : réessayez avec « Actualiser ».
+              </div>
+            )}
             <div className={styles.dashboardIntro}>
               <div>
                 <div className={styles.dashboardKicker}>Pilotage de la commission</div>
@@ -2043,23 +2142,23 @@ export default function TableauModulePage() {
 
             <div className={styles.statsGrid}>
               <StatCard
-                value={stats?.membres_base ?? 0}
+                value={stats?.membres_base ?? (stats ? 0 : '—')}
                 label="Membres dans la base"
                 icon={<FileSpreadsheet size={18} />}
                 hint={stats?.membres_sortis ? `${stats.membres_sortis} sorti(s) du Tableau non comptés` : undefined}
                 tone="primary"
               />
-              <StatCard value={stats?.en_regle ?? 0} label="En règle" icon={<CheckCircle2 size={18} />} tone="success" />
-              <StatCard value={stats?.non_en_regle ?? 0} label="Non en règle" icon={<XCircle size={18} />} tone="danger" />
+              <StatCard value={stats?.en_regle ?? (stats ? 0 : '—')} label="En règle" icon={<CheckCircle2 size={18} />} tone="success" />
+              <StatCard value={stats?.non_en_regle ?? (stats ? 0 : '—')} label="Non en règle" icon={<XCircle size={18} />} tone="danger" />
               <StatCard
-                value={stats?.a_deliberer ?? 0}
+                value={stats?.a_deliberer ?? (stats ? 0 : '—')}
                 label="À délibérer"
                 icon={<AlertTriangle size={18} />}
                 hint={stats?.sans_conclusion ? `${stats.sans_conclusion} sans conclusion` : undefined}
                 tone="warning"
               />
-              <StatCard value={stats?.membres_signales ?? 0} label="Lignes signalées à l'import" icon={<Bot size={18} />} tone="info" />
-              <StatCard value={stats?.decisions_a_valider ?? 0} label="Décisions enregistrées" icon={<CheckCircle2 size={18} />} tone="success" />
+              <StatCard value={stats?.membres_signales ?? (stats ? 0 : '—')} label="Lignes signalées à l'import" icon={<Bot size={18} />} tone="info" />
+              <StatCard value={stats?.decisions_a_valider ?? (stats ? 0 : '—')} label="Décisions enregistrées" icon={<CheckCircle2 size={18} />} tone="success" />
             </div>
 
             {stats?.last_exercice && stats.dossiers_importes > 0 && stats.analyse_base_status !== 'completed' && (
@@ -2084,8 +2183,8 @@ export default function TableauModulePage() {
               </section>
               <aside className={styles.statusPanel}>
                 <span className={styles.statusLabel}>Exercice actif</span>
-                <span className={styles.statusValue}>{stats?.last_exercice ?? 'Aucun import'}</span>
-                <span className={styles.pill}>{stats?.imports_count ?? 0} import(s) chargé(s)</span>
+                <span className={styles.statusValue}>{exerciceConnu || 'Aucun import'}</span>
+                <span className={styles.pill}>{importsExercice.length} import(s) chargé(s)</span>
               </aside>
             </div>
 
@@ -2165,13 +2264,14 @@ export default function TableauModulePage() {
               </label>
               <label style={{ display: 'grid', gap: '4px', fontSize: '12px' }}>
                 Exercice
-                <input
-                  value={baseExercice}
-                  onChange={event => setBaseExercice(event.target.value)}
-                  placeholder={base?.exercice ? `${base.exercice} (le plus récent)` : '2026'}
-                  title="Laissé vide, l'exercice le plus récent est utilisé."
-                  style={{ padding: '7px 9px', border: '1px solid #c9ccd2', borderRadius: '5px', width: '120px' }}
-                />
+                <select
+                  value={exerciceTravail}
+                  onChange={event => choisirExercice(event.target.value)}
+                  title="Le même choix que l'exercice en haut de la page."
+                  style={{ padding: '7px 9px', border: '1px solid #c9ccd2', borderRadius: '5px' }}
+                >
+                  {exercicesProposes.map(ex => <option key={ex} value={ex}>{ex}</option>)}
+                </select>
               </label>
               <label style={{ display: 'grid', gap: '4px', fontSize: '12px' }}>
                 Personne
@@ -2636,11 +2736,12 @@ export default function TableauModulePage() {
 
         {activeTab === 'import' && (
           <ImportsParSource
-            imports={imports}
+            imports={importsExercice}
             canImport={canImport}
             canExport={canExport}
-            exercice={exercice}
-            onExerciceChange={setExercice}
+            exercice={exerciceImport}
+            exerciceVu={exerciceTravail}
+            onExerciceChange={setExerciceImport}
             onImported={handleImported}
           />
         )}
@@ -3377,14 +3478,11 @@ export default function TableauModulePage() {
                 <label style={{ display: 'grid', gap: '5px', fontSize: '12px', fontWeight: 600, maxWidth: '260px', marginBottom: '16px' }}>
                   Exercice concerné
                   <select
-                    value={selectedImport?.exercice || ''}
-                    onChange={event => {
-                      const imp = imports.find(item => item.exercice === event.target.value)
-                      if (imp) void handleSelectImport(imp)
-                    }}
+                    value={exerciceTravail}
+                    onChange={event => choisirExercice(event.target.value)}
                     style={{ padding: '8px 10px', border: '1px solid #c9ccd2', borderRadius: '5px' }}
                   >
-                    {exercicesConnus.map(ex => <option key={ex} value={ex}>{ex}</option>)}
+                    {exercicesProposes.map(ex => <option key={ex} value={ex}>{ex}</option>)}
                   </select>
                 </label>
 
