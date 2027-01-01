@@ -188,16 +188,27 @@ const aujourdhui = () => {
 
 /**
  * La date de situation à proposer pour un exercice : aujourd'hui s'il est en
- * cours, le 31 décembre s'il est passé. Le serveur refuse une date hors de
- * l'exercice. Rend `date` telle quelle si elle convient déjà.
+ * cours ou clos depuis l'an dernier (en janvier 2027, on importe encore 2026),
+ * le 31 décembre s'il est plus ancien. Le serveur refuse les autres dates.
+ * Rend `date` telle quelle si elle convient déjà.
  */
 const datePourExercice = (exercice: string, date: string) => {
   const annees: string[] = [...(exercice.match(/20\d{2}/g) ?? [])].sort()
   if (!annees.length || annees.includes(date.slice(0, 4))) return date
   const jour = aujourdhui()
-  if (annees.includes(jour.slice(0, 4))) return jour
   const derniere = annees[annees.length - 1]
+  if (annees.includes(jour.slice(0, 4)) || jour.slice(0, 4) === String(Number(derniere) + 1)) return jour
   return derniere < jour.slice(0, 4) ? `${derniere}-12-31` : `${annees[0]}-01-01`
+}
+
+/** La date la plus tardive admise : aujourd'hui dans l'année qui suit l'exercice, sinon son 31 décembre. */
+const dateMaximale = (annees: string[]) => {
+  if (!annees.length) return undefined
+  const derniere = annees[annees.length - 1]
+  const jour = aujourdhui()
+  if (jour.slice(0, 4) <= derniere) return `${derniere}-12-31`
+  const suivante = String(Number(derniere) + 1)
+  return jour.slice(0, 4) === suivante ? jour : `${suivante}-12-31`
 }
 
 const tailleLisible = (octets: number) =>
@@ -532,8 +543,8 @@ export default function ImportTableauDossiers({ exercice, onExerciceChange, onIm
               value={dateSituation}
               onChange={(e) => setDateSituation(e.target.value)}
               min={anneesExercice.length ? `${anneesExercice[0]}-01-01` : undefined}
-              max={anneesExercice.length ? `${anneesExercice[anneesExercice.length - 1]}-12-31` : undefined}
-              title="La date de situation doit appartenir à l'exercice."
+              max={dateMaximale(anneesExercice)}
+              title="Une date de l'exercice, ou de l'année qui le suit pour un fichier établi après sa clôture."
               disabled={importing}
               required
             />

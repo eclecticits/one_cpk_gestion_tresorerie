@@ -98,6 +98,9 @@ async def dernier_exercice(db: AsyncSession, organisation_ids: list[int]) -> str
     Un premier fichier de chiffres d'affaires ou d'assurances de l'année suivante
     ne suffit pas à changer d'exercice : la Base et le tableau de bord s'y
     ouvriraient vides, alors que l'exercice précédent est encore en préparation.
+
+    L'année de l'exercice passe avant la date de situation : un fichier de 2026
+    établi en février 2027 ne fait pas repasser 2026 devant 2027.
     """
     avec_membres = TableauImport.source_type.in_(SOURCES_MEMBRES)
     res = await db.execute(
@@ -105,6 +108,7 @@ async def dernier_exercice(db: AsyncSession, organisation_ids: list[int]) -> str
         .where(TableauImport.organisation_id.in_(organisation_ids))
         .order_by(
             case((avec_membres, 0), else_=1),
+            func.substring(TableauImport.exercice, r".*(20\d{2})").desc().nullslast(),
             func.coalesce(TableauImport.date_situation, cast(TableauImport.created_at, Date)).desc(),
             TableauImport.created_at.desc(),
         )

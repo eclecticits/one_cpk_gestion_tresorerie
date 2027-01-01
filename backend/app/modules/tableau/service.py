@@ -4,7 +4,7 @@ import uuid
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import unicodedata
 import re
@@ -375,18 +375,32 @@ def _cotisation_partielle(
 
 
 def valider_date_situation(exercice: str, date_situation: date) -> None:
-    """Refuse une date qui ne peut pas appartenir à l'exercice annoncé."""
+    """Refuse une date sans rapport avec l'exercice annoncé.
+
+    L'exercice N se termine en N+1 : un fichier extrait en janvier 2027 décrit
+    encore l'exercice 2026. L'année suivante est donc admise, mais pas une date
+    à venir : ce fichier primerait ensuite sur tous les vrais.
+    """
     annees = {int(v) for v in re.findall(r"20\d{2}", str(exercice or ""))}
     if not annees:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="L'exercice doit contenir une année sur quatre chiffres.",
         )
-    if date_situation.year not in annees:
+    if date_situation.year in annees:
+        return
+    suivante = max(annees) + 1
+    if date_situation.year != suivante:
         attendues = ", ".join(str(v) for v in sorted(annees))
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"La date de situation doit appartenir à l'exercice ({attendues}).",
+            detail=f"La date de situation doit appartenir à l'exercice ({attendues}) ou à l'année qui le suit ({suivante}).",
+        )
+    # Un jour de marge : le serveur compte en UTC, le poste à l'heure locale.
+    if date_situation > _today() + timedelta(days=1):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Pour un fichier établi en {suivante}, la date de situation ne peut pas être à venir.",
         )
 
 
@@ -834,6 +848,7 @@ async def import_excel(
         select(TableauImport).where(
             TableauImport.organisation_id == organisation_id,
             TableauImport.source_type == "tableau",
+            TableauImport.exercice == exercice,
             TableauImport.date_situation == (date_situation or _date_situation_par_defaut(exercice)),
             TableauImport.file_sha256 == content_hash,
         ).order_by(TableauImport.id.desc()).limit(1)
@@ -1035,6 +1050,8 @@ async def import_source_snapshot(
         select(TableauImport).where(
             TableauImport.organisation_id == organisation_id,
             TableauImport.source_type == source_type,
+            # En janvier, le même fichier peut servir à l'exercice clos et au nouveau.
+            TableauImport.exercice == exercice,
             TableauImport.date_situation == date_situation,
             TableauImport.file_sha256 == digest,
             # Le même fichier dans l'autre mode est un autre import.
@@ -3518,6 +3535,10 @@ def _assurance_effective(
     exercice: str | None,
 ) -> bool | None:
     couverture = couvertures.get(_norm_numero_ordre(numero_ordre) or "") if numero_ordre else None
+    # Un fichier établi en N+1 juge encore l'exercice N : la couverture n'a pas à
+    # dépasser le 31 décembre de N.
+    if isinstance(date_situation, date) and re.search(r"20\d{2}", str(exercice or "")):
+        date_situation = min(date_situation, _date_situation_par_defaut(exercice))
     return verdict_engine.assurance_valide(categorie, couverture, valeur_import, reglages, date_situation=date_situation)
 
 
