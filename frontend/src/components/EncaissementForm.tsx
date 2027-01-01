@@ -34,6 +34,8 @@ interface EncaissementFormProps {
   tauxChange: number
   libellePresets: string[]
   budgetTree: any[]
+  /** Année du budget dont viennent les postes : l'exercice proposé pour la note. */
+  anneeBudget?: number | null
   onClose: () => void
   onSuccess: (message: string, details?: string) => void
   onError: (title: string, message: string, details?: string) => void
@@ -166,6 +168,7 @@ export default function EncaissementForm({
   tauxChange: tauxChangeParametres,
   libellePresets,
   budgetTree,
+  anneeBudget,
   onClose,
   onSuccess,
   onError,
@@ -212,6 +215,11 @@ export default function EncaissementForm({
       ft_reference: '',
     }
   })
+  // L'exercice de la note d'un membre. Le Tableau et la situation des notes s'y
+  // fient ; sans lui, ils retiennent l'année de la date, et une cotisation 2026
+  // saisie en janvier 2027 compterait pour 2027. Vide tant que rien n'est choisi :
+  // l'année du budget des postes (voir `exercicePropose`).
+  const [exerciceChoisi, setExerciceChoisi] = useState('')
   const contextLocked = Boolean(destinationContext)
   // La caisse qui reçoit l'argent : imposée par l'espace Caisse, sinon choisie
   // (la caisse par défaut d'abord). Le serveur retombe sur la caisse par défaut
@@ -1024,6 +1032,21 @@ export default function EncaissementForm({
     return poste ? `${poste.code} - ${poste.libelle}` : null
   }, [postePrincipalLibelle, postesImputables, postePrincipalDesLignes])
 
+  // Un poste d'arriérés du budget 2027 règle une cotisation 2026 : c'est elle qui
+  // met le membre en règle, l'exercice proposé est donc celui d'avant.
+  const posteArrieres = useMemo(() => {
+    const poste = postesImputables.find((p) => p.id === postePourEncaissement)
+    return normaliserLibelle(poste?.libelle || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes('arriere')
+  }, [postesImputables, postePourEncaissement])
+  const anneeCivile = new Date().getFullYear()
+  const exercicePropose = (anneeBudget ?? anneeCivile) - (posteArrieres ? 1 : 0)
+  const exerciceNote = exerciceChoisi ? Number(exerciceChoisi) : exercicePropose
+  const exercicesPossibles = [...new Set([
+    ...Array.from({ length: 6 }, (_, recul) => Math.max(exercicePropose, anneeCivile) - recul),
+    exercicePropose,
+    exerciceNote,
+  ])].sort((a, b) => b - a)
+
   const selectBudgetPoste = (line: any) => {
     if ((line.children?.length || 0) > 0) return
     setFormData((prev) => ({ ...prev, budget_poste_id: String(line.id) }))
@@ -1110,6 +1133,7 @@ export default function EncaissementForm({
       ft_reference: '',
     })
     setArticles([{ libelle: '', quantite: '1', prix_unitaire: '' }])
+    setExerciceChoisi('')
     setProjetChoisiALaMain(false)
     setSearchEC('')
     setSelectedExpert(null)
@@ -1218,6 +1242,7 @@ export default function EncaissementForm({
         devise_perception: devise,
         taux_change_applique: devise === 'CDF' ? tauxChange : 1,
         budget_poste_id: impacteLeBudget ? postePourEncaissement : null,
+        exercice: !estFondsDeTiers && estTypeClientExpert(formData.type_client) ? exerciceNote : null,
         nature_mouvement: natureMouvement,
         fonds_tiers: estFondsDeTiers
           ? {
@@ -1302,6 +1327,7 @@ export default function EncaissementForm({
         devise_perception: devise,
         taux_change_applique: devise === 'CDF' ? tauxChange : 1,
         budget_poste_id: postePourEncaissement,
+        exercice: estTypeClientExpert(formData.type_client) ? exerciceNote : null,
         service_id: formData.service_id ? Number(formData.service_id) : null,
         project_activity_id: formData.project_activity_id ? Number(formData.project_activity_id) : null,
         statut_paiement: 'non_paye',
@@ -2657,6 +2683,22 @@ export default function EncaissementForm({
                 </small>
               )}
             </div>
+            {!estFondsDeTiers && estTypeClientExpert(formData.type_client) && (
+              <div className={`${styles.field} ${styles.col2}`}>
+                <label htmlFor={`${formId}-exercice`}>Exercice *</label>
+                <select
+                  id={`${formId}-exercice`}
+                  value={exerciceNote}
+                  onChange={e => setExerciceChoisi(e.target.value)}
+                  title="L'exercice que cette note règle, même si elle est encaissée l'année suivante"
+                >
+                  {exercicesPossibles.map(annee => <option key={annee} value={annee}>{annee}</option>)}
+                </select>
+                <small className={styles.fieldHint}>
+                  {posteArrieres && !exerciceChoisi ? 'Arriérés : compte' : 'Compte'} pour le Tableau {exerciceNote + 1}.
+                </small>
+              </div>
+            )}
             <div className={`${styles.field} ${formData.mode_paiement !== 'cash' ? styles.col6 : styles.col4}`}>
               <label>Description</label>
               <textarea

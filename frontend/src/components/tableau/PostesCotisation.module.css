@@ -62,6 +62,44 @@
   font-size: 13px;
 }
 
+.budgets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 14px;
+}
+
+.budget {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.legende {
+  padding: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.reprendre {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px solid #d1d5db;
+  border-radius: 5px;
+  background: #fff;
+  color: #374151;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.propose {
+  margin-left: 6px;
+  color: #6b7280;
+  font-size: 11px;
+}
+
 /* La liste des recettes est longue : elle défile sans repousser le reste de la page. */
 .liste {
   display: grid;

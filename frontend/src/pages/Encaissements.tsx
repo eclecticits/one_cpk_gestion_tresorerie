@@ -120,6 +120,8 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
   const [showForm, setShowForm] = useState(false)
   const [encaissements, setEncaissements] = useState<Encaissement[]>([])
   const [budgetLines, setBudgetPostes] = useState<any[]>([])
+  /** L'année du budget dont viennent ces postes : l'exercice proposé pour une note. */
+  const [anneeBudget, setAnneeBudget] = useState<number | null>(null)
   const [services, setServices] = useState<Service[]>([])
   const [projetsActivites, setProjetsActivites] = useState<ProjetActivite[]>([])
   const [loading, setLoading] = useState(true)
@@ -419,10 +421,12 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
           },
         })
         setBudgetPostes(res?.lignes ?? [])
+        setAnneeBudget(res?.annee ?? null)
         return
       }
       const budgetRes = await getBudgetPostes({ type: 'RECETTE', active: true })
       setBudgetPostes(budgetRes?.postes ?? [])
+      setAnneeBudget(budgetRes?.annee ?? null)
     },
     [isServiceUser]
   )
@@ -1070,6 +1074,7 @@ export default function Encaissements({ embedded = false }: EncaissementsProps =
       tauxChange={tauxChange}
       libellePresets={libellePresets}
       budgetTree={budgetTree}
+      anneeBudget={anneeBudget}
       variant={isCreatePage ? 'page' : 'modal'}
       formId="encaissement-form"
       destinationContext={workspaceCanal ? {

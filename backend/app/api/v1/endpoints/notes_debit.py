@@ -1057,7 +1057,9 @@ async def regularite_membres(
         raise HTTPException(status_code=400, detail="expert_ids invalides")
     if not ids or len(ids) > 500:
         raise HTTPException(status_code=400, detail="De 1 à 500 membres par demande")
-    annee = annee or datetime.now(timezone.utc).year
+    # L'exercice de travail, pas l'année civile : en janvier, tant que le budget est
+    # sur N, un membre à jour pour N apparaîtrait sinon « sans note » pour N+1.
+    annee = annee or await _exercice_de_travail(db, tenant_id)
     lignes = await _notes_jusqu_a(db, user, tenant_id, annee, Encaissement.expert_comptable_id.in_(ids))
     membres: dict[str, dict[str, Any]] = {
         str(i): {"statut": "sans_note", "reste_du": "0.00", "nb_notes_dues": 0, "nb_notes_annee": 0} for i in ids

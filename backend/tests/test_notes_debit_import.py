@@ -576,8 +576,6 @@ async def _payer(db, org, user, note_id, montant):
 
 @pytest.mark.asyncio
 async def test_le_tableau_de_bord_totalise_l_exercice(db_session):
-    from datetime import datetime, timezone
-
     from app.api.v1.endpoints.notes_debit import tableau_de_bord
 
     db = db_session
@@ -587,7 +585,7 @@ async def test_le_tableau_de_bord_totalise_l_exercice(db_session):
     lubamba = next(n["id"] for n in resultat["notes"] if n["nom"] == "LUBAMBA Paul")
     await _payer(db, org, user, lubamba, 450)
 
-    bord = await tableau_de_bord(annee=datetime.now(timezone.utc).year, tenant_id=org.id, user=user, db=db)
+    bord = await tableau_de_bord(annee=2026, tenant_id=org.id, user=user, db=db)
 
     kpi = bord["kpi"]
     assert Decimal(kpi["emis"]) == Decimal("7500.00")
@@ -712,8 +710,6 @@ async def test_situation_impute_le_plus_ancien_avant_l_avance_et_cherche_comme_l
 
 @pytest.mark.asyncio
 async def test_la_regularite_distingue_en_regle_debiteur_et_sans_note(db_session):
-    from datetime import datetime, timezone
-
     from app.api.v1.endpoints.notes_debit import regularite_membres
 
     db = db_session
@@ -733,12 +729,12 @@ async def test_la_regularite_distingue_en_regle_debiteur_et_sans_note(db_session
     )
     await _payer(db, org, user, next(n["id"] for n in resultat["notes"] if n["nom"] == "LUBAMBA Paul"), 450)
 
-    annee = datetime.now(timezone.utc).year
     ids = ",".join(str(experts[k].id) for k in ("ec", "sal", "sec"))
-    reponse = await regularite_membres(expert_ids=ids, annee=annee, tenant_id=org.id, user=user, db=db)
+    reponse = await regularite_membres(expert_ids=ids, annee=None, tenant_id=org.id, user=user, db=db)
 
     membres = reponse["membres"]
-    assert reponse["tableau"] == annee + 1
+    # Sans année : l'exercice budgétaire en cours (2026), quelle que soit la date du jour.
+    assert (reponse["annee"], reponse["tableau"]) == (2026, 2027)
     assert membres[str(experts["ec"].id)]["statut"] == "non_en_regle"
     assert membres[str(experts["ec"].id)]["reste_du"] == "600.00"
     assert membres[str(experts["sal"].id)]["statut"] == "en_regle"
@@ -1314,7 +1310,7 @@ async def test_modele_penalites_sans_colonne_cotisation_est_reconnu(db_session):
         ["N° note externe", "Date note", "N° d'ordre", "Nom", "Exercice N", "Pénalité APO N",
          "Autre pénalité", "Total note", "Référence / décision", "Observation"],
         ["ND/PEN/1", AUJOURDHUI.isoformat(), expert.numero_ordre, expert.nom_denomination,
-         AUJOURDHUI.year, 100, 50, 150, "DEC-1", "Absence au Conseil"],
+         2026, 100, 50, 150, "DEC-1", "Absence au Conseil"],
         "Pénalités",
     )
     analyse = await analyser(

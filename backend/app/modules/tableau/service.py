@@ -3169,9 +3169,14 @@ async def _reglages_affiches(db: AsyncSession, organisation_id: int, reglages: d
     }
 
 
-async def _postes_cotisation_options(db: AsyncSession, organisation_id: int) -> dict[str, list[dict[str, str]]]:
-    """Les postes de recette du budget de chaque exercice, sans les rubriques de regroupement."""
+async def _postes_cotisation_options(db: AsyncSession, organisation_id: int) -> dict[str, list[dict[str, Any]]]:
+    """Les postes de recette du budget de chaque exercice, sans les rubriques de regroupement.
+
+    `propose` : le poste, ou une rubrique qui le contient (« Cotisation annuelle »),
+    parle de cotisation. C'est une proposition : rien n'est retenu sans le choix du conseil.
+    """
     from app.models.budget import BudgetExercice, BudgetPoste
+    from app.services.notes_debit_rattachements import _sans_accents
 
     lignes = (await db.execute(
         select(BudgetExercice.annee, BudgetPoste.id, BudgetPoste.code, BudgetPoste.libelle, BudgetPoste.parent_id, BudgetPoste.parent_code)
@@ -3187,11 +3192,27 @@ async def _postes_cotisation_options(db: AsyncSession, organisation_id: int) -> 
     )).all()
     parents_id = {ligne.parent_id for ligne in lignes if ligne.parent_id}
     parents_code = {(ligne.annee, ligne.parent_code) for ligne in lignes if ligne.parent_code}
-    options: dict[str, list[dict[str, str]]] = {}
+    par_id = {ligne.id: ligne for ligne in lignes}
+    par_code = {(ligne.annee, ligne.code): ligne for ligne in lignes}
+
+    def propose(ligne: Any) -> bool:
+        if "penalit" in _sans_accents(ligne.libelle):
+            return False
+        vus: set[int] = set()
+        while ligne is not None and ligne.id not in vus:
+            if "cotis" in _sans_accents(ligne.libelle):
+                return True
+            vus.add(ligne.id)
+            ligne = par_id.get(ligne.parent_id) or par_code.get((ligne.annee, ligne.parent_code))
+        return False
+
+    options: dict[str, list[dict[str, Any]]] = {}
     for ligne in lignes:
         if ligne.id in parents_id or (ligne.annee, ligne.code) in parents_code:
             continue
-        options.setdefault(str(ligne.annee), []).append({"code": ligne.code.strip().upper(), "libelle": ligne.libelle})
+        options.setdefault(str(ligne.annee), []).append({
+            "code": ligne.code.strip().upper(), "libelle": ligne.libelle, "propose": propose(ligne),
+        })
     return options
 
 

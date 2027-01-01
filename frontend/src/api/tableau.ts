@@ -46,8 +46,8 @@ export interface TableauReglages {
   retour_annees_min?: number
   /** Codes des postes de recette qui portent la cotisation, par exercice budgétaire. */
   postes_cotisation?: Record<string, string[]>
-  /** Postes de recette du budget de chaque exercice (lecture seule). */
-  postes_cotisation_options?: Record<string, Array<{ code: string; libelle: string }>>
+  /** Postes de recette du budget de chaque exercice (lecture seule) ; `propose` : rangé sous une rubrique de cotisation. */
+  postes_cotisation_options?: Record<string, Array<{ code: string; libelle: string; propose?: boolean }>>
   /** Seules les colonnes de situation de la catégorie y figurent. */
   bareme?: Record<string, Partial<Record<CritereTableau, ModeCritere>>>
 }
