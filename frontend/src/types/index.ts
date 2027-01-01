@@ -232,6 +232,9 @@ export interface LigneRequisition {
   /** Règlement propre à la ligne : c'est lui qui découpe la réquisition en volets. */
   mode_paiement?: ModePaiement | string | null
   compte_bancaire_id?: number | null
+  /** Part remboursée par l'autre instance ; absente, la ligne entière l'est. */
+  montant_a_valoir?: Money | null
+  a_valoir_pourcentage?: Money | null
   budget_poste_code_snapshot?: string | null
   budget_poste_libelle_snapshot?: string | null
   montant_alloue_snapshot?: Money | null
@@ -371,6 +374,8 @@ export interface Requisition {
     tiers_display_name?: string | null
   }> | null
   tiers_nom_libre?: string | null
+  /** Montant à valoir : le total, ou la somme des parts des lignes. */
+  montant_a_valoir?: Money | null
   notes_a_valoir?: string
   req_titre_officiel_hist?: string
   req_label_gauche_hist?: string

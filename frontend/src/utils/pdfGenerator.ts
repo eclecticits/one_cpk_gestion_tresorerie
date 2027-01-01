@@ -5,6 +5,7 @@ import { fr } from 'date-fns/locale'
 import type { PrintSettings } from '../api/settings'
 import { numberToWords } from './numberToWords'
 import { formatAmount, toNumber } from './amount'
+import { aUnePart, partLigne, pourcentageLigne } from './partAValoir'
 import { normalizeBudgetCode } from './budgetCode'
 import { API_BASE_URL, getAuthHeaders } from '../lib/apiClient'
 import {
@@ -2753,6 +2754,9 @@ export const generateSingleRequisitionPDF = async (
 
   let yPos = (doc as any).lastAutoTable.finalY + 6
 
+  // À valoir en partie : chaque ligne dit sa part, l'encadré donne le total.
+  const aValoirPartiel = Boolean(requisition.a_valoir) && aUnePart(lignes)
+
   const tableData = lignes.map(ligne => {
     const devise = (ligne.devise || 'USD').toUpperCase()
     const isCdf = devise === 'CDF'
@@ -2761,7 +2765,9 @@ export const generateSingleRequisitionPDF = async (
     const currencyLabel = devise === 'CDF' ? 'CDF' : '$'
     return [
       ligne.rubrique,
-      ligne.description,
+      aValoirPartiel && partLigne(ligne) > 0
+        ? `${ligne.description}\nÀ valoir ${requisition.instance_beneficiaire || ''} : ${pourcentageLigne(ligne) ? `${pourcentageLigne(ligne)}, soit ` : ''}${formatAmount(partLigne(ligne))} USD`
+        : ligne.description,
       // La colonne « Règlement » n'apparaît que sur les pièces à plusieurs
       // volets : ailleurs elle répéterait le mode déjà donné en tête.
       ...(multiVolets
@@ -2951,7 +2957,8 @@ export const generateSingleRequisitionPDF = async (
     const notesLines = requisition.notes_a_valoir
       ? doc.splitTextToSize(`Notes : ${requisition.notes_a_valoir}`, contentWidth - 8)
       : []
-    const aValoirHeight = Math.max(25, 18 + (notesLines.length * 5))
+    const lignePart = aValoirPartiel ? 5 : 0
+    const aValoirHeight = Math.max(25, 18 + lignePart + (notesLines.length * 5))
     finalY = ensureSpace(finalY, aValoirHeight + footerGap)
     doc.setDrawColor('#f59e0b')
     doc.setFillColor('#fef3c7')
@@ -2962,13 +2969,21 @@ export const generateSingleRequisitionPDF = async (
     doc.setFontSize(10)
     doc.setTextColor('#92400e')
     doc.setFont('times', 'bold')
-    doc.text('RÉQUISITION À VALOIR', pageMargin + 4, finalY + 8)
+    doc.text(aValoirPartiel ? 'LIGNES À VALOIR' : 'RÉQUISITION À VALOIR', pageMargin + 4, finalY + 8)
 
     doc.setFont('times', 'normal')
     doc.setFontSize(9)
     doc.text(`Instance bénéficiaire : ${requisition.instance_beneficiaire || 'N/A'}`, pageMargin + 4, finalY + 15)
+    if (aValoirPartiel) {
+      const part = lignes.reduce((somme, ligne) => somme + partLigne(ligne), 0)
+      doc.text(
+        `Montant à valoir : ${formatAmount(part)} USD sur ${formatAmount(totalUsd)} USD (non à valoir : ${formatAmount(totalUsd - part)} USD)`,
+        pageMargin + 4,
+        finalY + 20
+      )
+    }
     if (notesLines.length > 0) {
-      doc.text(notesLines, pageMargin + 4, finalY + 20)
+      doc.text(notesLines, pageMargin + 4, finalY + 20 + lignePart)
     }
     doc.setTextColor(0)
     finalY += aValoirHeight + 6

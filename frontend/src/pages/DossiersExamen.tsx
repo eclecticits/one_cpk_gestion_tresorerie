@@ -33,6 +33,7 @@ import { downloadAuthenticatedFile, openAuthenticatedFile } from '../utils/downl
 import BudgetDecisionTable from '../components/BudgetDecisionTable'
 import RequisitionEditModal from '../components/RequisitionEditModal'
 import { peutModifierRequisition } from '../utils/requisitionLock'
+import { aUnePart, partieAValoir, partLigne, pourcentageLigne } from '../utils/partAValoir'
 import { refreshRequisitionBonBeforeExamen } from '../utils/requisitionBon'
 import type { Service } from '../types'
 import { useAuth } from '../contexts/AuthContext'
@@ -68,6 +69,7 @@ type RequisitionLite = {
   objet?: string
   montant_total?: number | string
   a_valoir?: boolean | null
+  montant_a_valoir?: number | string | null
   instance_beneficiaire?: string | null
   examen_status?: string
   examen_commentaire?: string | null
@@ -101,6 +103,7 @@ type RequisitionItem = {
   objet: string
   montant_total?: number | string
   a_valoir?: boolean | null
+  montant_a_valoir?: number | string | null
   instance_beneficiaire?: string | null
   examen_status?: string
   examen_commentaire?: string | null
@@ -175,6 +178,7 @@ export default function DossiersExamen() {
   const [selectedReqDetail, setSelectedReqDetail] = useState<RequisitionItem | null>(null)
   const [selectedReqLignes, setSelectedReqLignes] = useState<any[]>([])
   const [selectedReqBudgetLines, setSelectedReqBudgetLines] = useState<any[]>([])
+  const detailPartiel = Boolean(selectedReqDetail?.a_valoir) && aUnePart(selectedReqLignes)
   const [requisitionAModifier, setRequisitionAModifier] = useState<any | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [commentMode, setCommentMode] = useState<'validate' | 'reject' | null>(null)
@@ -1005,6 +1009,7 @@ export default function DossiersExamen() {
           Objet: req.objet || '',
           'Montant (USD)': Number(req.montant_total || 0),
           'À valoir': req.a_valoir ? (req.instance_beneficiaire || '') : 'Non',
+          'Montant à valoir (USD)': req.a_valoir ? (partieAValoir(req) ?? Number(req.montant_total || 0)) : 0,
           'Statut examen': statusLabels[exam] || exam || 'Non examiné',
           Service: getServiceLabel(req.service_id),
           Demandeur: demandeurLabel,
@@ -1698,6 +1703,15 @@ export default function DossiersExamen() {
                       <label>Montant Total</label>
                       <p><strong className={styles.detailAmount}>{formatCurrency(selectedReqDetail.montant_total)}</strong></p>
                     </div>
+                    {detailPartiel && (
+                      <div className={styles.detailItem}>
+                        <label>À valoir</label>
+                        <p>
+                          <strong>{formatCurrency(selectedReqLignes.reduce((somme: number, l: any) => somme + partLigne(l), 0))}</strong>
+                          {selectedReqDetail.instance_beneficiaire && ` · ${selectedReqDetail.instance_beneficiaire}`}
+                        </p>
+                      </div>
+                    )}
                     <div className={styles.detailItem}>
                       <label>Statut examen</label>
                       <p>{examStatusLabel(getExamStatus(selectedReqDetail))}</p>
@@ -1767,6 +1781,7 @@ export default function DossiersExamen() {
                             <th>Description</th>
                             <th>Qté</th>
                             <th className={styles.amountHeader}>Montant</th>
+                            {detailPartiel && <th className={styles.amountHeader}>À valoir</th>}
                           </tr>
                         </thead>
                         <tbody>
@@ -1783,6 +1798,7 @@ export default function DossiersExamen() {
                                 <td className={styles.amount}>
                                   <strong>{formatCurrency(ligne.montant_total)}</strong>
                                 </td>
+                                {detailPartiel && <td className={styles.amount}>{partLigne(ligne) > 0 ? <>{pourcentageLigne(ligne)} <strong>{formatCurrency(partLigne(ligne))}</strong></> : '—'}</td>}
                               </tr>
                             ))
                           )}

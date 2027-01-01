@@ -18,6 +18,7 @@ from app.services.encaissement_flux import (
 )
 from app.services import recherche_numero
 from app.services.caisses import charger_caisse, filtre_caisse
+from app.services.part_a_valoir import appliquer_taux, taux_des_sorties
 from app.services.report_cache import report_summary_cache_key
 from app.core.config import settings
 from app.db.session import get_db
@@ -1616,6 +1617,7 @@ def _alerte_a_valoir(
     instance: str | None,
     note: str | None,
     now: datetime,
+    remis_total: Decimal | None = None,
 ) -> dict:
     """Ce que les exports disent d'une avance à valoir : où elle en est.
 
@@ -1623,6 +1625,9 @@ def _alerte_a_valoir(
     pour quand, et combien reste dehors. Le reste tombe à zéro une fois le
     justificatif reçu ou dispensé ; sinon c'est le montant remis moins le
     reliquat déjà rendu en caisse.
+
+    `remis_total` : ce qui a été remis en tout quand `montant` n'en est que la
+    part à valoir ; `rendu` est alors ramené à la même part.
     """
     from app.services.justificatifs import _date_locale
 
@@ -1643,6 +1648,11 @@ def _alerte_a_valoir(
         justificatif += f" (échéance le {_date_locale(echeance, heure=True)})"
     lignes = [
         "AVANCE À VALOIR" + (f" — {instance.strip()}" if instance and instance.strip() else ""),
+        *(
+            [f"Part à valoir : {_montant(montant)} {devise} sur {_montant(remis_total)} {devise} remis"]
+            if remis_total is not None
+            else []
+        ),
         f"Justificatif : {justificatif}",
         f"Remis : {_montant(montant)} {devise} · Rendu : {_montant(rendu)} {devise}",
         f"Reste : {_montant(reste)} {devise}",
@@ -1664,6 +1674,7 @@ def _alerte_retour_a_valoir(
     rendu_cumule: Decimal,
     devise: str,
     statut: str | None,
+    remis_total: Decimal | None = None,
 ) -> dict:
     """Ce que les exports disent du reliquat d'une avance rendu en trésorerie.
 
@@ -1680,6 +1691,11 @@ def _alerte_retour_a_valoir(
     lignes = [
         "RETOUR SUR AVANCE À VALOIR",
         f"Avance : {origine}",
+        *(
+            [f"Part à valoir : {_montant(montant)} {devise} sur {_montant(remis_total)} {devise} remis"]
+            if remis_total is not None
+            else []
+        ),
         f"Remis : {_montant(montant)} {devise} · Rendu jusqu'à ce retour : {_montant(rendu_cumule)} {devise}",
         f"Reste après ce retour : {_montant(reste)} {devise}",
     ]
@@ -2069,6 +2085,7 @@ async def journal_tresorerie(
         SortieFonds.justificatif_statut,
         SortieFonds.justificatif_echeance,
         func.coalesce(rendus.c.total, 0),
+        Requisition.id,
     ).outerjoin(Requisition, Requisition.id == SortieFonds.requisition_id).outerjoin(
         OrdreDecaissement,
         (OrdreDecaissement.sortie_fonds_id == SortieFonds.id) & OrdreDecaissement.requisition_id.is_(None),
@@ -2090,15 +2107,19 @@ async def journal_tresorerie(
         sortie_query = sortie_query.where(paiement_ts <= end_dt)
     sortie_rows = (await db.execute(sortie_query)).all()
     maintenant = datetime.now(timezone.utc)
+    # Réquisitions à valoir en partie : seule la part à valoir est une avance.
+    taux_sorties = await taux_des_sorties(db, {r[0]: r[-1] for r in sortie_rows if r[11] and r[-1]})
     for (
         sortie_id, dt, motif, ref_num, ref, montant, is_reconciled, reconciled_at, bank_statement_ref,
         beneficiaire, numero_requisition, a_valoir, instance_beneficiaire, notes_a_valoir,
-        justificatif_statut, justificatif_echeance, rendu,
+        justificatif_statut, justificatif_echeance, rendu, _requisition_id,
     ) in sortie_rows:
+        taux = taux_sorties.get(sortie_id, Decimal("1"))
         alerte = (
             _alerte_a_valoir(
-                montant=Decimal(montant or 0),
-                rendu=Decimal(rendu or 0),
+                montant=appliquer_taux(montant, taux),
+                rendu=appliquer_taux(rendu, taux),
+                remis_total=Decimal(montant or 0) if taux < 1 else None,
                 devise=devise,
                 statut=justificatif_statut,
                 echeance=justificatif_echeance,
@@ -2106,7 +2127,7 @@ async def journal_tresorerie(
                 note=notes_a_valoir,
                 now=maintenant,
             )
-            if a_valoir
+            if a_valoir and taux > 0
             else {}
         )
         mouvements.append(_preciser(
@@ -2142,6 +2163,8 @@ async def journal_tresorerie(
             RetourCaisse.motif,
             RetourCaisse.reference_numero,
             RetourCaisse.montant,
+            SortieFonds.id.label("sortie_id"),
+            SortieFonds.requisition_id.label("sortie_requisition_id"),
             SortieFonds.reference_numero.label("sortie_reference"),
             func.coalesce(SortieFonds.date_paiement, SortieFonds.created_at).label("sortie_date"),
             SortieFonds.beneficiaire.label("sortie_beneficiaire"),
@@ -2162,19 +2185,26 @@ async def journal_tresorerie(
         retour_query = retour_query.where(RetourCaisse.date_retour >= start_dt)
     if end_dt:
         retour_query = retour_query.where(RetourCaisse.date_retour <= end_dt)
-    for row in (await db.execute(retour_query)).all():
+    retour_rows = (await db.execute(retour_query)).all()
+    taux_retours = await taux_des_sorties(
+        db,
+        {r.sortie_id: r.sortie_requisition_id for r in retour_rows if r.sortie_a_valoir and r.sortie_requisition_id},
+    )
+    for row in retour_rows:
+        taux = taux_retours.get(row.sortie_id, Decimal("1"))
         origine = row.sortie_reference or "sortie"
         if row.sortie_date:
             origine += f" du {row.sortie_date.strftime('%d/%m/%Y')}"
         alerte = (
             _alerte_retour_a_valoir(
                 origine=origine,
-                montant=Decimal(row.sortie_montant or 0),
-                rendu_cumule=Decimal(row.rendu_cumule or 0),
+                montant=appliquer_taux(row.sortie_montant, taux),
+                rendu_cumule=appliquer_taux(row.rendu_cumule, taux),
+                remis_total=Decimal(row.sortie_montant or 0) if taux < 1 else None,
                 devise=devise,
                 statut=row.sortie_justificatif,
             )
-            if row.sortie_a_valoir
+            if row.sortie_a_valoir and taux > 0
             else {}
         )
         mouvements.append(_preciser(

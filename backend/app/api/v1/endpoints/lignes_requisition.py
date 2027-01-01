@@ -20,6 +20,7 @@ from app.schemas.requisition import (
     LigneRequisitionUpdate,
 )
 from app.services.historical_snapshots import ensure_requisition_editable
+from app.services.part_a_valoir import part_ligne
 from app.services.requisition_service import (
     appliquer_reglement_requisition,
     recaler_montant_total_depuis_lignes,
@@ -62,6 +63,8 @@ def _ligne_out(l: LigneRequisition, *, rubrique: str | None = None) -> LigneRequ
         devise=l.devise or "USD",
         mode_paiement=l.mode_paiement,
         compte_bancaire_id=l.compte_bancaire_id,
+        montant_a_valoir=part_ligne(l) if l.montant_a_valoir is not None else None,
+        a_valoir_pourcentage=l.a_valoir_pourcentage,
         budget_poste_code_snapshot=l.budget_poste_code_snapshot,
         budget_poste_libelle_snapshot=l.budget_poste_libelle_snapshot,
         montant_alloue_snapshot=l.montant_alloue_snapshot,
@@ -289,6 +292,13 @@ async def update_ligne_requisition(
     ):
         engagements_en_cours[ancien_poste] = -ancien_montant
 
+    # Une correction qui ne parle pas de la part à valoir la laisse en place :
+    # vide voudrait dire « la ligne entière ».
+    if not {"montant_a_valoir", "a_valoir_pourcentage"} & payload.model_fields_set:
+        payload.a_valoir_pourcentage = ligne.a_valoir_pourcentage
+        if ligne.a_valoir_pourcentage is None:
+            payload.montant_a_valoir = ligne.montant_a_valoir
+
     force_overrun = await can_force_budget_overrun(db, user)
     # Une ligne corrigée repasse par les contrôles de sa création : poste actif,
     # rubrique autorisée au service, disponible suffisant, règlement résolu.
@@ -311,6 +321,8 @@ async def update_ligne_requisition(
         "devise",
         "mode_paiement",
         "compte_bancaire_id",
+        "montant_a_valoir",
+        "a_valoir_pourcentage",
         "budget_poste_code_snapshot",
         "budget_poste_libelle_snapshot",
         "montant_alloue_snapshot",

@@ -73,6 +73,7 @@ from app.schemas.pdf_requisition import (
 # RSS par worker) pour un seul endpoint d'OCR. Même motif que treasury.py.
 from app.services.official_pdf import ensure_remboursement_official_pdf
 from app.services.fonds_tiers import resolve_fonds_tiers_display_names
+from app.services.part_a_valoir import montants_a_valoir
 from app.services.reglement import calculer_volets
 from app.services.requisition_service import (
     update_requisition_logic,
@@ -532,6 +533,7 @@ def _requisition_out(
     remboursement_transport: Any | None = None,
     volets_reglement: list[Any] | None = None,
     fonds_tiers_lignes: list[dict[str, Any]] | None = None,
+    montant_a_valoir: Any | None = None,
 ) -> dict[str, Any]:
     base = {
         "id": str(req.id),
@@ -567,6 +569,7 @@ def _requisition_out(
         "payee_le": req.payee_le,
         "motif_rejet": req.motif_rejet,
         "a_valoir": req.a_valoir,
+        "montant_a_valoir": montant_a_valoir,
         "decaissement_progressif": bool(getattr(req, "decaissement_progressif", False)),
         "project_activity_id": getattr(req, "project_activity_id", None),
         "beneficiaire": getattr(req, "beneficiaire", None),
@@ -696,6 +699,7 @@ async def _get_requisition_with_users(
         montant_deja_paye=montant_paye,
         remboursement_transport=remboursement_transport,
         volets_reglement=volets,
+        montant_a_valoir=(await montants_a_valoir(db, [req])).get(req.id),
     )
 
 
@@ -1164,6 +1168,7 @@ async def list_requisitions(
                 }
 
     fonds_tiers_map = await _fonds_tiers_lignes_map(db, tenant_id, list(requisitions))
+    parts_a_valoir = await montants_a_valoir(db, requisitions)
     resultats = [
         _requisition_out(
             r,
@@ -1177,6 +1182,7 @@ async def list_requisitions(
             lignes_count=lignes_count_map.get(r.id) if needs_lignes_count else None,
             remboursement_transport=transports_map.get(r.id),
             fonds_tiers_lignes=fonds_tiers_map.get(r.id),
+            montant_a_valoir=parts_a_valoir.get(r.id),
         )
         for r in requisitions
     ]
@@ -1296,6 +1302,7 @@ async def list_my_requisitions(
                 }
 
     fonds_tiers_map = await _fonds_tiers_lignes_map(db, tenant_id, list(requisitions))
+    parts_a_valoir = await montants_a_valoir(db, requisitions)
     return [
         _requisition_out(
             r,
@@ -1309,6 +1316,7 @@ async def list_my_requisitions(
             lignes_count=lignes_count_map.get(r.id, 0),
             remboursement_transport=transports_map.get(r.id),
             fonds_tiers_lignes=fonds_tiers_map.get(r.id),
+            montant_a_valoir=parts_a_valoir.get(r.id),
         )
         for r in requisitions
     ]

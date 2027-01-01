@@ -43,6 +43,7 @@ from app.services.dossier_rejet import (
     echeance_rejet,
 )
 from app.services.document_sequences import generate_document_number
+from app.services.part_a_valoir import montants_a_valoir
 from app.services.service_access import can_view_all_services, get_user_service_ids
 
 
@@ -82,6 +83,7 @@ def _dossier_out(
     users_map: dict[uuid.UUID, User] | None = None,
     include_parts: set[str] | None = None,
     annexes_map: dict[uuid.UUID, RequisitionAnnexe] | None = None,
+    parts_a_valoir: dict | None = None,
 ) -> DossierRequisitionOut:
     return DossierRequisitionOut(
         id=str(dossier.id),
@@ -101,6 +103,7 @@ def _dossier_out(
                 approbateur=users_map.get(r.approuvee_par) if users_map and include_parts and "approbateur" in include_parts else None,
                 examinateur=users_map.get(r.examen_par) if users_map and include_parts and "examinateur" in include_parts else None,
                 annexe=annexes_map.get(r.id) if annexes_map else None,
+                montant_a_valoir=(parts_a_valoir or {}).get(r.id),
             )
             for r in requisitions
         ],
@@ -142,6 +145,7 @@ async def _build_dossier_out(
         users_map=users_map,
         include_parts=include_parts,
         annexes_map=annexes_map,
+        parts_a_valoir=await montants_a_valoir(db, requisitions),
     )
 
 

@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Any
 
 from fastapi import HTTPException, status, Request, BackgroundTasks
-from sqlalchemy import select, func
+from sqlalchemy import select, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.requisition import Requisition
@@ -1114,6 +1114,22 @@ async def update_requisition_logic(
     if payload.motif_rejet is not None:
         req.motif_rejet = payload.motif_rejet
     if payload.a_valoir is not None:
+        if req.a_valoir and not payload.a_valoir:
+            # Plus rien à valoir : les parts des lignes n'ont plus d'objet.
+            await db.execute(
+                update(LigneRequisition)
+                .where(
+                    LigneRequisition.requisition_id == req.id,
+                    LigneRequisition.montant_a_valoir.is_not(None),
+                )
+                .values(montant_a_valoir=None, a_valoir_pourcentage=None)
+            )
+        elif payload.a_valoir and not req.a_valoir and payload.a_valoir_par_ligne:
+            await db.execute(
+                update(LigneRequisition)
+                .where(LigneRequisition.requisition_id == req.id)
+                .values(montant_a_valoir=0, a_valoir_pourcentage=None)
+            )
         req.a_valoir = payload.a_valoir
     if payload.decaissement_progressif is not None:
         current_status_dp = (req.status or "").upper()

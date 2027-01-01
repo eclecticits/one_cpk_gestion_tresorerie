@@ -55,5 +55,10 @@ class LigneRequisition(Base):
     budget_poste_libelle_snapshot: Mapped[str | None] = mapped_column(String(255), nullable=True)
     montant_alloue_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)
     montant_disponible_snapshot: Mapped[Decimal | None] = mapped_column(Numeric(15, 2), nullable=True)
+    #: Part remboursée par l'autre instance, sur une réquisition à valoir. Vide :
+    #: la ligne entière. Saisie en pourcentage, celui-ci est gardé et recalcule
+    #: le montant quand la ligne change (cf. app/services/part_a_valoir.py).
+    montant_a_valoir: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    a_valoir_pourcentage: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
     #: Montant approuvé de la ligne avant la clôture du reliquat.
     montant_avant_cloture: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)

@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -12,10 +13,12 @@ import { AlertTriangle, Plus, Search, Trash2 } from 'lucide-react'
 import type { CompteBancaire } from '../../types/banque'
 import type { BudgetPosteSummary } from '../../types/budget'
 import type { ModePaiement } from '../../types'
+import type { SaisiePart } from '../../utils/partAValoir'
 import { RequisitionSection } from './NewRequisitionUi'
+import PartAValoirChamp from './PartAValoirChamp'
 import styles from './RequisitionExpenseEditor.module.css'
 
-export type RequisitionExpenseLineDraft = {
+export type RequisitionExpenseLineDraft = SaisiePart & {
   id: string
   description: string
   quantite: number
@@ -62,6 +65,13 @@ type ExpenseEditorProps = {
   onRemoveLine: (groupId: string, lineId: string) => void
   onAddLine: (groupId: string) => void
   paymentLabel: (mode?: string | null) => string
+  /** Case « À valoir » sur chaque ligne. Absent quand toute la réquisition l'est déjà. */
+  partAValoir?: {
+    totalUsd: number
+    onLineChange: (groupId: string, lineId: string, saisie: Required<SaisiePart>) => void
+    /** Instance qui rembourse : demandée dès qu'une ligne est à valoir. */
+    instance: ReactNode
+  }
   footer?: ReactNode
 }
 
@@ -282,6 +292,7 @@ export default function RequisitionExpenseEditor({
   onRemoveLine,
   onAddLine,
   paymentLabel,
+  partAValoir,
   footer,
 }: ExpenseEditorProps) {
   const lineCount = groups.reduce((sum, group) => sum + group.lignes.length, 0)
@@ -411,7 +422,8 @@ export default function RequisitionExpenseEditor({
                   </thead>
                   <tbody>
                     {group.lignes.map((line, lineIndex) => (
-                      <tr key={line.id}>
+                      <Fragment key={line.id}>
+                      <tr data-avec-part={Boolean(partAValoir)}>
                         <td className={styles.descriptionCell} data-label="Description">
                           <label className={styles.lineNumber} htmlFor={`req-ligne-description-${line.id}`}>
                             Dépense {lineIndex + 1}
@@ -470,6 +482,9 @@ export default function RequisitionExpenseEditor({
                                   const usd = toUsd(line.montant_unitaire, 'CDF')
                                   onUpdateLine(group.id, line.id, 'devise', 'USD')
                                   onUpdateLine(group.id, line.id, 'montant_unitaire', Number(usd.toFixed(2)))
+                                  if (line.a_valoir_unite === 'montant' && line.a_valoir_valeur) {
+                                    onUpdateLine(group.id, line.id, 'a_valoir_valeur', toUsd(line.a_valoir_valeur, 'CDF').toFixed(2))
+                                  }
                                 }}
                               >
                                 Convertir en USD
@@ -533,6 +548,21 @@ export default function RequisitionExpenseEditor({
                           </button>
                         </td>
                       </tr>
+                      {partAValoir && (
+                        <tr className={styles.partRow}>
+                          <td colSpan={perLinePayment ? 7 : 6}>
+                            <PartAValoirChamp
+                              id={`req-ligne-part-${line.id}`}
+                              saisie={line}
+                              total={line.montant_total}
+                              devise={line.devise || 'USD'}
+                              libelle={`dépense ${lineIndex + 1} du poste ${groupIndex + 1}`}
+                              onChange={(saisie) => partAValoir.onLineChange(group.id, line.id, saisie)}
+                            />
+                          </td>
+                        </tr>
+                      )}
+                      </Fragment>
                     ))}
                   </tbody>
                   <tfoot>
@@ -554,6 +584,8 @@ export default function RequisitionExpenseEditor({
           <Plus size={15} aria-hidden="true" /> Ajouter un poste budgétaire
         </button>
 
+        {partAValoir?.instance}
+
         <div className={styles.grandTotal}>
           <span className={styles.grandTotalLabel}>
             Total de la réquisition
@@ -565,6 +597,12 @@ export default function RequisitionExpenseEditor({
           </span>
           <strong>{formatCurrency(totalUsd)}</strong>
         </div>
+        {partAValoir && partAValoir.totalUsd > 0 && (
+          <div className={styles.partTotal} aria-live="polite">
+            <span>À valoir <strong>{formatCurrency(partAValoir.totalUsd)}</strong></span>
+            <span>Non à valoir <strong>{formatCurrency(totalUsd - partAValoir.totalUsd)}</strong></span>
+          </div>
+        )}
       </div>
       {footer && <div className={styles.footerContent}>{footer}</div>}
     </RequisitionSection>

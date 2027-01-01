@@ -12,7 +12,10 @@ import {
 } from '../api/lignesRequisition'
 import type { BudgetPosteSummary } from '../types/budget'
 import { toNumber } from '../utils/amount'
+import { erreurPart, estAValoir, montantSaisi, NON_A_VALOIR, partPayload, saisieDepuisLigne, type SaisiePart } from '../utils/partAValoir'
 import { motifVerrouRequisition } from '../utils/requisitionLock'
+import OrganisationAutocomplete from './OrganisationAutocomplete'
+import PartAValoirChamp from './requisitions/PartAValoirChamp'
 import styles from './RequisitionEditModal.module.css'
 
 interface RequisitionAModifier {
@@ -25,6 +28,8 @@ interface RequisitionAModifier {
   beneficiaire_email?: string | null
   beneficiaire_telephone?: string | null
   notes_a_valoir?: string | null
+  a_valoir?: boolean | null
+  instance_beneficiaire?: string | null
   service_id?: number | null
   status?: string | null
   statut?: string | null
@@ -42,7 +47,7 @@ interface Props {
   onSaved: () => void
 }
 
-type LigneEditable = {
+type LigneEditable = Required<SaisiePart> & {
   /** Absent = ligne nouvelle, pas encore écrite. */
   id?: string
   budget_poste_id: number | null
@@ -61,7 +66,10 @@ const montantLigne = (ligne: LigneEditable) =>
 const formatUsd = (valeur: number) =>
   new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'USD' }).format(valeur || 0)
 
-function versEditable(ligne: LigneRequisitionApi): LigneEditable {
+const partOrigine = (ligne: LigneRequisitionApi, aValoir: boolean) =>
+  aValoir ? saisieDepuisLigne(ligne) : NON_A_VALOIR
+
+function versEditable(ligne: LigneRequisitionApi, aValoir: boolean): LigneEditable {
   return {
     id: ligne.id,
     budget_poste_id: ligne.budget_poste_id,
@@ -70,14 +78,18 @@ function versEditable(ligne: LigneRequisitionApi): LigneEditable {
     quantite: String(ligne.quantite ?? 1),
     montant_unitaire: String(toNumber(ligne.montant_unitaire) || 0),
     devise: ligne.devise || 'USD',
+    ...partOrigine(ligne, aValoir),
     origine: ligne,
   }
 }
 
-function aChange(ligne: LigneEditable): boolean {
+function aChange(ligne: LigneEditable, aValoir: boolean): boolean {
   const origine = ligne.origine
   if (!origine) return true
+  const part = partOrigine(origine, aValoir)
   return (
+    part.a_valoir_unite !== ligne.a_valoir_unite ||
+    toNumber(part.a_valoir_valeur) !== toNumber(ligne.a_valoir_valeur) ||
     origine.budget_poste_id !== ligne.budget_poste_id ||
     (origine.description || '') !== ligne.description ||
     Number(origine.quantite ?? 1) !== toNumber(ligne.quantite) ||
@@ -107,6 +119,9 @@ export default function RequisitionEditModal({ requisition, utilisateurId, onClo
   }
   const beneficiaireModifie = beneficiaire.trim() !== (requisition.beneficiaire || '') || saisieModifiee
   const [notes, setNotes] = useState(requisition.notes_a_valoir || '')
+  const aValoirInitial = Boolean(requisition.a_valoir)
+  const [instance, setInstance] = useState(requisition.instance_beneficiaire || '')
+  const [instanceId, setInstanceId] = useState<number | null>(null)
   const [lignes, setLignes] = useState<LigneEditable[]>([])
   const [supprimees, setSupprimees] = useState<string[]>([])
   const [postes, setPostes] = useState<BudgetPosteSummary[]>([])
@@ -136,7 +151,7 @@ export default function RequisitionEditModal({ requisition, utilisateurId, onClo
         const brutes = Array.isArray(lignesRes)
           ? lignesRes
           : (lignesRes as any)?.items ?? (lignesRes as any)?.data ?? []
-        setLignes((brutes as LigneRequisitionApi[]).map(versEditable))
+        setLignes((brutes as LigneRequisitionApi[]).map((l) => versEditable(l, aValoirInitial)))
         const dispo = (postesRes as any)?.lignes ?? []
         setPostes(Array.isArray(dispo) ? dispo : [])
       } catch (e: any) {
@@ -155,6 +170,9 @@ export default function RequisitionEditModal({ requisition, utilisateurId, onClo
     () => lignes.reduce((somme, ligne) => somme + montantLigne(ligne), 0),
     [lignes]
   )
+
+  const aValoir = lignes.some(estAValoir)
+  const totalAValoir = lignes.reduce((somme, l) => somme + montantSaisi(l, montantLigne(l)), 0)
 
   const majLigne = (index: number, champs: Partial<LigneEditable>) => {
     setLignes((precedentes) =>
@@ -180,6 +198,7 @@ export default function RequisitionEditModal({ requisition, utilisateurId, onClo
         quantite: '1',
         montant_unitaire: '',
         devise: 'USD',
+        ...NON_A_VALOIR,
       },
     ])
   }
@@ -198,7 +217,10 @@ export default function RequisitionEditModal({ requisition, utilisateurId, onClo
       if (ligne.description.trim().length < 3) return `Ligne ${index + 1} : description trop courte.`
       if (toNumber(ligne.quantite) <= 0) return `Ligne ${index + 1} : quantité invalide.`
       if (toNumber(ligne.montant_unitaire) <= 0) return `Ligne ${index + 1} : prix unitaire invalide.`
+      const part = erreurPart(ligne, montantLigne(ligne))
+      if (part) return `Ligne ${index + 1} : ${part}`
     }
+    if (aValoir && !instance.trim()) return "Une ligne est à valoir : désignez l'instance qui remboursera."
     return null
   }
 
@@ -242,8 +264,18 @@ export default function RequisitionEditModal({ requisition, utilisateurId, onClo
         await deleteLigneRequisition(id)
       }
 
+      // Première ligne mise à valoir : la pièce doit le savoir avant ses lignes,
+      // qui partent toutes de « non à valoir ».
+      if (aValoir && !aValoirInitial) {
+        await updateRequisition(requisition.id, {
+          a_valoir: true,
+          a_valoir_par_ligne: true,
+          instance_beneficiaire: instance.trim(),
+        })
+      }
+
       for (const ligne of lignes) {
-        if (!aChange(ligne)) continue
+        if (!aChange(ligne, aValoirInitial)) continue
         const charge = {
           budget_poste_id: ligne.budget_poste_id,
           rubrique: ligne.rubrique || libellePoste(ligne.budget_poste_id) || 'Ligne',
@@ -252,6 +284,7 @@ export default function RequisitionEditModal({ requisition, utilisateurId, onClo
           montant_unitaire: toNumber(ligne.montant_unitaire),
           montant_total: montantLigne(ligne),
           devise: ligne.devise || 'USD',
+          ...(aValoir ? partPayload(ligne) : {}),
         }
         if (ligne.id) await updateLigneRequisition(ligne.id, charge)
         else await createLignesRequisition([{ ...charge, requisition_id: requisition.id }])
@@ -264,6 +297,10 @@ export default function RequisitionEditModal({ requisition, utilisateurId, onClo
       if (beneficiaireModifie && beneficiaire.trim()) {
         enTete.beneficiaire = beneficiaire.trim()
         Object.assign(enTete, payloadBeneficiaire(beneficiaireSaisie))
+      }
+      if (!aValoir && aValoirInitial) enTete.a_valoir = false
+      if (aValoir && aValoirInitial && instance.trim() !== (requisition.instance_beneficiaire || '')) {
+        enTete.instance_beneficiaire = instance.trim()
       }
       if (notes !== (requisition.notes_a_valoir || '')) enTete.notes_a_valoir = notes || null
       if (Object.keys(enTete).length > 0) {
@@ -422,6 +459,16 @@ export default function RequisitionEditModal({ requisition, utilisateurId, onClo
                       >
                         <Trash2 size={15} aria-hidden="true" />
                       </button>
+                      <div className={styles.partAValoir}>
+                        <PartAValoirChamp
+                          id={`edit-req-part-${index}`}
+                          saisie={ligne}
+                          total={montantLigne(ligne)}
+                          devise={ligne.devise}
+                          libelle={`ligne ${index + 1}`}
+                          onChange={(saisie) => majLigne(index, saisie)}
+                        />
+                      </div>
                     </div>
                   ))}
                   {lignes.length === 0 && (
@@ -434,6 +481,25 @@ export default function RequisitionEditModal({ requisition, utilisateurId, onClo
                 <span>Total de la réquisition</span>
                 <strong>{formatUsd(total)}</strong>
               </div>
+              {aValoir && (
+                <>
+                  <p className={styles.sousTitre}>
+                    À valoir : {formatUsd(totalAValoir)} · non à valoir : {formatUsd(total - totalAValoir)}
+                  </p>
+                  <div>
+                    <label htmlFor="edit-req-instance">Instance bénéficiaire (qui doit rembourser) *</label>
+                    <OrganisationAutocomplete
+                      inputId="edit-req-instance"
+                      value={instanceId}
+                      onChange={(value, organisation) => {
+                        setInstanceId(typeof value === 'number' ? value : null)
+                        setInstance(organisation?.nom || '')
+                      }}
+                      placeholder={instance || "Sélectionnez l'instance"}
+                    />
+                  </div>
+                </>
+              )}
             </section>
           </div>
         )}

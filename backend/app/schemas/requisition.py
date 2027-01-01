@@ -38,6 +38,10 @@ class LigneRequisitionInline(DecimalBaseModel):
     # — c'est le cas courant, mono-mode, où la saisie ne change pas.
     mode_paiement: str | None = None
     compte_bancaire_id: int | None = None
+    # Part remboursée par l'autre instance (réquisition à valoir) : un montant
+    # OU un pourcentage de la ligne. Ni l'un ni l'autre : la ligne entière.
+    montant_a_valoir: Decimal | None = Field(default=None, ge=0)
+    a_valoir_pourcentage: Decimal | None = Field(default=None, ge=0, le=100, decimal_places=2)
 
     @field_validator("mode_paiement")
     @classmethod
@@ -137,6 +141,11 @@ class RequisitionCreate(DecimalBaseModel):
         # personne n'est désigné pour la rembourser et la dette est orpheline.
         if self.a_valoir and not (self.instance_beneficiaire or "").strip():
             raise ValueError("instance_beneficiaire est requis pour une réquisition à valoir")
+        if self.a_valoir and self.lignes and all(
+            (l.a_valoir_pourcentage if l.a_valoir_pourcentage is not None else l.montant_a_valoir) == 0
+            for l in self.lignes
+        ):
+            raise ValueError("Aucune part à valoir : indiquez-en une, ou décochez « À valoir »")
         if self.type_requisition == "remboursement_transport" and self.nature_requisition != "BUDGETAIRE":
             raise ValueError("remboursement_transport doit rester une réquisition BUDGETAIRE")
         if self.nature_requisition == "FONDS_DE_TIERS":
@@ -185,6 +194,9 @@ class RequisitionUpdate(DecimalBaseModel):
     payee_le: datetime | None = None
     motif_rejet: str | None = None
     a_valoir: bool | None = None
+    #: En passant à valoir : aucune ligne ne l'est tant qu'elle ne dit pas sa
+    #: part. Absent, toutes le sont en entier.
+    a_valoir_par_ligne: bool = False
     decaissement_progressif: bool | None = None
     #: Envoyé à null, retire le projet ; absent, ne change rien.
     project_activity_id: int | None = None
@@ -275,6 +287,9 @@ class RequisitionOut(DecimalBaseModel):
     payee_le: datetime | None = None
     motif_rejet: str | None = None
     a_valoir: bool | None = False
+    #: Montant à valoir : le total, ou la somme des parts des lignes. Absent des
+    #: réponses qui ne chargent pas les lignes.
+    montant_a_valoir: Decimal | None = None
     decaissement_progressif: bool | None = False
     project_activity_id: int | None = None
     beneficiaire: str | None = None
@@ -345,6 +360,10 @@ class LigneRequisitionCreate(DecimalBaseModel):
     devise: str | None = "USD"
     mode_paiement: str | None = None
     compte_bancaire_id: int | None = None
+    # Part remboursée par l'autre instance (réquisition à valoir) : un montant
+    # OU un pourcentage de la ligne. Ni l'un ni l'autre : la ligne entière.
+    montant_a_valoir: Decimal | None = Field(default=None, ge=0)
+    a_valoir_pourcentage: Decimal | None = Field(default=None, ge=0, le=100, decimal_places=2)
 
     @field_validator("mode_paiement")
     @classmethod
@@ -376,6 +395,10 @@ class LigneRequisitionUpdate(DecimalBaseModel):
     devise: str | None = "USD"
     mode_paiement: str | None = None
     compte_bancaire_id: int | None = None
+    # Part remboursée par l'autre instance (réquisition à valoir) : un montant
+    # OU un pourcentage de la ligne. Ni l'un ni l'autre : la ligne entière.
+    montant_a_valoir: Decimal | None = Field(default=None, ge=0)
+    a_valoir_pourcentage: Decimal | None = Field(default=None, ge=0, le=100, decimal_places=2)
 
     @field_validator("mode_paiement")
     @classmethod
@@ -399,6 +422,8 @@ class LigneRequisitionOut(DecimalBaseModel):
     devise: str | None = "USD"
     mode_paiement: str | None = None
     compte_bancaire_id: int | None = None
+    montant_a_valoir: Decimal | None = None
+    a_valoir_pourcentage: Decimal | None = None
     budget_poste_code_snapshot: str | None = None
     budget_poste_libelle_snapshot: str | None = None
     montant_alloue_snapshot: Decimal | None = None

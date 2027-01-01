@@ -13,6 +13,8 @@ export interface LigneRequisitionApi {
   devise?: string | null
   mode_paiement?: string | null
   compte_bancaire_id?: number | null
+  montant_a_valoir?: number | string | null
+  a_valoir_pourcentage?: number | string | null
   budget_poste_code_snapshot?: string | null
   budget_poste_libelle_snapshot?: string | null
 }
@@ -27,6 +29,8 @@ export interface LigneRequisitionPayload {
   devise?: string
   mode_paiement?: string | null
   compte_bancaire_id?: number | null
+  montant_a_valoir?: number | null
+  a_valoir_pourcentage?: number | null
 }
 
 export function createLignesRequisition(

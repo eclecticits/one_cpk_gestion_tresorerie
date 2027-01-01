@@ -486,6 +486,34 @@
   background: #f0f7f3;
 }
 
+.expenseTable tbody tr[data-avec-part="true"] td {
+  border-bottom: 0;
+}
+
+.partRow td {
+  padding-top: 0 !important;
+  border-bottom: 1px solid #edf1ef;
+}
+
+.partRow input,
+.partRow select {
+  min-height: 32px;
+}
+
+.partTotal {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 20px;
+  color: #64726b;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.partTotal span:first-child strong {
+  color: #6b2737;
+}
+
 .grandTotal {
   display: flex;
   align-items: center;
@@ -592,6 +620,27 @@
 
   .addLineRow td {
     display: block;
+  }
+
+  /* La part prolonge la carte de sa dépense. */
+  .expenseTable tbody tr[data-avec-part="true"] {
+    margin-bottom: 0;
+    border-bottom: 0;
+    border-radius: 8px 8px 0 0;
+  }
+
+  .expenseTable tbody tr.partRow {
+    border-top: 0;
+    border-radius: 0 0 8px 8px;
+  }
+
+  .partRow td {
+    display: block !important;
+    padding-bottom: 9px !important;
+  }
+
+  .partRow td::before {
+    display: none;
   }
 }
 

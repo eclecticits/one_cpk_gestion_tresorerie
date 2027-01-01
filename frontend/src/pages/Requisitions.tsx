@@ -72,6 +72,7 @@ import {
   RequisitionSectionNav,
   RequisitionSummaryPanel,
 } from '../components/requisitions/NewRequisitionUi'
+import { aUnePart, erreurPart, montantSaisi, partieAValoir, partLigne, pourcentageLigne, partPayload, saisieDepuisLigne, estAValoir, type SaisiePart } from '../utils/partAValoir'
 import RequisitionExpenseEditor from '../components/requisitions/RequisitionExpenseEditor'
 
 // Résumé calculé par le backend quand les lignes ne s'accordent pas sur leur
@@ -102,8 +103,8 @@ const libelleModePaiement = (mode?: string | null) => {
 // exactement la même règle d'héritage à la création.
 type LigneFormulaire = Omit<
   LigneRequisition,
-  'id' | 'requisition_id' | 'mode_paiement' | 'compte_bancaire_id'
-> & {
+  'id' | 'requisition_id' | 'mode_paiement' | 'compte_bancaire_id' | 'montant_a_valoir' | 'a_valoir_pourcentage'
+> & SaisiePart & {
   devise?: 'USD' | 'CDF'
   mode_paiement?: ModePaiement | null
   compte_bancaire_id?: number | null
@@ -170,6 +171,8 @@ const groupLignesByBudgetPoste = (
       devise: (ligne.devise || 'USD') as 'USD' | 'CDF',
       mode_paiement: ligne.mode_paiement ?? null,
       compte_bancaire_id: ligne.compte_bancaire_id ?? null,
+      a_valoir_unite: ligne.a_valoir_unite,
+      a_valoir_valeur: ligne.a_valoir_valeur,
     })
   })
   return Array.from(groupes.values())
@@ -1027,6 +1030,15 @@ export default function Requisitions() {
     )
   }
 
+  const changerPartLigne = (groupId: string, lineId: string, saisie: Required<SaisiePart>) => {
+    setGroupesDepense((prev) =>
+      prev.map((groupe) => groupe.id !== groupId ? groupe : {
+        ...groupe,
+        lignes: groupe.lignes.map((ligne) => (ligne.id === lineId ? { ...ligne, ...saisie } : ligne)),
+      })
+    )
+  }
+
   // Dérogation de règlement sur une ligne. Le compte est pré-rempli avec celui
   // du règlement global (ou l'unique compte du tenant) : le cas « une autre
   // banque » reste une modification, pas une saisie repartie de zéro.
@@ -1086,6 +1098,12 @@ export default function Requisitions() {
       return sum + toUsd(ligne.montant_total, devise)
     }, 0)
   }
+
+  // Des lignes à valoir sur une réquisition qui ne l'est pas toute.
+  const partielAValoir = !formData.a_valoir && formData.nature_requisition === 'BUDGETAIRE' && lignes.some(estAValoir)
+  const aValoirEnvoye = formData.a_valoir || partielAValoir
+  const totalAValoirUsd = () =>
+    lignes.reduce((somme, l) => somme + toUsd(montantSaisi(l, l.montant_total), l.devise || 'USD'), 0)
 
   // Délègue au module extrait : le sous-total affiché et celui qu'oppose le
   // contrôle de dépassement doivent être le même calcul, pas deux jumeaux.
@@ -1335,14 +1353,30 @@ export default function Requisitions() {
     // Une avance à valoir sans instance bénéficiaire est une créance que
     // personne ne doit : le champ est un identifiant tenu à part, l'attribut
     // `required` du HTML ne le couvre pas.
-    if (formData.a_valoir && !formData.instance_beneficiaire.trim()) {
+    if (aValoirEnvoye && !formData.instance_beneficiaire.trim()) {
       setNotification({
         show: true,
         type: 'error',
         title: 'Instance bénéficiaire manquante',
-        message: "Une réquisition à valoir doit désigner l'instance qui remboursera."
+        message: partielAValoir
+          ? "Une ligne est à valoir : désignez l'instance qui remboursera."
+          : "Une réquisition à valoir doit désigner l'instance qui remboursera."
       })
       return
+    }
+
+    if (partielAValoir) {
+      const erreurs = lignes.map((l) => erreurPart(l, l.montant_total))
+      const rang = erreurs.findIndex(Boolean)
+      if (rang >= 0) {
+        setNotification({
+          show: true,
+          type: 'error',
+          title: 'Part à valoir à corriger',
+          message: `Ligne ${rang + 1} : ${erreurs[rang]}`
+        })
+        return
+      }
     }
 
     if (versementGroupe) {
@@ -1378,10 +1412,11 @@ export default function Requisitions() {
       // dépassement…) n'enregistre plus une réquisition vide en arrière-plan.
       // Une ligne sans dérogation part sans règlement : c'est le backend qui la
       // fait hériter de la pièce, une seule règle d'héritage pour tout le monde.
-      const lignesPayload = isNatureBudgetaire ? lignes.map(l => {
+      const lignesPayload = isNatureBudgetaire ? lignes.map(({ a_valoir_unite, a_valoir_valeur, ...l }) => {
         const devise = (l as any).devise || 'USD'
         return {
           ...l,
+          ...(partielAValoir ? partPayload({ a_valoir_unite, a_valoir_valeur }, (m) => toUsd(m, devise)) : {}),
           montant_unitaire: toUsd(l.montant_unitaire, devise),
           montant_total: toUsd(l.montant_total, devise),
           mode_paiement: l.mode_paiement ?? null,
@@ -1419,11 +1454,11 @@ export default function Requisitions() {
               montant: toNumber(fondsTiersChoisis[String(op.id)]),
             }))
           : null,
-        a_valoir: formData.a_valoir,
+        a_valoir: aValoirEnvoye,
         decaissement_progressif: formData.decaissement_progressif,
         project_activity_id: projetActiviteId ? Number(projetActiviteId) : null,
-        instance_beneficiaire: formData.a_valoir ? formData.instance_beneficiaire : null,
-        notes_a_valoir: formData.a_valoir ? formData.notes_a_valoir : null,
+        instance_beneficiaire: aValoirEnvoye ? formData.instance_beneficiaire : null,
+        notes_a_valoir: aValoirEnvoye ? formData.notes_a_valoir : null,
         lignes: lignesPayload
       })
 
@@ -1643,6 +1678,7 @@ export default function Requisitions() {
             devise: 'USD',
             mode_paiement: herite ? null : mode,
             compte_bancaire_id: herite ? null : compte,
+            ...(source.a_valoir && aUnePart(lignesSource) ? saisieDepuisLigne(l) : {}),
           }
         })
 
@@ -1665,7 +1701,8 @@ export default function Requisitions() {
           beneficiaire: source.beneficiaire || '',
           tiers_organisation_id: source.tiers_organisation_id ?? null,
           tiers_nom_libre: source.tiers_nom_libre || '',
-          a_valoir: Boolean(source.a_valoir),
+          // Des lignes à valoir, pas toute la pièce : les cases des lignes le disent.
+          a_valoir: Boolean(source.a_valoir) && !aUnePart(lignesSource),
           decaissement_progressif: Boolean(source.decaissement_progressif),
           instance_beneficiaire: source.instance_beneficiaire || '',
           notes_a_valoir: source.notes_a_valoir || '',
@@ -2333,7 +2370,39 @@ export default function Requisitions() {
       </>
     )
   }
+  // Qui rembourse : demandé au bloc Paiement quand toute la réquisition est à
+  // valoir, sous les lignes quand seules certaines le sont.
+  const champsRemboursement = (
+    <div className={styles.compactGrid}>
+      <div className={styles.field}>
+        <label htmlFor="req-instance-beneficiaire">Instance bénéficiaire (qui doit rembourser) *</label>
+        <OrganisationAutocomplete
+          inputId="req-instance-beneficiaire"
+          value={instanceBeneficiaireSelection}
+          onChange={(value, organisation) => {
+            setInstanceBeneficiaireSelection(typeof value === 'number' ? value : null)
+            setFormData({ ...formData, instance_beneficiaire: organisation?.nom || '' })
+          }}
+          placeholder="Sélectionnez l'instance"
+        />
+      </div>
+
+      <div className={`${styles.field} ${styles.span2}`}>
+        <label htmlFor="req-notes-a-valoir">Notes / Justification</label>
+        <textarea
+          id="req-notes-a-valoir"
+          value={formData.notes_a_valoir}
+          onChange={(e) => setFormData({ ...formData, notes_a_valoir: e.target.value })}
+          rows={2}
+          placeholder="Ex: Dépense effectuée pour le compte du Conseil National qui remboursera..."
+        />
+      </div>
+    </div>
+  )
+
   const selectedLignesList = Array.isArray(selectedLignes) ? selectedLignes : []
+  const detailPartiel = Boolean(selectedRequisition?.a_valoir) && aUnePart(selectedLignesList)
+  const detailAValoir = selectedLignesList.reduce((somme, ligne) => somme + partLigne(ligne), 0)
   const getLignePosteLabel = (ligne: LigneRequisition) => {
     const code = String(ligne.budget_poste_code_snapshot || '').trim()
     const libelle = String(ligne.budget_poste_libelle_snapshot || '').trim()
@@ -3458,33 +3527,7 @@ export default function Requisitions() {
                     progressiveDescription={reglementMixte
                       ? `Imposé par les ${volets.length} volets de règlement.`
                       : 'Autoriser des sorties de fonds par tranches.'}
-                    extraFields={formData.a_valoir ? (
-                      <div className={styles.compactGrid}>
-                        <div className={styles.field}>
-                          <label htmlFor="req-instance-beneficiaire">Instance bénéficiaire (qui doit rembourser) *</label>
-                          <OrganisationAutocomplete
-                            inputId="req-instance-beneficiaire"
-                            value={instanceBeneficiaireSelection}
-                            onChange={(value, organisation) => {
-                              setInstanceBeneficiaireSelection(typeof value === 'number' ? value : null)
-                              setFormData({ ...formData, instance_beneficiaire: organisation?.nom || '' })
-                            }}
-                            placeholder="Sélectionnez l'instance"
-                          />
-                        </div>
-
-                        <div className={`${styles.field} ${styles.span2}`}>
-                          <label htmlFor="req-notes-a-valoir">Notes / Justification</label>
-                          <textarea
-                            id="req-notes-a-valoir"
-                            value={formData.notes_a_valoir}
-                            onChange={(e) => setFormData({ ...formData, notes_a_valoir: e.target.value })}
-                            rows={2}
-                            placeholder="Ex: Dépense effectuée pour le compte du Conseil National qui remboursera..."
-                          />
-                        </div>
-                      </div>
-                    ) : undefined}
+                    extraFields={formData.a_valoir ? champsRemboursement : undefined}
                   />
 
                   <AttachmentSection
@@ -3521,6 +3564,11 @@ export default function Requisitions() {
                       onRemoveLine={removeLigne}
                       onAddLine={addLigne}
                       paymentLabel={libelleModePaiement}
+                      partAValoir={!formData.a_valoir ? {
+                        totalUsd: totalAValoirUsd(),
+                        onLineChange: changerPartLigne,
+                        instance: partielAValoir ? champsRemboursement : null,
+                      } : undefined}
                       footer={reglementMixte ? (
                         <div className={styles.voletsPanel} aria-live="polite">
                           <div className={styles.voletsPanelHeader}>
@@ -3776,6 +3824,9 @@ export default function Requisitions() {
                       {(req as any).a_valoir ? (
                         <>
                           <span className={`${styles.badge} ${styles.badgeAValoir}`}>À valoir</span>
+                          {partieAValoir(req) != null && (
+                            <span className={styles.badgeNote}>{formatCurrency(partieAValoir(req) ?? 0)} sur {formatCurrency(req.montant_total)}</span>
+                          )}
                           {(req as any).instance_beneficiaire && (
                             <span className={styles.badgeNote}>
                               {(req as any).instance_beneficiaire}
@@ -3954,6 +4005,7 @@ export default function Requisitions() {
                     <div className={styles.cardLabel}>Type</div>
                     <div className={styles.cardValue}>
                       {(req as any).a_valoir ? 'À valoir' : 'Standard'}
+                      {partieAValoir(req) != null && ` (${formatCurrency(partieAValoir(req) ?? 0)})`}
                     </div>
                   </div>
                   <div>
@@ -4289,6 +4341,15 @@ export default function Requisitions() {
                     <label>Montant total</label>
                     <p><strong className={styles.detailAmount}>{formatCurrency(selectedRequisition.montant_total)}</strong></p>
                   </div>
+                  {detailPartiel && (
+                    <div className={styles.detailItem}>
+                      <label>À valoir</label>
+                      <p>
+                        <strong>{formatCurrency(detailAValoir)}</strong>
+                        {selectedRequisition.instance_beneficiaire && ` · ${selectedRequisition.instance_beneficiaire}`}
+                      </p>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -4312,6 +4373,7 @@ export default function Requisitions() {
                         <th className={styles.numCell}>Qté</th>
                         <th className={styles.numCell}>Prix unitaire</th>
                         <th className={styles.numCell}>Total</th>
+                        {detailPartiel && <th className={styles.numCell}>À valoir</th>}
                       </tr>
                     </thead>
                     <tbody>
@@ -4322,6 +4384,7 @@ export default function Requisitions() {
                           <td className={styles.numCell}>{ligne.quantite}</td>
                           <td className={styles.numCell}>{formatCurrency(ligne.montant_unitaire)}</td>
                           <td className={styles.numCell}><strong>{formatCurrency(ligne.montant_total)}</strong></td>
+                          {detailPartiel && <td className={styles.numCell}>{partLigne(ligne) > 0 ? <>{pourcentageLigne(ligne)} <strong>{formatCurrency(partLigne(ligne))}</strong></> : '—'}</td>}
                         </tr>
                       ))}
                     </tbody>
@@ -4329,6 +4392,7 @@ export default function Requisitions() {
                       <tr>
                         <td colSpan={4} className={`${styles.numCell} ${styles.totalLabel}`}>Total général</td>
                         <td className={styles.numCell}><strong className={styles.detailAmount}>{formatCurrency(selectedRequisition.montant_total)}</strong></td>
+                        {detailPartiel && <td className={styles.numCell}><strong>{formatCurrency(detailAValoir)}</strong></td>}
                       </tr>
                     </tfoot>
                   </table>

@@ -19,6 +19,7 @@ from app.models.print_settings import PrintSettings
 from app.models.requisition import Requisition
 from app.models.service_rubrique import ServiceRubrique
 from app.models.user import User
+from app.services.part_a_valoir import resoudre_part
 from app.services.reglement import (
     MODE_PAIEMENT_MIXTE,
     normaliser_mode,
@@ -137,6 +138,8 @@ async def build_ligne_requisition(
         db=db,
     )
 
+    montant_a_valoir, a_valoir_pourcentage = resoudre_part(item, a_valoir=bool(requisition.a_valoir))
+
     return LigneRequisition(
         organisation_id=tenant_id,
         requisition_id=requisition.id,
@@ -149,6 +152,8 @@ async def build_ligne_requisition(
         devise=item.devise or "USD",
         mode_paiement=mode_ligne,
         compte_bancaire_id=compte_ligne,
+        montant_a_valoir=montant_a_valoir,
+        a_valoir_pourcentage=a_valoir_pourcentage,
         budget_poste_code_snapshot=budget_ligne.code,
         budget_poste_libelle_snapshot=budget_ligne.libelle,
         montant_alloue_snapshot=montant_prevu,

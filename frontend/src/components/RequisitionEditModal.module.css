@@ -196,6 +196,10 @@
   background: #f8fafc;
 }
 
+.partAValoir {
+  grid-column: 1 / -1;
+}
+
 /* Même boîte de 36 px que les champs de la rangée, pour que le total se lise
    sur la même ligne de base que les nombres qui le produisent. */
 .totalLigne {
